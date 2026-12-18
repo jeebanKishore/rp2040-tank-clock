@@ -1,0 +1,52 @@
+#ifndef APP_CONFIG_H
+#define APP_CONFIG_H
+
+// ============================================================================
+// Central Behavioral & Timing Constants (Single Source of Truth)
+// ============================================================================
+
+// --- System & Safety ---
+#define APP_WATCHDOG_TIMEOUT_MS     4000u
+#define APP_IP5306_KEEPALIVE_MS     20000u
+#define APP_EMI_REFRESH_MS          10000u
+
+// --- Power / Battery Mode ---
+#define APP_BAT_FIXED_BRIGHTNESS    0x01u   // Locked brightness on battery (0x00..0x0F)
+#define APP_BAT_SLEEP_DELAY_MS      4000u   // Auto display-off after USB removal
+#define APP_BAT_KEY_WAKE_MS         5000u   // Display peek duration on key press in battery mode
+
+// --- Auto Brightness (USB Mode) ---
+#define APP_NIGHT_START_HOUR        23u     // 23:00 -> dim
+#define APP_NIGHT_END_HOUR          6u      // 06:30 -> day
+#define APP_NIGHT_END_MIN           30u
+#define APP_AUTO_BRT_NIGHT          0x01u
+#define APP_AUTO_BRT_DAY            0x06u
+
+// --- Alarms & Chimes ---
+#define APP_ALARM_AUTO_STOP_MIN     3u
+#define APP_ALARM_AUTO_STOP_MS      (APP_ALARM_AUTO_STOP_MIN * 60000u)
+#define APP_ALARM_SNOOZE_MIN        5u
+#define APP_ALARM_STOP_HOLD_MS      3000u   // Hold POWER for 3 s to stop ringing alarm
+#define APP_ALARM_STAGE1_END_MS     20000u  // Gentle blip
+#define APP_ALARM_STAGE2_END_MS     45000u  // Moderate double-beep
+#define APP_ALARM_STAGE3_END_MS     90000u  // Firm triple-beep -> urgent continuous
+#define APP_CHIME_START_HOUR        7u      // Daytime hourly chime window
+#define APP_CHIME_END_HOUR          22u
+#define APP_KEY_CHIRP_MS            15u
+#define APP_CHIME_CHIRP_MS          40u
+
+// --- UI & Animations ---
+#define APP_MENU_AUTO_HOME_MS       20000u
+#define APP_SAVED_HUD_MS            1500u
+#define APP_ALARM_OFF_HUD_MS        2200u
+#define APP_SNOOZE_ANIM_MS          2600u
+#define APP_BRT_HUD_MS              900u
+#define APP_BRT_SAVE_DELAY_MS       800u
+#define APP_SCROLL_LEAD_MS          450u
+#define APP_SCROLL_PX_MS            55u
+#define APP_SCROLL_TAIL_MS          700u
+#define APP_KEY_REPEAT_DELAY_MS     450u
+#define APP_KEY_REPEAT_RATE_MS      110u
+#define APP_AUTO_REPEAT_RATE_MS     150u
+
+#endif // APP_CONFIG_H

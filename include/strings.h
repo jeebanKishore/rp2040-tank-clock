@@ -1,0 +1,64 @@
+#ifndef APP_STRINGS_H
+#define APP_STRINGS_H
+
+// ============================================================================
+// Central UI String Table (Single Source of Truth)
+// ============================================================================
+
+// Top-level menu
+#define STR_MENU_ALARMS      "ALARMS"
+#define STR_MENU_TIMER       "TIMER"
+#define STR_MENU_STOPWATCH   "STOPWATCH"
+#define STR_MENU_GAMES       "GAMES"
+#define STR_MENU_SHOWS       "SHOWS"
+#define STR_MENU_INFO        "INFO"
+#define STR_MENU_SETTINGS    "SETTINGS"
+
+// Alarms submenu
+#define STR_SUB_ALARM1       "ALARM 1"
+#define STR_SUB_ALARM2       "ALARM 2"
+#define STR_SUB_CHIME        "HOURLY CHIME"
+
+// Games submenu
+#define STR_GAME_SNAKE       "SNAKE"
+#define STR_GAME_JUMP        "JUMP"
+#define STR_GAME_PONG        "PONG"
+
+// Shows submenu
+#define STR_SHOW_RAIN        "RAIN"
+#define STR_SHOW_WAVE        "WAVE"
+#define STR_SHOW_LIFE        "GAME OF LIFE"
+#define STR_SHOW_STARS       "STARS"
+#define STR_SHOW_SAKURA      "SAKURA"
+#define STR_SHOW_KAMEH       "KAMEHAMEHA"
+#define STR_SHOW_NEKO        "NEKO"
+#define STR_SHOW_SWASTIK     "SWASTIK"
+#define STR_SHOW_OM          "OM"
+#define STR_SHOW_JAGANNATH   "JAGANNATH"
+#define STR_SHOW_TRISHUL     "TRISHUL"
+#define STR_SHOW_DIYA        "DIYA"
+
+// Settings submenu
+#define STR_SET_TIME         "SET TIME"
+#define STR_SET_DATE         "SET DATE"
+#define STR_SET_FORMAT       "FORMAT"
+#define STR_SET_BRIGHTNESS   "BRIGHTNESS"
+#define STR_SET_SOUND        "SOUND"
+#define STR_SET_HWTEST       "HARDWARE TEST"
+
+// Status / Feedback banners
+#define STR_SAVED            "SAVED"
+#define STR_TIMER_DONE       "DONE!!"
+#define STR_ALARM_ON         "ALARM ON"
+#define STR_ALARM_OFF        "ALARM OFF"
+#define STR_CHIME_ON         "CHIME ON"
+#define STR_CHIME_OFF        "CHIME OFF"
+#define STR_SOUND_ON         "SOUND ON"
+#define STR_SOUND_OFF        "SOUND OFF"
+#define STR_FMT_12H          "12 HOUR"
+#define STR_FMT_24H          "24 HOUR"
+#define STR_AUTO_BRIGHT      "AUTO BRIGHT"
+#define STR_USB_POWER        "USB POWER"
+#define STR_BATTERY          "BATTERY"
+
+#endif // APP_STRINGS_H

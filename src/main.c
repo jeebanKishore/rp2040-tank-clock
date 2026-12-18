@@ -1,4 +1,5 @@
 #include "config.h"
+#include "app_config.h"
 #include "bringup_diag.h"
 #include "ds3231.h"
 #include "keypad_adc.h"
@@ -14,10 +15,10 @@
 #include "pico/stdlib.h"
 #include <stdio.h>
 
-#define WATCHDOG_TIMEOUT_MS   4000u
-#define IP5306_KEEPALIVE_MS   20000u
-#define ALARM_MAX_DUR_MS      180000u
-#define SNOOZE_MIN            5u
+#define WATCHDOG_TIMEOUT_MS   APP_WATCHDOG_TIMEOUT_MS
+#define IP5306_KEEPALIVE_MS   APP_IP5306_KEEPALIVE_MS
+#define ALARM_MAX_DUR_MS      APP_ALARM_AUTO_STOP_MS
+#define SNOOZE_MIN            APP_ALARM_SNOOZE_MIN
 
 static shared_state_t g_shared;
 static spin_lock_t   *g_lock;
@@ -190,10 +191,11 @@ int main(void) {
                 // Daytime hourly chime (07:00..22:00, USB present, chime enabled)
                 if (g_shared.settings.chime_en && stable_usb &&
                     rtc.min == 0 && rtc.sec < 2 && rtc.hour != last_chime_hr &&
-                    rtc.hour >= 7 && rtc.hour <= 22 && g_shared.alarm_ringing == 0) {
+                    rtc.hour >= APP_CHIME_START_HOUR && rtc.hour <= APP_CHIME_END_HOUR &&
+                    g_shared.alarm_ringing == 0) {
                     last_chime_hr = rtc.hour;
                     gpio_put(PIN_BUZZER, 1);
-                    buz_off_ms = now_ms + 40u;
+                    buz_off_ms = now_ms + APP_CHIME_CHIRP_MS;
                 }
                 spin_unlock(g_lock, irq);
             } else {
@@ -250,7 +252,7 @@ int main(void) {
             case CORE_CMD_KEY_CHIRP:
                 if (al_ring == 0 && buz_off_ms == 0) {
                     gpio_put(PIN_BUZZER, 1);
-                    buz_off_ms = now_ms + 15u;
+                    buz_off_ms = now_ms + APP_KEY_CHIRP_MS;
                 }
                 break;
             default:
@@ -267,14 +269,14 @@ int main(void) {
                 gpio_put(PIN_BUZZER, 0);
             } else {
                 bool buzz_on = false;
-                if (elapsed < 20000u) {
+                if (elapsed < APP_ALARM_STAGE1_END_MS) {
                     // Stage 1: gentle short blip every 2.0 s
                     buzz_on = (elapsed % 2000u) < 40u;
-                } else if (elapsed < 45000u) {
+                } else if (elapsed < APP_ALARM_STAGE2_END_MS) {
                     // Stage 2: moderate double-beep every 1.2 s
                     uint32_t p = elapsed % 1200u;
                     buzz_on = (p < 75u) || (p >= 165u && p < 240u);
-                } else if (elapsed < 90000u) {
+                } else if (elapsed < APP_ALARM_STAGE3_END_MS) {
                     // Stage 3: firm triple-beep every 0.9 s
                     uint32_t p = elapsed % 900u;
                     buzz_on = (p < 100u) || (p >= 180u && p < 280u) || (p >= 360u && p < 460u);

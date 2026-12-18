@@ -1,6 +1,8 @@
 #include "ui_engine.h"
 #include "ambient_shows.h"
+#include "app_config.h"
 #include "config.h"
+#include "strings.h"
 #include "font_5x7.h"
 #include "font_bold7x8.h"
 #include "hw_selftest.h"
@@ -11,14 +13,14 @@
 #include <stdio.h>
 #include <string.h>
 
-#define BAT_SLEEP_DELAY_MS    4000u
-#define BAT_KEY_WAKE_MS       5000u
-#define BAT_FIXED_BRIGHTNESS  0x01u
-#define EMI_REFRESH_MS        10000u
-#define MENU_AUTO_HOME_MS     20000u
-#define SAVED_HUD_MS          1500u
-#define ALARM_STOP_HOLD_MS    3000u
-#define SNOOZE_ANIM_MS        2600u
+#define BAT_SLEEP_DELAY_MS    APP_BAT_SLEEP_DELAY_MS
+#define BAT_KEY_WAKE_MS       APP_BAT_KEY_WAKE_MS
+#define BAT_FIXED_BRIGHTNESS  APP_BAT_FIXED_BRIGHTNESS
+#define EMI_REFRESH_MS        APP_EMI_REFRESH_MS
+#define MENU_AUTO_HOME_MS     APP_MENU_AUTO_HOME_MS
+#define SAVED_HUD_MS          APP_SAVED_HUD_MS
+#define ALARM_STOP_HOLD_MS    APP_ALARM_STOP_HOLD_MS
+#define SNOOZE_ANIM_MS        APP_SNOOZE_ANIM_MS
 
 typedef enum {
     BTN_NONE = 0,
@@ -406,18 +408,21 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint8_t wave_frame = 0;
 
     static const char *const TOP_MENU[7]   = {
-        "ALARMS", "TIMER", "STOPWATCH", "GAMES", "SHOWS", "INFO", "SETTINGS"
+        STR_MENU_ALARMS, STR_MENU_TIMER, STR_MENU_STOPWATCH,
+        STR_MENU_GAMES, STR_MENU_SHOWS, STR_MENU_INFO, STR_MENU_SETTINGS
     };
     static const char *const SUB_ALRMS[3]  = {
-        "ALARM 1", "ALARM 2", "HOURLY CHIME"
+        STR_SUB_ALARM1, STR_SUB_ALARM2, STR_SUB_CHIME
     };
-    static const char *const SUB_GAMES[3]  = {"SNAKE", "JUMP", "PONG"};
+    static const char *const SUB_GAMES[3]  = {STR_GAME_SNAKE, STR_GAME_JUMP, STR_GAME_PONG};
     static const char *const SUB_SHOW[SHOW_COUNT] = {
-        "RAIN", "WAVE", "GAME OF LIFE", "STARS", "SAKURA", "KAMEHAMEHA", "NEKO",
-        "SWASTIK", "OM", "JAGANNATH", "TRISHUL", "DIYA"
+        STR_SHOW_RAIN, STR_SHOW_WAVE, STR_SHOW_LIFE, STR_SHOW_STARS,
+        STR_SHOW_SAKURA, STR_SHOW_KAMEH, STR_SHOW_NEKO,
+        STR_SHOW_SWASTIK, STR_SHOW_OM, STR_SHOW_JAGANNATH, STR_SHOW_TRISHUL, STR_SHOW_DIYA
     };
     static const char *const SUB_SETUP[6]  = {
-        "SET TIME", "SET DATE", "FORMAT", "BRIGHTNESS", "SOUND", "HARDWARE TEST"
+        STR_SET_TIME, STR_SET_DATE, STR_SET_FORMAT,
+        STR_SET_BRIGHTNESS, STR_SET_SOUND, STR_SET_HWTEST
     };
     static const uint8_t SLIDE_STEP_MS[8]  = {0, 95, 70, 45, 35, 45, 70, 105};
 
