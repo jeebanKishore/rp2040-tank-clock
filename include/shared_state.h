@@ -39,7 +39,8 @@ typedef struct {
     int8_t   temp_offset_q2;  // -20..+20 (-5.0 C .. +5.0 C in 0.25 C steps)
     uint8_t  desk_lock;       // 1 = guard SET TIME/DATE/ALARMS behind 2 s INPUT hold
     uint8_t  clock_face;      // 0 = Bold 7x8, 1 = HH:MM:SS, 2 = HH:MM + Temp
-    uint8_t  reserved[2];
+    uint8_t  smart_mode;      // 1 = Smart Clock (night zero-motion + circadian dim + sunrise), 0 = OFF
+    uint8_t  reserved;
 } ext_settings_t;
 
 typedef enum {

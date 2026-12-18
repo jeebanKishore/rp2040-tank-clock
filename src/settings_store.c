@@ -169,6 +169,7 @@ static void clamp_ext(ext_settings_t *e) {
     if (e->temp_offset_q2 > 20)  e->temp_offset_q2 = 20;
     if (e->desk_lock > 1)   e->desk_lock = 0;
     if (e->clock_face > 2)  e->clock_face = 0;
+    if (e->smart_mode > 1)  e->smart_mode = 1;
 }
 
 static bool read_ext_slot(uint16_t mem_addr, ext_record_t *rec) {
@@ -195,6 +196,7 @@ void settings_load_ext_defaults(ext_settings_t *out) {
     out->temp_offset_q2 = 0;
     out->desk_lock      = 0;
     out->clock_face     = 0;
+    out->smart_mode     = 1; // Default ON
 }
 
 bool settings_load_ext(ext_settings_t *out) {

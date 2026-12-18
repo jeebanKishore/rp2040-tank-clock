@@ -48,6 +48,7 @@
 #define STR_SET_SOUND        "SOUND"
 #define STR_SET_DESK_LOCK    "DESK LOCK"
 #define STR_SET_TEMP_CAL     "TEMP CAL"
+#define STR_SET_SMART_MODE   "SMART CLOCK"
 #define STR_SET_HWTEST       "HARDWARE TEST"
 
 // Status / Feedback banners
@@ -70,6 +71,8 @@
 #define STR_AL3_LOUD         "LOUD"
 #define STR_LOCK_ON          "LOCK ON"
 #define STR_LOCK_OFF         "LOCK OFF"
+#define STR_SMART_ON         "SMART ON"
+#define STR_SMART_OFF        "SMART OFF"
 #define STR_LOCKED           "LOCKED"
 #define STR_UNLOCKED         "UNLOCKED"
 #define STR_HOLD_INPUT       "HOLD INP"

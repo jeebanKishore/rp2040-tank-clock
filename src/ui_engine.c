@@ -55,7 +55,8 @@ typedef enum {
     VIEW_EDIT_BRT,
     VIEW_EDIT_SND,
     VIEW_EDIT_LOCK,
-    VIEW_EDIT_TEMP_CAL
+    VIEW_EDIT_TEMP_CAL,
+    VIEW_EDIT_SMART
 } ui_screen_t;
 
 // 4-frame AC sine wave (4x5, cols 0..3, rows 0..4)
@@ -113,6 +114,10 @@ static uint8_t compute_usb_brightness(const shared_state_t *state) {
     if (state->settings.brightness > 0) {
         return state->settings.brightness;
     }
+    // Smart Clock OFF: steady daytime brightness 24/7 on USB
+    if (!state->ext.smart_mode) {
+        return APP_AUTO_BRT_DAY;
+    }
     // 4-zone circadian AUTO schedule
     uint16_t hm = (uint16_t)state->hour * 60u + state->min;
     if (hm >= 23u * 60u || hm < 6u * 60u + 30u) return APP_AUTO_BRT_NIGHT;   // 23:00-06:29
@@ -121,9 +126,9 @@ static uint8_t compute_usb_brightness(const shared_state_t *state) {
     return APP_AUTO_BRT_EVENING;                                             // 19:30-22:59
 }
 
-// Returns true if AL1 or AL2 will ring within 1..3 minutes
+// Returns true if AL1 or AL2 will ring within 1..3 minutes (USB + Smart Clock ON)
 static bool is_pre_alarm_sunrise(const shared_state_t *st) {
-    if (!st->usb_present || st->alarm_ringing != 0) return false;
+    if (!st->usb_present || !st->ext.smart_mode || st->alarm_ringing != 0) return false;
     int32_t cur_m = (int32_t)st->hour * 60 + st->min;
     if (st->settings.al1_en) {
         int32_t diff = ((int32_t)st->settings.al1_hour * 60 + st->settings.al1_min - cur_m + 1440) % 1440;
@@ -306,7 +311,7 @@ static void render_clock_screen(const shared_state_t *st,
 
     bool top_outer = true, top_inner = true, bot_inner = true, bot_outer = true;
     if (st->usb_present) {
-        if (is_night_window(st->hour, st->min)) {
+        if (st->ext.smart_mode && is_night_window(st->hour, st->min)) {
             // Nighttime zero-motion mode: calm static inner dots
             top_outer = false; bot_outer = false;
         } else {
@@ -668,9 +673,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SHOW_SWASTIK, STR_SHOW_OM, STR_SHOW_JAGANNATH, STR_SHOW_TRISHUL,
         STR_SHOW_DIYA, STR_SHOW_BREATHE
     };
-    static const char *const SUB_SETUP[8]  = {
+    static const char *const SUB_SETUP[9]  = {
         STR_SET_TIME, STR_SET_DATE, STR_SET_FORMAT,
-        STR_SET_BRIGHTNESS, STR_SET_SOUND, STR_SET_DESK_LOCK, STR_SET_TEMP_CAL, STR_SET_HWTEST
+        STR_SET_BRIGHTNESS, STR_SET_SOUND, STR_SET_DESK_LOCK,
+        STR_SET_TEMP_CAL, STR_SET_SMART_MODE, STR_SET_HWTEST
     };
 
     while (true) {
@@ -1058,12 +1064,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_TOP_MENU;
                     else if (btn == BTN_DOWN) {
                         menu_old_str = SUB_SETUP[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 1u) % 8u);
+                        sub_idx = (uint8_t)((sub_idx + 1u) % 9u);
                         menu_new_str = SUB_SETUP[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_UP) {
                         menu_old_str = SUB_SETUP[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 7u) % 8u);
+                        sub_idx = (uint8_t)((sub_idx + 8u) % 9u);
                         menu_new_str = SUB_SETUP[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_INPUT || input_long_fired) {
@@ -1080,6 +1086,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                             else if (sub_idx == 4) screen = VIEW_EDIT_SND;
                             else if (sub_idx == 5) screen = VIEW_EDIT_LOCK;
                             else if (sub_idx == 6) screen = VIEW_EDIT_TEMP_CAL;
+                            else if (sub_idx == 7) screen = VIEW_EDIT_SMART;
                             else {
                                 run_selftest_with_yield(shared, lock);
                                 screen = VIEW_CLOCK;
@@ -1257,6 +1264,22 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         send_ext_cmd(shared, lock, &ed_ext);
                         send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
                         st.ext.temp_offset_q2 = ed_ext.temp_offset_q2;
+                        saved_hud_until_ms = now_ms + SAVED_HUD_MS;
+                        screen = VIEW_CLOCK;
+                    }
+                    break;
+
+                case VIEW_EDIT_SMART:
+                    if (btn == BTN_MENU || btn == BTN_POWER) {
+                        send_audio_cue(shared, lock, AUDIO_CUE_BACK);
+                        cancel_hud_until_ms = now_ms + 500u;
+                        screen = VIEW_SUB_SETUP;
+                    } else if (btn == BTN_UP || btn == BTN_DOWN) {
+                        ed_ext.smart_mode = (uint8_t)!ed_ext.smart_mode;
+                    } else if (btn == BTN_INPUT) {
+                        send_ext_cmd(shared, lock, &ed_ext);
+                        send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
+                        st.ext.smart_mode = ed_ext.smart_mode;
                         saved_hud_until_ms = now_ms + SAVED_HUD_MS;
                         screen = VIEW_CLOCK;
                     }
@@ -1445,7 +1468,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 }
 
                 if (st.usb_present) {
-                    if (is_night_window(st.hour, st.min)) {
+                    if (st.ext.smart_mode && is_night_window(st.hour, st.min)) {
                         wave_frame = 0; // Nighttime zero-motion mode
                     } else if ((int32_t)(now_ms - next_anim_ms) >= 0) {
                         next_anim_ms = now_ms + 180u;
@@ -1688,6 +1711,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 snprintf(line, sizeof(line), "CAL %s%d.%02dC",
                          (oq < 0) ? "-" : "+", ao / 4, (ao % 4) * 25);
                 draw_or_scroll(line, now_ms);
+            } else if (screen == VIEW_EDIT_SMART) {
+                draw_or_scroll(ed_ext.smart_mode ? STR_SMART_ON : STR_SMART_OFF, now_ms);
             } else if (screen == VIEW_EDIT_CHIME) {
                 draw_or_scroll(ed_cfg.chime_en ? STR_CHIME_ON : STR_CHIME_OFF, now_ms);
             } else if (screen == VIEW_EDIT_FMT) {
