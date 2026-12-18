@@ -893,7 +893,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
         // Render active screen
         if (!disp_sleep) {
-            char line[16];
+            char line[24];
             if (screen == VIEW_CLOCK) {
                 uint8_t disp_hr = st.hour;
                 if (!st.settings.fmt_24h) {
