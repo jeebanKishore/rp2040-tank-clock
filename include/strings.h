@@ -62,7 +62,7 @@
 #define STR_FMT_12H          "12 HOUR"
 #define STR_FMT_24H          "24 HOUR"
 #define STR_AUTO_BRIGHT      "AUTO BRIGHT"
-#define STR_USB_POWER        "USB POWER"
-#define STR_BATTERY          "BATTERY"
+#define STR_USB_POWER        "USB IN"
+#define STR_BATTERY          "ON BATTERY"
 
 #endif // APP_STRINGS_H
