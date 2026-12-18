@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define SETTINGS_EEPROM_ADDR 0x0000u
-#define SETTINGS_MAGIC       0x544B4331u // "TKC1"
+#define SETTINGS_MAGIC       0x544B4332u // "TKC2"
 
 typedef struct {
     uint32_t magic;
@@ -36,6 +36,8 @@ void settings_load_defaults(clock_settings_t *out) {
     out->al2_hour   = 8;
     out->al2_min    = 0;
     out->sound_en   = 1;
+    out->chime_en   = 1;
+    out->snake_hi   = 0;
 }
 
 bool settings_load_eeprom(clock_settings_t *out) {

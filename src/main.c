@@ -187,8 +187,8 @@ int main(void) {
                     }
                 }
 
-                // Daytime hourly chime (07:00..22:00, USB present, sound enabled)
-                if (g_shared.settings.sound_en && stable_usb &&
+                // Daytime hourly chime (07:00..22:00, USB present, chime enabled)
+                if (g_shared.settings.chime_en && stable_usb &&
                     rtc.min == 0 && rtc.sec < 2 && rtc.hour != last_chime_hr &&
                     rtc.hour >= 7 && rtc.hour <= 22 && g_shared.alarm_ringing == 0) {
                     last_chime_hr = rtc.hour;

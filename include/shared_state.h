@@ -13,7 +13,9 @@ typedef struct {
     uint8_t al2_en;         // 0 or 1
     uint8_t al2_hour;       // 0..23
     uint8_t al2_min;        // 0..59
-    uint8_t sound_en;       // 1 = key clicks & hourly chime enabled
+    uint8_t sound_en;       // 1 = key clicks enabled
+    uint8_t chime_en;       // 1 = daytime hourly chime enabled
+    uint16_t snake_hi;      // Snake high score
 } clock_settings_t;
 
 typedef enum {

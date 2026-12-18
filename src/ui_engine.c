@@ -1,10 +1,12 @@
 #include "ui_engine.h"
+#include "ambient_shows.h"
 #include "config.h"
 #include "font_5x7.h"
 #include "font_bold7x8.h"
 #include "hw_selftest.h"
 #include "keypad_adc.h"
 #include "max7219.h"
+#include "mini_games.h"
 #include "pico/stdlib.h"
 #include <stdio.h>
 #include <string.h>
@@ -12,6 +14,7 @@
 #define BAT_SLEEP_DELAY_MS    4000u
 #define BAT_KEY_WAKE_MS       5000u
 #define EMI_REFRESH_MS        10000u
+#define MENU_AUTO_HOME_MS     20000u
 
 typedef enum {
     BTN_NONE = 0,
@@ -26,11 +29,20 @@ typedef enum {
 typedef enum {
     VIEW_CLOCK = 0,
     VIEW_INFO,
-    VIEW_MENU_LIST,
+    VIEW_TOP_MENU,
+    VIEW_SUB_ALRMS,
+    VIEW_SUB_GAMES,
+    VIEW_SUB_SHOW,
+    VIEW_SUB_SETUP,
+    VIEW_TIMER,
+    VIEW_STOPWATCH,
+    VIEW_PLAY_GAME,
+    VIEW_PLAY_SHOW,
     VIEW_EDIT_TIME,
     VIEW_EDIT_DATE,
     VIEW_EDIT_AL1,
     VIEW_EDIT_AL2,
+    VIEW_EDIT_CHIME,
     VIEW_EDIT_FMT,
     VIEW_EDIT_BRT,
     VIEW_EDIT_SND
@@ -82,7 +94,6 @@ static uint8_t compute_usb_brightness(const shared_state_t *st) {
     if (st->settings.brightness > 0) {
         return st->settings.brightness;
     }
-    // AUTO: night dim 23:00..06:29 -> 0x01, daytime -> 0x06
     if (st->hour >= 23 || st->hour < 6 || (st->hour == 6 && st->min < 30)) {
         return 0x01;
     }
@@ -92,7 +103,7 @@ static uint8_t compute_usb_brightness(const shared_state_t *st) {
 static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat) {
     static ui_btn_t stable = BTN_NONE, cand = BTN_NONE;
     static uint8_t cnt = 0;
-    static uint32_t press_ms = 0, next_rep_ms = 0;
+    static uint32_t next_rep_ms = 0;
 
     *is_repeat = false;
     uint16_t r1 = keypad_adc_read_raw(KEY1_ADC_CH);
@@ -116,7 +127,6 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat) {
             if (++cnt >= 3) {
                 stable = raw_btn;
                 cnt = 0;
-                press_ms = now_ms;
                 next_rep_ms = now_ms + 450u;
                 return stable;
             }
@@ -130,7 +140,6 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat) {
             (int32_t)(now_ms - next_rep_ms) >= 0) {
             next_rep_ms = now_ms + 110u;
             *is_repeat = true;
-            (void)press_ms;
             return stable;
         }
     }
@@ -155,7 +164,7 @@ static void render_clock_screen(const shared_state_t *st,
                                 uint8_t wave_frame, uint32_t now_ms, bool blink_on) {
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
 
-    // --- Module [0]: Top-left = USB AC wave / Battery, Top-right = A/P, Bottom = AL1/AL2 ---
+    // Module [0]: Top-left = USB AC wave / Battery, Top-right = A/P, Bottom = AL1/AL2
     const uint8_t *pwr_icon = st->usb_present ? AC_WAVE_FRAMES[wave_frame & 3u] : BAT_FULL_ICON;
     for (int c = 0; c < 4; c++) {
         for (int r = 0; r < 5; r++) {
@@ -183,33 +192,46 @@ static void render_clock_screen(const shared_state_t *st,
         set_px(fb[0], 5, 7); set_px(fb[0], 6, 7); set_px(fb[0], 7, 7);
     }
 
-    // --- Modules [1..4]: 7x8 thick digits with lub-dub heartbeat colon across [2|3] ---
+    // Modules [1..4]: 7x8 thick digits with lub-dub heartbeat colon across [2|3]
     draw_digit_slide(fb[1], 0, old_d[0], new_d[0], slide_step[0]);
     draw_digit_slide(fb[2], 0, old_d[1], new_d[1], slide_step[1]);
 
     bool top_outer = true, top_inner = true, bot_inner = true, bot_outer = true;
     if (st->usb_present) {
-        uint32_t hb = now_ms % 1000u; // 1 Hz human lub-dub heartbeat
+        uint32_t hb = now_ms % 1000u;
         if (hb < 120u) {
-            // "lub": full 8 dots
+            // lub
         } else if (hb < 210u) {
-            top_outer = false; bot_outer = false; // settle inner 4
+            top_outer = false; bot_outer = false;
         } else if (hb < 330u) {
-            // "dub": full 8 dots
+            // dub
         } else if (hb < 460u) {
-            top_inner = false; bot_inner = false; // fade outer 4
+            top_inner = false; bot_inner = false;
         } else {
-            top_outer = top_inner = bot_inner = bot_outer = false; // rest
+            top_outer = top_inner = bot_inner = bot_outer = false;
         }
     }
     if (top_outer) { set_px(fb[2], 7, 1); set_px(fb[3], 0, 1); }
     if (top_inner) { set_px(fb[2], 7, 2); set_px(fb[3], 0, 2); }
     if (bot_inner) { set_px(fb[2], 7, 5); set_px(fb[3], 0, 5); }
     if (bot_outer) { set_px(fb[2], 7, 6); set_px(fb[3], 0, 6); }
+
     draw_digit_slide(fb[3], 1, old_d[2], new_d[2], slide_step[2]);
     draw_digit_slide(fb[4], 1, old_d[3], new_d[3], slide_step[3]);
 
     max7219_flush(fb);
+}
+
+static game_btn_t map_game_btn(ui_btn_t b) {
+    switch (b) {
+        case BTN_UP:    return GB_UP;
+        case BTN_DOWN:  return GB_DOWN;
+        case BTN_MENU:  return GB_LEFT;
+        case BTN_AUTO:  return GB_RIGHT;
+        case BTN_INPUT: return GB_OK;
+        case BTN_POWER: return GB_BACK;
+        default:        return GB_NONE;
+    }
 }
 
 void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
@@ -218,36 +240,38 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
     shared_state_t st = {0};
     ui_screen_t screen = VIEW_CLOCK;
-    uint8_t menu_idx = 0;
-    uint8_t edit_field = 0;
+    uint8_t top_idx = 0, sub_idx = 0, edit_field = 0;
     uint8_t ed_h = 12, ed_m = 0, ed_y = 26, ed_mo = 12, ed_d = 18;
     clock_settings_t ed_cfg = {0};
+
+    // Timer & Stopwatch state
+    uint32_t tmr_set_sec = 300u, tmr_rem_ms = 300000u, tmr_last_ms = 0;
+    bool tmr_run = false, tmr_done = false;
+    uint32_t sw_elap_ms = 0, sw_last_ms = 0;
+    bool sw_run = false;
+
+    game_id_t active_game = GAME_SNAKE;
+    show_id_t active_show = SHOW_RAIN;
 
     int8_t cur_d[4] = {-1, -1, -1, -1};
     int8_t old_d[4] = {-1, -1, -1, -1};
     uint8_t slide_step[4] = {0, 0, 0, 0};
 
-    bool prev_usb = true;
-    bool disp_sleep = false;
-    bool user_sleep = false;
-    uint32_t bat_start_ms = 0;
-    uint32_t bat_wake_until_ms = 0;
-    uint32_t info_until_ms = 0;
-
-    uint32_t next_anim_ms = 0;
-    uint32_t next_slide_ms = 0;
-    uint32_t next_emi_ms = 0;
+    bool prev_usb = true, disp_sleep = false, user_sleep = false, first_frame = true;
+    uint32_t bat_start_ms = 0, bat_wake_until_ms = 0, last_input_ms = 0;
+    uint32_t next_anim_ms = 0, next_slide_ms = 0, next_emi_ms = 0;
     uint8_t wave_frame = 0;
-    bool first_frame = true;
 
-    static const char *const MENU_NAMES[8] = {
-        "TIME", "DATE", "ALRM 1", "ALRM 2", "FMT", "BRT", "SOUND", "HW TST"
-    };
+    static const char *const TOP_MENU[7]   = {"ALRMs", "TIMER", "STOPW", "GAMES", "SHOW", "INFO", "SETUP"};
+    static const char *const SUB_ALRMS[3]  = {"ALRM 1", "ALRM 2", "CHIME"};
+    static const char *const SUB_GAMES[3]  = {"SNAKE", "JUMP", "PONG"};
+    static const char *const SUB_SHOW[4]   = {"RAIN", "WAVE", "LIFE", "STARS"};
+    static const char *const SUB_SETUP[6]  = {"TIME", "DATE", "FMT", "BRT", "SOUND", "HW TST"};
+    static const uint8_t SLIDE_STEP_MS[8]  = {0, 95, 70, 45, 35, 45, 70, 105};
 
     while (true) {
         uint32_t now_ms = to_ms_since_boot(get_absolute_time());
 
-        // Snapshot shared state from Core 0
         uint32_t irq = spin_lock_blocking(lock);
         st = *shared;
         shared->core1_heartbeat++;
@@ -266,13 +290,14 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             continue;
         }
 
-        // Detect USB <-> Battery power transitions
+        // USB <-> Battery transitions
         if (first_frame || st.usb_present != prev_usb) {
             prev_usb = st.usb_present;
             if (!st.usb_present) {
                 bat_start_ms = now_ms;
                 bat_wake_until_ms = 0;
                 memset(slide_step, 0, sizeof(slide_step));
+                screen = VIEW_CLOCK; // Battery preemption
                 max7219_set_intensity(0x00);
             } else {
                 disp_sleep = user_sleep;
@@ -281,11 +306,40 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             }
         }
 
+        // Background Timer tick
+        if (tmr_run) {
+            uint32_t dt = now_ms - tmr_last_ms;
+            tmr_last_ms = now_ms;
+            if (dt >= tmr_rem_ms) {
+                tmr_rem_ms = 0;
+                tmr_run = false;
+                tmr_done = true;
+                screen = VIEW_TIMER;
+                if (disp_sleep) { disp_sleep = false; max7219_set_shutdown(false); }
+            } else {
+                tmr_rem_ms -= dt;
+            }
+        }
+        if (tmr_done && ((now_ms / 400u) & 1u) == 0) {
+            send_cmd(shared, lock, CORE_CMD_KEY_CHIRP, 0, 0, 0, NULL);
+        }
+
+        // Background Stopwatch tick
+        if (sw_run) {
+            sw_elap_ms += (now_ms - sw_last_ms);
+            sw_last_ms = now_ms;
+        }
+
         // Poll keypad
         bool is_rep = false;
         ui_btn_t btn = poll_keypad(now_ms, &is_rep);
         if (btn != BTN_NONE) {
-            if (!is_rep && st.settings.sound_en) {
+            last_input_ms = now_ms;
+            if (tmr_done) {
+                tmr_done = false;
+                btn = BTN_NONE;
+            } else if (!is_rep && st.settings.sound_en &&
+                       screen != VIEW_PLAY_GAME) {
                 send_cmd(shared, lock, CORE_CMD_KEY_CHIRP, 0, 0, 0, NULL);
             }
             if (!st.usb_present) {
@@ -294,26 +348,28 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     disp_sleep = false;
                     max7219_set_shutdown(false);
                     max7219_set_intensity(0x00);
-                    btn = BTN_NONE; // First press just wakes display cleanly
+                    btn = BTN_NONE;
                 }
             }
         }
 
-        // Handle ringing alarm stop/snooze
-        if (st.alarm_ringing != 0 && btn != BTN_NONE) {
-            if (btn == BTN_INPUT) {
-                send_cmd(shared, lock, CORE_CMD_SNOOZE_ALARM, 0, 0, 0, NULL);
-            } else {
-                send_cmd(shared, lock, CORE_CMD_STOP_ALARM, 0, 0, 0, NULL);
+        // Alarm preemption
+        if (st.alarm_ringing != 0) {
+            screen = VIEW_CLOCK;
+            if (disp_sleep) { disp_sleep = false; max7219_set_shutdown(false); }
+            if (btn != BTN_NONE) {
+                send_cmd(shared, lock,
+                         (btn == BTN_INPUT) ? CORE_CMD_SNOOZE_ALARM : CORE_CMD_STOP_ALARM,
+                         0, 0, 0, NULL);
+                btn = BTN_NONE;
             }
-            btn = BTN_NONE;
         }
 
-        // Battery sleep policy: 4s after USB removal (unless alarm ringing or key wake)
+        // Battery sleep policy (4s)
         if (!st.usb_present && st.alarm_ringing == 0 && screen == VIEW_CLOCK) {
-            bool awake_for_key = (bat_wake_until_ms != 0) &&
-                                 ((int32_t)(bat_wake_until_ms - now_ms) > 0);
-            bool should_sleep = !awake_for_key &&
+            bool awake_key = (bat_wake_until_ms != 0) &&
+                             ((int32_t)(bat_wake_until_ms - now_ms) > 0);
+            bool should_sleep = !awake_key &&
                                 ((uint32_t)(now_ms - bat_start_ms) >= BAT_SLEEP_DELAY_MS);
             if (should_sleep != disp_sleep) {
                 disp_sleep = should_sleep;
@@ -321,17 +377,21 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             }
         }
 
-        // Handle UI navigation & button actions
+        // 20-second Auto-Home on idle menus/info
+        if (screen != VIEW_CLOCK && screen != VIEW_PLAY_GAME &&
+            screen != VIEW_PLAY_SHOW && screen != VIEW_TIMER &&
+            screen != VIEW_STOPWATCH &&
+            (uint32_t)(now_ms - last_input_ms) >= MENU_AUTO_HOME_MS) {
+            screen = VIEW_CLOCK;
+        }
+
+        // Handle button events per screen
         if (btn != BTN_NONE) {
             switch (screen) {
                 case VIEW_CLOCK:
-                    if (btn == BTN_MENU) {
-                        screen = VIEW_MENU_LIST;
-                        menu_idx = 0;
-                    } else if (btn == BTN_UP || btn == BTN_DOWN || btn == BTN_INPUT) {
-                        screen = VIEW_INFO;
-                        info_until_ms = now_ms + 3000u;
-                    } else if (btn == BTN_AUTO) {
+                    if (btn == BTN_MENU) { screen = VIEW_TOP_MENU; top_idx = 0; }
+                    else if (btn == BTN_UP || btn == BTN_DOWN || btn == BTN_INPUT) { screen = VIEW_INFO; }
+                    else if (btn == BTN_AUTO) {
                         ed_cfg = st.settings;
                         if (ed_cfg.brightness == 0) ed_cfg.brightness = 2;
                         else if (ed_cfg.brightness < 6) ed_cfg.brightness = 6;
@@ -349,31 +409,68 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     screen = VIEW_CLOCK;
                     break;
 
-                case VIEW_MENU_LIST:
-                    if (btn == BTN_MENU || btn == BTN_POWER) {
-                        screen = VIEW_CLOCK;
-                    } else if (btn == BTN_DOWN) {
-                        menu_idx = (uint8_t)((menu_idx + 1u) % 8u);
-                    } else if (btn == BTN_UP) {
-                        menu_idx = (uint8_t)((menu_idx + 7u) % 8u);
-                    } else if (btn == BTN_INPUT) {
-                        edit_field = 0;
-                        ed_cfg = st.settings;
-                        if (menu_idx == 0) {
-                            ed_h = st.hour; ed_m = st.min; screen = VIEW_EDIT_TIME;
-                        } else if (menu_idx == 1) {
-                            ed_y = st.year; ed_mo = st.month; ed_d = st.date; screen = VIEW_EDIT_DATE;
-                        } else if (menu_idx == 2) {
-                            screen = VIEW_EDIT_AL1;
-                        } else if (menu_idx == 3) {
-                            screen = VIEW_EDIT_AL2;
-                        } else if (menu_idx == 4) {
-                            screen = VIEW_EDIT_FMT;
-                        } else if (menu_idx == 5) {
-                            screen = VIEW_EDIT_BRT;
-                        } else if (menu_idx == 6) {
-                            screen = VIEW_EDIT_SND;
-                        } else if (menu_idx == 7) {
+                case VIEW_TOP_MENU:
+                    if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_CLOCK;
+                    else if (btn == BTN_DOWN) top_idx = (uint8_t)((top_idx + 1u) % 7u);
+                    else if (btn == BTN_UP)   top_idx = (uint8_t)((top_idx + 6u) % 7u);
+                    else if (btn == BTN_INPUT) {
+                        sub_idx = 0;
+                        if (top_idx == 0) screen = VIEW_SUB_ALRMS;
+                        else if (top_idx == 1) screen = VIEW_TIMER;
+                        else if (top_idx == 2) screen = VIEW_STOPWATCH;
+                        else if (top_idx == 3) screen = VIEW_SUB_GAMES;
+                        else if (top_idx == 4) screen = VIEW_SUB_SHOW;
+                        else if (top_idx == 5) screen = VIEW_INFO;
+                        else screen = VIEW_SUB_SETUP;
+                    }
+                    break;
+
+                case VIEW_SUB_ALRMS:
+                    if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_TOP_MENU;
+                    else if (btn == BTN_DOWN) sub_idx = (uint8_t)((sub_idx + 1u) % 3u);
+                    else if (btn == BTN_UP)   sub_idx = (uint8_t)((sub_idx + 2u) % 3u);
+                    else if (btn == BTN_INPUT) {
+                        edit_field = 0; ed_cfg = st.settings;
+                        if (sub_idx == 0) screen = VIEW_EDIT_AL1;
+                        else if (sub_idx == 1) screen = VIEW_EDIT_AL2;
+                        else screen = VIEW_EDIT_CHIME;
+                    }
+                    break;
+
+                case VIEW_SUB_GAMES:
+                    if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_TOP_MENU;
+                    else if (btn == BTN_DOWN) sub_idx = (uint8_t)((sub_idx + 1u) % 3u);
+                    else if (btn == BTN_UP)   sub_idx = (uint8_t)((sub_idx + 2u) % 3u);
+                    else if (btn == BTN_INPUT) {
+                        active_game = (game_id_t)sub_idx;
+                        mini_games_start(active_game, now_ms);
+                        screen = VIEW_PLAY_GAME;
+                    }
+                    break;
+
+                case VIEW_SUB_SHOW:
+                    if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_TOP_MENU;
+                    else if (btn == BTN_DOWN) sub_idx = (uint8_t)((sub_idx + 1u) % 4u);
+                    else if (btn == BTN_UP)   sub_idx = (uint8_t)((sub_idx + 3u) % 4u);
+                    else if (btn == BTN_INPUT) {
+                        active_show = (show_id_t)sub_idx;
+                        ambient_shows_start(active_show, now_ms);
+                        screen = VIEW_PLAY_SHOW;
+                    }
+                    break;
+
+                case VIEW_SUB_SETUP:
+                    if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_TOP_MENU;
+                    else if (btn == BTN_DOWN) sub_idx = (uint8_t)((sub_idx + 1u) % 6u);
+                    else if (btn == BTN_UP)   sub_idx = (uint8_t)((sub_idx + 5u) % 6u);
+                    else if (btn == BTN_INPUT) {
+                        edit_field = 0; ed_cfg = st.settings;
+                        if (sub_idx == 0) { ed_h = st.hour; ed_m = st.min; screen = VIEW_EDIT_TIME; }
+                        else if (sub_idx == 1) { ed_y = st.year; ed_mo = st.month; ed_d = st.date; screen = VIEW_EDIT_DATE; }
+                        else if (sub_idx == 2) screen = VIEW_EDIT_FMT;
+                        else if (sub_idx == 3) screen = VIEW_EDIT_BRT;
+                        else if (sub_idx == 4) screen = VIEW_EDIT_SND;
+                        else {
                             uint32_t irq2 = spin_lock_blocking(lock);
                             shared->core1_pause_wd = true;
                             spin_unlock(lock, irq2);
@@ -387,8 +484,45 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     }
                     break;
 
+                case VIEW_TIMER:
+                    if (btn == BTN_POWER || btn == BTN_MENU) { screen = VIEW_TOP_MENU; }
+                    else if (!tmr_run && (btn == BTN_UP || btn == BTN_DOWN)) {
+                        int32_t s = (int32_t)tmr_set_sec + ((btn == BTN_UP) ? 60 : -60);
+                        if (s < 60) s = 60;
+                        if (s > 3600) s = 3600;
+                        tmr_set_sec = (uint32_t)s;
+                        tmr_rem_ms = tmr_set_sec * 1000u;
+                    } else if (btn == BTN_INPUT) {
+                        tmr_run = !tmr_run;
+                        tmr_last_ms = now_ms;
+                    } else if (btn == BTN_AUTO) {
+                        tmr_run = false;
+                        tmr_rem_ms = tmr_set_sec * 1000u;
+                    }
+                    break;
+
+                case VIEW_STOPWATCH:
+                    if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_TOP_MENU;
+                    else if (btn == BTN_INPUT) { sw_run = !sw_run; sw_last_ms = now_ms; }
+                    else if (btn == BTN_AUTO)  { sw_run = false; sw_elap_ms = 0; }
+                    break;
+
+                case VIEW_PLAY_SHOW:
+                    if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_SUB_SHOW;
+                    else if (btn == BTN_DOWN) {
+                        active_show = (show_id_t)((active_show + 1) % 4);
+                        ambient_shows_start(active_show, now_ms);
+                    } else if (btn == BTN_UP) {
+                        active_show = (show_id_t)((active_show + 3) % 4);
+                        ambient_shows_start(active_show, now_ms);
+                    }
+                    break;
+
+                case VIEW_PLAY_GAME:
+                    break; // Handled in mini_games_step()
+
                 case VIEW_EDIT_TIME:
-                    if (btn == BTN_MENU || btn == BTN_POWER) { screen = VIEW_MENU_LIST; }
+                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_SETUP;
                     else if (btn == BTN_UP) {
                         if (edit_field == 0) ed_h = (uint8_t)((ed_h + 1u) % 24u);
                         else ed_m = (uint8_t)((ed_m + 1u) % 60u);
@@ -397,15 +531,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         else ed_m = (uint8_t)((ed_m + 59u) % 60u);
                     } else if (btn == BTN_INPUT) {
                         if (edit_field == 0) edit_field = 1;
-                        else {
-                            send_cmd(shared, lock, CORE_CMD_SET_TIME, ed_h, ed_m, 0, NULL);
-                            screen = VIEW_CLOCK;
-                        }
+                        else { send_cmd(shared, lock, CORE_CMD_SET_TIME, ed_h, ed_m, 0, NULL); screen = VIEW_CLOCK; }
                     }
                     break;
 
                 case VIEW_EDIT_DATE:
-                    if (btn == BTN_MENU || btn == BTN_POWER) { screen = VIEW_MENU_LIST; }
+                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_SETUP;
                     else if (btn == BTN_UP || btn == BTN_DOWN) {
                         int delta = (btn == BTN_UP) ? 1 : -1;
                         if (edit_field == 0) ed_d = (uint8_t)(((ed_d - 1 + delta + 31) % 31) + 1);
@@ -413,10 +544,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         else ed_y = (uint8_t)((ed_y + delta + 100) % 100);
                     } else if (btn == BTN_INPUT) {
                         if (edit_field < 2) edit_field++;
-                        else {
-                            send_cmd(shared, lock, CORE_CMD_SET_DATE, ed_y, ed_mo, ed_d, NULL);
-                            screen = VIEW_CLOCK;
-                        }
+                        else { send_cmd(shared, lock, CORE_CMD_SET_DATE, ed_y, ed_mo, ed_d, NULL); screen = VIEW_CLOCK; }
                     }
                     break;
 
@@ -425,7 +553,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     uint8_t *en = (screen == VIEW_EDIT_AL1) ? &ed_cfg.al1_en : &ed_cfg.al2_en;
                     uint8_t *ah = (screen == VIEW_EDIT_AL1) ? &ed_cfg.al1_hour : &ed_cfg.al2_hour;
                     uint8_t *am = (screen == VIEW_EDIT_AL1) ? &ed_cfg.al1_min : &ed_cfg.al2_min;
-                    if (btn == BTN_MENU || btn == BTN_POWER) { screen = VIEW_MENU_LIST; }
+                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_ALRMS;
                     else if (btn == BTN_UP || btn == BTN_DOWN) {
                         int delta = (btn == BTN_UP) ? 1 : -1;
                         if (edit_field == 0) *en = (uint8_t)(!*en);
@@ -433,55 +561,47 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         else *am = (uint8_t)((*am + delta + 60) % 60);
                     } else if (btn == BTN_INPUT) {
                         if (edit_field < 2) edit_field++;
-                        else {
-                            send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
-                            screen = VIEW_CLOCK;
-                        }
+                        else { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); screen = VIEW_CLOCK; }
                     }
                     break;
                 }
 
+                case VIEW_EDIT_CHIME:
+                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_ALRMS;
+                    else if (btn == BTN_UP || btn == BTN_DOWN) ed_cfg.chime_en = (uint8_t)!ed_cfg.chime_en;
+                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); screen = VIEW_CLOCK; }
+                    break;
+
                 case VIEW_EDIT_FMT:
-                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_MENU_LIST;
+                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_SETUP;
                     else if (btn == BTN_UP || btn == BTN_DOWN) ed_cfg.fmt_24h = (uint8_t)!ed_cfg.fmt_24h;
-                    else if (btn == BTN_INPUT) {
-                        send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
-                        screen = VIEW_CLOCK;
-                    }
+                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); screen = VIEW_CLOCK; }
                     break;
 
                 case VIEW_EDIT_BRT:
-                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_MENU_LIST;
+                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_SETUP;
                     else if (btn == BTN_UP) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 1u) % 16u);
                     else if (btn == BTN_DOWN) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 15u) % 16u);
-                    else if (btn == BTN_INPUT) {
-                        send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
-                        screen = VIEW_CLOCK;
-                    }
-                    if (st.usb_present) {
-                        max7219_set_intensity(ed_cfg.brightness ? ed_cfg.brightness : 6);
-                    }
+                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); screen = VIEW_CLOCK; }
+                    if (st.usb_present) max7219_set_intensity(ed_cfg.brightness ? ed_cfg.brightness : 6);
                     break;
 
                 case VIEW_EDIT_SND:
-                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_MENU_LIST;
+                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_SETUP;
                     else if (btn == BTN_UP || btn == BTN_DOWN) ed_cfg.sound_en = (uint8_t)!ed_cfg.sound_en;
-                    else if (btn == BTN_INPUT) {
-                        send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
-                        screen = VIEW_CLOCK;
-                    }
+                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); screen = VIEW_CLOCK; }
                     break;
             }
         }
 
-        // Periodic MAX7219 register refresh (every 10s) against EMI glitches
+        // Periodic MAX7219 register refresh (10s)
         if ((int32_t)(now_ms - next_emi_ms) >= 0) {
             uint8_t brt = st.usb_present ? compute_usb_brightness(&st) : 0x00;
             max7219_refresh_registers(brt, disp_sleep);
             next_emi_ms = now_ms + EMI_REFRESH_MS;
         }
 
-        // Render active screen (skip SPI work when display is in shutdown)
+        // Render active screen
         if (!disp_sleep) {
             char line[16];
             if (screen == VIEW_CLOCK) {
@@ -497,8 +617,6 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     (int8_t)(st.min % 10)
                 };
 
-                static const uint8_t SLIDE_STEP_MS[8] = {0, 95, 70, 45, 35, 45, 70, 105};
-
                 if (first_frame) {
                     memcpy(cur_d, target_d, sizeof(cur_d));
                     memcpy(old_d, target_d, sizeof(old_d));
@@ -509,20 +627,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     for (int i = 0; i < 4; i++) {
                         if (target_d[i] != cur_d[i]) {
                             if (st.usb_present) {
-                                old_d[i] = cur_d[i];
-                                cur_d[i] = target_d[i];
-                                slide_step[i] = 1;
-                                started = true;
+                                old_d[i] = cur_d[i]; cur_d[i] = target_d[i];
+                                slide_step[i] = 1; started = true;
                             } else {
-                                old_d[i] = target_d[i];
-                                cur_d[i] = target_d[i];
+                                old_d[i] = target_d[i]; cur_d[i] = target_d[i];
                                 slide_step[i] = 0;
                             }
                         }
                     }
-                    if (started) {
-                        next_slide_ms = now_ms + SLIDE_STEP_MS[1];
-                    }
+                    if (started) next_slide_ms = now_ms + SLIDE_STEP_MS[1];
                 }
 
                 if (st.usb_present && (int32_t)(now_ms - next_slide_ms) >= 0) {
@@ -530,8 +643,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     for (int i = 0; i < 4; i++) {
                         if (slide_step[i] > 0) {
                             if (++slide_step[i] >= 8) {
-                                slide_step[i] = 0;
-                                old_d[i] = cur_d[i];
+                                slide_step[i] = 0; old_d[i] = cur_d[i];
                             } else {
                                 next_delay = SLIDE_STEP_MS[slide_step[i]];
                             }
@@ -545,22 +657,50 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     wave_frame = (uint8_t)((wave_frame + 1u) & 3u);
                 }
 
-                bool blink_on = ((now_ms / 250u) & 1u) == 0;
                 render_clock_screen(&st, old_d, cur_d, slide_step,
-                                    wave_frame, now_ms, blink_on);
-            } else if (screen == VIEW_INFO) {
-                if ((int32_t)(now_ms - info_until_ms) >= 0) {
-                    screen = VIEW_CLOCK;
-                } else {
-                    int tw = (int)st.temp_c;
-                    snprintf(line, sizeof(line), "%02u/%02u", st.date, st.month);
-                    if (((info_until_ms - now_ms) / 1500u) == 0) {
-                        snprintf(line, sizeof(line), "T:%02dC", tw);
+                                    wave_frame, now_ms, ((now_ms / 250u) & 1u) == 0);
+            } else if (screen == VIEW_PLAY_GAME) {
+                uint16_t sc = 0;
+                bool eat = false;
+                if (!mini_games_step(map_game_btn(btn), now_ms, &sc, &eat)) {
+                    if (active_game == GAME_SNAKE && sc > st.settings.snake_hi) {
+                        ed_cfg = st.settings;
+                        ed_cfg.snake_hi = sc;
+                        send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
                     }
-                    max7219_draw_text(line);
+                    screen = VIEW_SUB_GAMES;
+                } else if (eat && st.settings.sound_en) {
+                    send_cmd(shared, lock, CORE_CMD_KEY_CHIRP, 0, 0, 0, NULL);
                 }
-            } else if (screen == VIEW_MENU_LIST) {
-                max7219_draw_text(MENU_NAMES[menu_idx]);
+            } else if (screen == VIEW_PLAY_SHOW) {
+                ambient_shows_step(active_show, now_ms);
+            } else if (screen == VIEW_TIMER) {
+                uint32_t s = (tmr_rem_ms + 999u) / 1000u;
+                snprintf(line, sizeof(line), "%02lu:%02lu",
+                         (unsigned long)(s / 60u), (unsigned long)(s % 60u));
+                max7219_draw_text(tmr_done ? "DONE!!" : line);
+            } else if (screen == VIEW_STOPWATCH) {
+                uint32_t s = sw_elap_ms / 1000u;
+                snprintf(line, sizeof(line), "%02lu:%02lu",
+                         (unsigned long)((s / 60u) % 100u), (unsigned long)(s % 60u));
+                max7219_draw_text(line);
+            } else if (screen == VIEW_INFO) {
+                uint32_t phase = (now_ms / 1500u) % 4u;
+                if (phase == 0) snprintf(line, sizeof(line), "%02u/%02u", st.date, st.month);
+                else if (phase == 1) snprintf(line, sizeof(line), "T:%02dC", (int)st.temp_c);
+                else if (phase == 2) snprintf(line, sizeof(line), "%s", st.usb_present ? "USB AC" : "BATTRY");
+                else snprintf(line, sizeof(line), "HI:%03u", st.settings.snake_hi);
+                max7219_draw_text(line);
+            } else if (screen == VIEW_TOP_MENU) {
+                max7219_draw_text(TOP_MENU[top_idx]);
+            } else if (screen == VIEW_SUB_ALRMS) {
+                max7219_draw_text(SUB_ALRMS[sub_idx]);
+            } else if (screen == VIEW_SUB_GAMES) {
+                max7219_draw_text(SUB_GAMES[sub_idx]);
+            } else if (screen == VIEW_SUB_SHOW) {
+                max7219_draw_text(SUB_SHOW[sub_idx]);
+            } else if (screen == VIEW_SUB_SETUP) {
+                max7219_draw_text(SUB_SETUP[sub_idx]);
             } else if (screen == VIEW_EDIT_TIME) {
                 snprintf(line, sizeof(line), "T%02u:%02u", ed_h, ed_m);
                 max7219_draw_text(line);
@@ -576,20 +716,18 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 if (edit_field == 0) snprintf(line, sizeof(line), "AL:%s", en ? "ON" : "OF");
                 else snprintf(line, sizeof(line), "A%02u:%02u", ah, am);
                 max7219_draw_text(line);
+            } else if (screen == VIEW_EDIT_CHIME) {
+                max7219_draw_text(ed_cfg.chime_en ? "CHM:ON" : "CHM:OF");
             } else if (screen == VIEW_EDIT_FMT) {
                 max7219_draw_text(ed_cfg.fmt_24h ? "24H" : "12H");
             } else if (screen == VIEW_EDIT_BRT) {
                 if (ed_cfg.brightness == 0) max7219_draw_text("B:AUTO");
-                else {
-                    snprintf(line, sizeof(line), "B: %02u", ed_cfg.brightness);
-                    max7219_draw_text(line);
-                }
+                else { snprintf(line, sizeof(line), "B: %02u", ed_cfg.brightness); max7219_draw_text(line); }
             } else if (screen == VIEW_EDIT_SND) {
                 max7219_draw_text(ed_cfg.sound_en ? "SND:ON" : "SND:OF");
             }
         }
 
-        // Low refresh rate in battery sleep, responsive 20 ms loop when awake
         sleep_ms(disp_sleep ? 60 : 20);
     }
 }

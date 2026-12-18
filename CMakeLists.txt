@@ -22,6 +22,8 @@ add_executable(tank_clock
     src/power_mgr.c
     src/settings_store.c
     src/ui_engine.c
+    src/mini_games.c
+    src/ambient_shows.c
     src/hw_selftest.c
     src/bringup_diag.c
 )
