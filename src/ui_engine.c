@@ -152,7 +152,7 @@ static void send_cmd(shared_state_t *shared, spin_lock_t *lock,
 static void render_clock_screen(const shared_state_t *st,
                                 const int8_t old_d[4], const int8_t new_d[4],
                                 const uint8_t slide_step[4],
-                                uint8_t wave_frame, bool colon_on, bool blink_on) {
+                                uint8_t wave_frame, uint32_t now_ms, bool blink_on) {
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
 
     // --- Module [0]: Top-left = USB AC wave / Battery, Top-right = A/P, Bottom = AL1/AL2 ---
@@ -183,15 +183,29 @@ static void render_clock_screen(const shared_state_t *st,
         set_px(fb[0], 5, 7); set_px(fb[0], 6, 7); set_px(fb[0], 7, 7);
     }
 
-    // --- Modules [1..4]: 7x8 thick digits with colon across [2|3] ---
+    // --- Modules [1..4]: 7x8 thick digits with lub-dub heartbeat colon across [2|3] ---
     draw_digit_slide(fb[1], 0, old_d[0], new_d[0], slide_step[0]);
     draw_digit_slide(fb[2], 0, old_d[1], new_d[1], slide_step[1]);
-    if (colon_on) {
-        set_px(fb[2], 7, 1); set_px(fb[2], 7, 2);
-        set_px(fb[2], 7, 5); set_px(fb[2], 7, 6);
-        set_px(fb[3], 0, 1); set_px(fb[3], 0, 2);
-        set_px(fb[3], 0, 5); set_px(fb[3], 0, 6);
+
+    bool top_outer = true, top_inner = true, bot_inner = true, bot_outer = true;
+    if (st->usb_present) {
+        uint32_t hb = now_ms % 1000u; // 1 Hz human lub-dub heartbeat
+        if (hb < 120u) {
+            // "lub": full 8 dots
+        } else if (hb < 210u) {
+            top_outer = false; bot_outer = false; // settle inner 4
+        } else if (hb < 330u) {
+            // "dub": full 8 dots
+        } else if (hb < 460u) {
+            top_inner = false; bot_inner = false; // fade outer 4
+        } else {
+            top_outer = top_inner = bot_inner = bot_outer = false; // rest
+        }
     }
+    if (top_outer) { set_px(fb[2], 7, 1); set_px(fb[3], 0, 1); }
+    if (top_inner) { set_px(fb[2], 7, 2); set_px(fb[3], 0, 2); }
+    if (bot_inner) { set_px(fb[2], 7, 5); set_px(fb[3], 0, 5); }
+    if (bot_outer) { set_px(fb[2], 7, 6); set_px(fb[3], 0, 6); }
     draw_digit_slide(fb[3], 1, old_d[2], new_d[2], slide_step[2]);
     draw_digit_slide(fb[4], 1, old_d[3], new_d[3], slide_step[3]);
 
@@ -531,10 +545,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     wave_frame = (uint8_t)((wave_frame + 1u) & 3u);
                 }
 
-                bool colon_on = st.usb_present ? ((st.sec & 1u) == 0) : true;
                 bool blink_on = ((now_ms / 250u) & 1u) == 0;
                 render_clock_screen(&st, old_d, cur_d, slide_step,
-                                    wave_frame, colon_on, blink_on);
+                                    wave_frame, now_ms, blink_on);
             } else if (screen == VIEW_INFO) {
                 if ((int32_t)(now_ms - info_until_ms) >= 0) {
                     screen = VIEW_CLOCK;
