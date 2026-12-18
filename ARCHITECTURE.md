@@ -1,6 +1,6 @@
 # RP2040 Desktop Tank Clock — Architecture & Hardware Brief
 
-**Status:** Phase 2 Dual-Core Firmware live and running on v2 perfboard hardware (`dev` branch).  
+**Status:** Phase 2.4 Dual-Core Firmware live and running on v2 perfboard hardware (`dev` branch).  
 **Toolchain:** Pico SDK `2.3.1`, CMake, Ninja, `arm-none-eabi-gcc 14.2.1` (C11, static allocation, `-Wall -Wextra -Werror=implicit-function-declaration`).  
 **Flash target:** Pro Micro-style RP2040 clone, **4 MB** Winbond `25Q32JVIQ` (`boards/promicro_rp2040_4mb.h`, `PICO_FLASH_SIZE_BYTES = 4 * 1024 * 1024`).
 
@@ -34,7 +34,10 @@
 Strict bus ownership ensures zero bus contention:
 
 - **Core 0 (`src/main.c`) — Supervisor & System**
-  - Exclusively owns **`I2C0`** (`DS3231` polling every `200 ms`, `AT24C32` CRC16 settings record `TKC3` at `0x0000`).
+  - Exclusively owns **`I2C0`** (`DS3231` 19-byte burst read + 9-clock recovery, `AT24C32` atomic A/B ping-pong `TKC4` settings at `0x0000`/`0x0020`).
+  - Dual-mode **`GP23` (`SQW/INT`)** falling-edge IRQ: `1 Hz SQW` quartz-locked colon/rollover on USB (1.5 s poll fallback) ↔ hardware `INT` alarm wake on battery.
+  - Non-blocking **`add_alarm_in_ms()` multi-signature `GP8` buzzer sequencer** (`8 ms` tick, `16 ms` back, double-tap confirm, twin-pip chime, timer done) + 4-stage progressive alarm ramp.
+  - Non-blocking **USB CDC CLI** (`SYNC YYYY-MM-DD HH:MM:SS`, `STAT`, `TEST`).
   - Owns hardware **watchdog** (`4 s` timeout); fed only when Core 1's `core1_heartbeat` advances (or `core1_pause_wd` is set during blocking `hw_selftest_run()`).
   - Debounces `GP22` USB 5 V sense (`~30 ms`).
   - Manages **`GP7` (`IP5306 KEY`)**: idle LOW on USB; single `100 ms` pulse on `USB_ABSENT` transition + every `20 s` while on battery.
