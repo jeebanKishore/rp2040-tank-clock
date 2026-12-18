@@ -483,18 +483,22 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     (int8_t)(st.min % 10)
                 };
 
+                static const uint8_t SLIDE_STEP_MS[8] = {0, 95, 70, 45, 35, 45, 70, 105};
+
                 if (first_frame) {
                     memcpy(cur_d, target_d, sizeof(cur_d));
                     memcpy(old_d, target_d, sizeof(old_d));
                     memset(slide_step, 0, sizeof(slide_step));
                     first_frame = false;
                 } else {
+                    bool started = false;
                     for (int i = 0; i < 4; i++) {
                         if (target_d[i] != cur_d[i]) {
                             if (st.usb_present) {
                                 old_d[i] = cur_d[i];
                                 cur_d[i] = target_d[i];
                                 slide_step[i] = 1;
+                                started = true;
                             } else {
                                 old_d[i] = target_d[i];
                                 cur_d[i] = target_d[i];
@@ -502,18 +506,24 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                             }
                         }
                     }
+                    if (started) {
+                        next_slide_ms = now_ms + SLIDE_STEP_MS[1];
+                    }
                 }
 
                 if (st.usb_present && (int32_t)(now_ms - next_slide_ms) >= 0) {
-                    next_slide_ms = now_ms + 35u;
+                    uint8_t next_delay = 45;
                     for (int i = 0; i < 4; i++) {
                         if (slide_step[i] > 0) {
                             if (++slide_step[i] >= 8) {
                                 slide_step[i] = 0;
                                 old_d[i] = cur_d[i];
+                            } else {
+                                next_delay = SLIDE_STEP_MS[slide_step[i]];
                             }
                         }
                     }
+                    next_slide_ms = now_ms + next_delay;
                 }
 
                 if (st.usb_present && (int32_t)(now_ms - next_anim_ms) >= 0) {
