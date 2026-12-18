@@ -265,7 +265,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     static const char *const TOP_MENU[7]   = {"ALRMs", "TIMER", "STOPW", "GAMES", "SHOW", "INFO", "SETUP"};
     static const char *const SUB_ALRMS[3]  = {"ALRM 1", "ALRM 2", "CHIME"};
     static const char *const SUB_GAMES[3]  = {"SNAKE", "JUMP", "PONG"};
-    static const char *const SUB_SHOW[4]   = {"RAIN", "WAVE", "LIFE", "STARS"};
+    static const char *const SUB_SHOW[SHOW_COUNT] = {
+        "RAIN", "WAVE", "LIFE", "STARS", "SAKURA", "KAMEH", "NEKO"
+    };
     static const char *const SUB_SETUP[6]  = {"TIME", "DATE", "FMT", "BRT", "SOUND", "HW TST"};
     static const uint8_t SLIDE_STEP_MS[8]  = {0, 95, 70, 45, 35, 45, 70, 105};
 
@@ -450,8 +452,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
                 case VIEW_SUB_SHOW:
                     if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_TOP_MENU;
-                    else if (btn == BTN_DOWN) sub_idx = (uint8_t)((sub_idx + 1u) % 4u);
-                    else if (btn == BTN_UP)   sub_idx = (uint8_t)((sub_idx + 3u) % 4u);
+                    else if (btn == BTN_DOWN) sub_idx = (uint8_t)((sub_idx + 1u) % SHOW_COUNT);
+                    else if (btn == BTN_UP)   sub_idx = (uint8_t)((sub_idx + SHOW_COUNT - 1u) % SHOW_COUNT);
                     else if (btn == BTN_INPUT) {
                         active_show = (show_id_t)sub_idx;
                         ambient_shows_start(active_show, now_ms);
@@ -510,10 +512,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 case VIEW_PLAY_SHOW:
                     if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_SUB_SHOW;
                     else if (btn == BTN_DOWN) {
-                        active_show = (show_id_t)((active_show + 1) % 4);
+                        active_show = (show_id_t)((active_show + 1) % SHOW_COUNT);
                         ambient_shows_start(active_show, now_ms);
                     } else if (btn == BTN_UP) {
-                        active_show = (show_id_t)((active_show + 3) % 4);
+                        active_show = (show_id_t)((active_show + SHOW_COUNT - 1) % SHOW_COUNT);
                         ambient_shows_start(active_show, now_ms);
                     }
                     break;

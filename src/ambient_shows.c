@@ -26,7 +26,20 @@ static uint8_t wave_phase = 0;
 static uint8_t life_grid[H][W];
 static uint16_t life_gen = 0;
 
+// Anime show states
+#define SAKURA_PETALS 14
+static int8_t sak_x[SAKURA_PETALS], sak_y[SAKURA_PETALS];
+static uint8_t kame_tick = 0;
+static int8_t neko_x = 0;
+static uint8_t neko_tick = 0;
+
 static const uint8_t SINE_16[16] = {3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1, 0, 0, 1, 2, 3};
+
+// 8x7 Chibi Neko (cat) sprite, two walk frames (MSB = left)
+static const uint8_t NEKO_SPRITE[2][7] = {
+    {0x42, 0xE7, 0x99, 0xFF, 0x7E, 0x3C, 0x24}, // frame 0: legs apart
+    {0x42, 0xE7, 0xFF, 0xFF, 0x7E, 0x3C, 0x18}, // frame 1: blink + legs together
+};
 
 static void seed_life(void) {
     life_gen = 0;
@@ -46,6 +59,16 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         wave_phase = 0;
     } else if (id == SHOW_LIFE) {
         seed_life();
+    } else if (id == SHOW_SAKURA) {
+        for (int i = 0; i < SAKURA_PETALS; i++) {
+            sak_x[i] = (int8_t)(next_rng() % W);
+            sak_y[i] = (int8_t)(next_rng() % H);
+        }
+    } else if (id == SHOW_KAMEH) {
+        kame_tick = 0;
+    } else if (id == SHOW_NEKO) {
+        neko_x = -8;
+        neko_tick = 0;
     }
 }
 
@@ -94,6 +117,80 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         }
         memcpy(life_grid, next, sizeof(life_grid));
         if (alive < 6 || ++life_gen > 120) seed_life();
+    } else if (id == SHOW_SAKURA) {
+        // Falling cherry blossoms drifting diagonally in the wind
+        s_next_ms = now_ms + 110u;
+        for (int i = 0; i < SAKURA_PETALS; i++) {
+            sak_x[i] = (int8_t)((sak_x[i] + W - (1 + (i & 1))) % W);
+            if ((i & 1) == 0 || (now_ms & 1u)) {
+                sak_y[i]++;
+            }
+            if (sak_y[i] >= H) {
+                sak_y[i] = 0;
+                sak_x[i] = (int8_t)(next_rng() % W);
+            }
+            fb_set(fb, sak_x[i], sak_y[i]);
+            if ((i % 3) == 0) fb_set(fb, (sak_x[i] + 1) % W, sak_y[i]);
+        }
+    } else if (id == SHOW_KAMEH) {
+        // Anime energy charge -> full 40-px beam blast!
+        s_next_ms = now_ms + 70u;
+        kame_tick = (uint8_t)((kame_tick + 1u) % 44u);
+
+        // Fighter silhouette on left (cols 1..3)
+        fb_set(fb, 2, 1); fb_set(fb, 2, 2);
+        fb_set(fb, 1, 3); fb_set(fb, 2, 3); fb_set(fb, 3, 3);
+        fb_set(fb, 2, 4); fb_set(fb, 2, 5);
+        fb_set(fb, 1, 6); fb_set(fb, 3, 6);
+
+        if (kame_tick < 18) {
+            // Charge orb pulsing at cols 5..7
+            int r = (kame_tick / 5);
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = 0; dx <= (r > 1 ? 2 : 1); dx++) {
+                    if ((kame_tick & 1u) || dx == 0) fb_set(fb, 5 + dx, 3 + dy);
+                }
+            }
+            if (kame_tick & 1u) {
+                fb_set(fb, (int)(next_rng() % 12), (int)(next_rng() % H));
+            }
+        } else if (kame_tick < 36) {
+            // Beam shoots across x = 6..39
+            int reach = 6 + (kame_tick - 18) * 3;
+            if (reach > W) reach = W;
+            for (int x = 5; x < reach; x++) {
+                fb_set(fb, x, 3);
+                fb_set(fb, x, 4);
+                if (((x + kame_tick) & 3u) == 0) {
+                    fb_set(fb, x, 2);
+                    fb_set(fb, x, 5);
+                }
+            }
+            if (reach == W) {
+                for (int y = 0; y < H; y++) {
+                    if ((y + kame_tick) & 1u) fb_set(fb, 39, y);
+                }
+            }
+        }
+    } else if (id == SHOW_NEKO) {
+        // Cute chibi anime cat walking across the 40x8 display
+        s_next_ms = now_ms + 115u;
+        neko_tick++;
+        if ((neko_tick & 1u) == 0) {
+            if (++neko_x > W) neko_x = -8;
+        }
+        uint8_t frame = ((neko_tick / 4u) & 3u) == 3u ? 1u : 0u;
+        for (int r = 0; r < 7; r++) {
+            for (int c = 0; c < 8; c++) {
+                if (NEKO_SPRITE[frame][r] & (0x80u >> c)) {
+                    fb_set(fb, neko_x + c, 1 + r);
+                }
+            }
+        }
+        // Wagging tail behind cat
+        int tail_y = (neko_tick & 2u) ? 4 : 5;
+        fb_set(fb, neko_x - 1, 5);
+        fb_set(fb, neko_x - 2, tail_y);
     } else {
         s_next_ms = now_ms + 120u;
         for (int i = 0; i < 22; i++) {
