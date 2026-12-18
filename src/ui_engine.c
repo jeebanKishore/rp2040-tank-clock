@@ -266,7 +266,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     static const char *const SUB_ALRMS[3]  = {"ALRM 1", "ALRM 2", "CHIME"};
     static const char *const SUB_GAMES[3]  = {"SNAKE", "JUMP", "PONG"};
     static const char *const SUB_SHOW[SHOW_COUNT] = {
-        "RAIN", "WAVE", "LIFE", "STARS", "SAKURA", "KAMEH", "NEKO"
+        "RAIN", "WAVE", "LIFE", "STARS", "SAKURA", "KAMEH", "NEKO",
+        "SWASTK", "OM", "JAGNT", "TRISHL", "DIYA"
     };
     static const char *const SUB_SETUP[6]  = {"TIME", "DATE", "FMT", "BRT", "SOUND", "HW TST"};
     static const uint8_t SLIDE_STEP_MS[8]  = {0, 95, 70, 45, 35, 45, 70, 105};

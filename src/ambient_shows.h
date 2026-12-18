@@ -11,6 +11,11 @@ typedef enum {
     SHOW_SAKURA,
     SHOW_KAMEH,
     SHOW_NEKO,
+    SHOW_SWASTK,
+    SHOW_OM,
+    SHOW_JAGNT,
+    SHOW_TRISHL,
+    SHOW_DIYA,
     SHOW_COUNT
 } show_id_t;
 

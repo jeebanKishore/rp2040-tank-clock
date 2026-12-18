@@ -41,6 +41,58 @@ static const uint8_t NEKO_SPRITE[2][7] = {
     {0x42, 0xE7, 0xFF, 0xFF, 0x7E, 0x3C, 0x18}, // frame 1: blink + legs together
 };
 
+// 8x8 Swastik (centered, with 4 bindu dots)
+static const uint8_t SPRITE_SWASTIK[8] = {
+    0x78, // .####...
+    0x4A, // .#..#.#.
+    0x08, // ....#...
+    0x7F, // .#######
+    0x08, // ....#...
+    0x52, // .#.#..#.
+    0x0F, // ....####
+    0x00
+};
+
+// 8x8 Om (ॐ) symbol
+static const uint8_t SPRITE_OM[8] = {
+    0x0C, // ....##..
+    0x32, // ..##..#.
+    0x70, // .###....
+    0x1E, // ...####.
+    0x79, // .####..#
+    0x4B, // .#..#.##
+    0x36, // ..##.##.
+    0x00
+};
+
+// 8x8 Trishul (trident)
+static const uint8_t SPRITE_TRISHUL[8] = {
+    0x49, // .#..#..#
+    0x49, // .#..#..#
+    0x7F, // .#######
+    0x08, // ....#...
+    0x1C, // ...###..
+    0x08, // ....#...
+    0x08, // ....#...
+    0x08  // ....#...
+};
+
+// Diya (oil lamp) base + 2 flame frames
+static const uint8_t SPRITE_DIYA[2][8] = {
+    {0x08, 0x1C, 0x1C, 0x08, 0x7E, 0x3C, 0x18, 0x00}, // flame center
+    {0x10, 0x18, 0x1C, 0x08, 0x7E, 0x3C, 0x18, 0x00}  // flame sway
+};
+
+static uint8_t sacred_tick = 0;
+
+static void draw_8x8_at(uint8_t fb[MAX7219_NUM_MODULES][8], int x_off, const uint8_t rows[8]) {
+    for (int r = 0; r < 8; r++) {
+        for (int c = 0; c < 8; c++) {
+            if (rows[r] & (0x80u >> c)) fb_set(fb, x_off + c, r);
+        }
+    }
+}
+
 static void seed_life(void) {
     life_gen = 0;
     for (int y = 0; y < H; y++) {
@@ -69,6 +121,8 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
     } else if (id == SHOW_NEKO) {
         neko_x = -8;
         neko_tick = 0;
+    } else {
+        sacred_tick = 0;
     }
 }
 
@@ -191,6 +245,72 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         int tail_y = (neko_tick & 2u) ? 4 : 5;
         fb_set(fb, neko_x - 1, 5);
         fb_set(fb, neko_x - 2, tail_y);
+    } else if (id == SHOW_SWASTK) {
+        s_next_ms = now_ms + 180u;
+        sacred_tick++;
+        draw_8x8_at(fb, 16, SPRITE_SWASTIK);
+        // Radiating temple aura dots flanking left & right
+        int d = sacred_tick % 4;
+        fb_set(fb, 12 - d * 2, 1); fb_set(fb, 12 - d * 2, 5);
+        fb_set(fb, 27 + d * 2, 1); fb_set(fb, 27 + d * 2, 5);
+    } else if (id == SHOW_OM) {
+        s_next_ms = now_ms + 180u;
+        sacred_tick++;
+        draw_8x8_at(fb, 16, SPRITE_OM);
+        // Flanking flickering diyas
+        uint8_t df = sacred_tick & 1u;
+        draw_8x8_at(fb, 4, SPRITE_DIYA[df]);
+        draw_8x8_at(fb, 28, SPRITE_DIYA[df ^ 1u]);
+    } else if (id == SHOW_JAGNT) {
+        // Lord Jagannath: iconic round Chaka Akhi eyes, tilak, and broad smile
+        s_next_ms = now_ms + 220u;
+        sacred_tick++;
+        bool blink = (sacred_tick % 14) == 0;
+        // Tilak on forehead (center x=19..20, y=0..2)
+        fb_set(fb, 19, 0); fb_set(fb, 20, 0);
+        fb_set(fb, 19, 1); fb_set(fb, 20, 1);
+        fb_set(fb, 19, 2); fb_set(fb, 20, 2);
+        // Left & Right large round eyes (centers x=13, x=26)
+        const int ex[2] = {13, 26};
+        for (int e = 0; e < 2; e++) {
+            int cx = ex[e];
+            if (blink) {
+                for (int dx = -2; dx <= 2; dx++) fb_set(fb, cx + dx, 2);
+            } else {
+                for (int dy = -2; dy <= 2; dy++) {
+                    for (int dx = -2; dx <= 2; dx++) {
+                        int d2 = dx * dx + dy * dy;
+                        if (d2 >= 2 && d2 <= 5) fb_set(fb, cx + dx, 2 + dy);
+                    }
+                }
+                fb_set(fb, cx, 2); // pupil
+            }
+        }
+        // Broad crescent smile (y=6..7)
+        for (int x = 14; x <= 25; x++) {
+            int y = (x <= 15 || x >= 24) ? 6 : 7;
+            fb_set(fb, x, y);
+        }
+        // Flanking temple lamp glow
+        uint8_t df = sacred_tick & 1u;
+        draw_8x8_at(fb, 1, SPRITE_DIYA[df]);
+        draw_8x8_at(fb, 31, SPRITE_DIYA[df ^ 1u]);
+    } else if (id == SHOW_TRISHL) {
+        s_next_ms = now_ms + 150u;
+        sacred_tick++;
+        draw_8x8_at(fb, 16, SPRITE_TRISHUL);
+        // Pulsing energy waves outward
+        int w = (sacred_tick % 5) * 3;
+        for (int y = 2; y <= 5; y += 3) {
+            fb_set(fb, 14 - w, y);
+            fb_set(fb, 25 + w, y);
+        }
+    } else if (id == SHOW_DIYA) {
+        s_next_ms = now_ms + 180u;
+        sacred_tick++;
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            draw_8x8_at(fb, m * 8, SPRITE_DIYA[(sacred_tick + m) & 1u]);
+        }
     } else {
         s_next_ms = now_ms + 120u;
         for (int i = 0; i < 22; i++) {
