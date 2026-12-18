@@ -116,3 +116,17 @@ target_link_libraries(buzzer_test
 pico_enable_stdio_usb(buzzer_test 1)
 pico_enable_stdio_uart(buzzer_test 0)
 pico_add_extra_outputs(buzzer_test)
+
+# Standalone USB 5V sense (GP22), SQW (GP23), Diag strap (GP20) test
+add_executable(power_sense_test
+    src/power_sense_test.c
+)
+target_include_directories(power_sense_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/include
+)
+target_link_libraries(power_sense_test
+    pico_stdlib
+)
+pico_enable_stdio_usb(power_sense_test 1)
+pico_enable_stdio_uart(power_sense_test 0)
+pico_add_extra_outputs(power_sense_test)
