@@ -1,0 +1,29 @@
+#ifndef DS3231_H
+#define DS3231_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct {
+    uint8_t sec;
+    uint8_t min;
+    uint8_t hour;
+    uint8_t day;
+    uint8_t date;
+    uint8_t month;
+    uint8_t year;   // 00..99 (2000..2099)
+    bool osf;       // Oscillator Stop Flag (DS3231 0x0F bit 7)
+    float temp_c;   // On-chip temperature in Celsius
+} ds3231_state_t;
+
+typedef struct {
+    bool ds3231_found;  // 0x68 ACKed
+    bool eeprom_found;  // 0x57 ACKed
+    uint8_t total_found;
+} i2c_scan_result_t;
+
+void rtc_i2c_init(void);
+i2c_scan_result_t rtc_i2c_scan(bool verbose);
+bool ds3231_read_state(ds3231_state_t *out);
+
+#endif // DS3231_H

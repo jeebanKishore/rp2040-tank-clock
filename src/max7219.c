@@ -1,0 +1,100 @@
+#include "max7219.h"
+#include "hardware/gpio.h"
+#include "hardware/spi.h"
+
+// MAX7219 Register Addresses
+#define REG_NOOP        0x00
+#define REG_DIGIT0      0x01
+#define REG_DECODE_MODE 0x09
+#define REG_INTENSITY   0x0A
+#define REG_SCAN_LIMIT  0x0B
+#define REG_SHUTDOWN    0x0C
+#define REG_DISPLAYTEST 0x0F
+
+// Minimal 8x8 bitmap digits '0'..'4' (row-major, MSB = leftmost pixel)
+static const uint8_t DIGIT_0_TO_4[5][8] = {
+    {0x3C, 0x66, 0x6E, 0x76, 0x66, 0x66, 0x3C, 0x00}, // 0
+    {0x18, 0x38, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00}, // 1
+    {0x3C, 0x66, 0x06, 0x1C, 0x30, 0x60, 0x7E, 0x00}, // 2
+    {0x3C, 0x66, 0x06, 0x1C, 0x06, 0x66, 0x3C, 0x00}, // 3
+    {0x0C, 0x1C, 0x3C, 0x6C, 0x7E, 0x0C, 0x0C, 0x00}, // 4
+};
+
+static inline void cs_select(void) {
+    gpio_put(PIN_MAX7219_CS, 0);
+}
+
+static inline void cs_deselect(void) {
+    gpio_put(PIN_MAX7219_CS, 1);
+}
+
+// Broadcast the same (reg, data) pair to all chained modules
+static void write_all(uint8_t reg, uint8_t data) {
+    uint8_t buf[2] = {reg, data};
+    cs_select();
+    for (int i = 0; i < MAX7219_NUM_MODULES; i++) {
+        spi_write_blocking(MAX7219_SPI_PORT, buf, 2);
+    }
+    cs_deselect();
+}
+
+void max7219_init(uint8_t intensity) {
+    spi_init(MAX7219_SPI_PORT, MAX7219_SPI_BAUD_HZ);
+    spi_set_format(MAX7219_SPI_PORT, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+
+    gpio_set_function(PIN_MAX7219_SCK, GPIO_FUNC_SPI);
+    gpio_set_function(PIN_MAX7219_MOSI, GPIO_FUNC_SPI);
+
+    gpio_init(PIN_MAX7219_CS);
+    gpio_set_dir(PIN_MAX7219_CS, GPIO_OUT);
+    cs_deselect();
+
+    write_all(REG_DISPLAYTEST, 0x00);
+    write_all(REG_DECODE_MODE, 0x00);
+    write_all(REG_SCAN_LIMIT,  0x07);
+    write_all(REG_INTENSITY,   intensity & 0x0F);
+    write_all(REG_SHUTDOWN,    0x01); // Normal operation
+
+    max7219_clear();
+}
+
+void max7219_set_intensity(uint8_t intensity) {
+    write_all(REG_INTENSITY, intensity & 0x0F);
+}
+
+void max7219_clear(void) {
+    uint8_t empty[MAX7219_NUM_MODULES][8] = {0};
+    max7219_flush(empty);
+}
+
+void max7219_flush(const uint8_t fb[MAX7219_NUM_MODULES][8]) {
+    for (uint8_t row = 0; row < 8; row++) {
+        cs_select();
+        // Shift module N-1..0 so module 0 ends up closest to DIN after all shifts
+        for (int mod = MAX7219_NUM_MODULES - 1; mod >= 0; mod--) {
+            uint8_t pkt[2] = {(uint8_t)(REG_DIGIT0 + row), fb[mod][row]};
+            spi_write_blocking(MAX7219_SPI_PORT, pkt, 2);
+        }
+        cs_deselect();
+    }
+}
+
+void max7219_show_module_indices(void) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    for (int mod = 0; mod < MAX7219_NUM_MODULES; mod++) {
+        for (int row = 0; row < 8; row++) {
+            fb[mod][row] = DIGIT_0_TO_4[mod][row];
+        }
+    }
+    max7219_flush(fb);
+}
+
+void max7219_show_walking_pixel(uint8_t step) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    uint8_t mod = (step / 8) % MAX7219_NUM_MODULES;
+    uint8_t col = step % 8;
+    // Light one diagonal-ish pixel per step across rows 0..7
+    uint8_t row = step % 8;
+    fb[mod][row] = (uint8_t)(0x80u >> col);
+    max7219_flush(fb);
+}
