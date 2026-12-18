@@ -22,6 +22,29 @@
 static shared_state_t g_shared;
 static spin_lock_t   *g_lock;
 
+static volatile uint32_t g_gp23_edge_ms = 0;
+static volatile uint32_t g_gp23_edges   = 0;
+
+static void gp23_irq_cb(uint gpio, uint32_t events) {
+    if (gpio == PIN_RTC_SQW_INT && (events & GPIO_IRQ_EDGE_FALL)) {
+        g_gp23_edge_ms = to_ms_since_boot(get_absolute_time());
+        g_gp23_edges++;
+    }
+}
+
+static void sync_ds3231_irq_mode(bool usb_present, const clock_settings_t *cfg,
+                                 bool snooze_active, uint8_t snooze_h, uint8_t snooze_m) {
+    if (usb_present) {
+        (void)ds3231_enable_1hz_sqw();
+    } else if (snooze_active) {
+        (void)ds3231_arm_battery_alarms(true, snooze_h, snooze_m,
+                                        cfg->al2_en != 0, cfg->al2_hour, cfg->al2_min);
+    } else {
+        (void)ds3231_arm_battery_alarms(cfg->al1_en != 0, cfg->al1_hour, cfg->al1_min,
+                                        cfg->al2_en != 0, cfg->al2_hour, cfg->al2_min);
+    }
+}
+
 static void core1_entry(void) {
     ui_engine_run(&g_shared, g_lock);
 }
@@ -84,7 +107,11 @@ int main(void) {
            g_shared.usb_present ? 1u : 0u,
            g_shared.boot_eng_mode ? 1u : 0u);
 
-    // 3. Launch Core 1 (UI + SPI0 + ADC keypad)
+    // 3. Register GP23 falling-edge IRQ (1 Hz SQW on USB / hardware alarm INT on battery)
+    sync_ds3231_irq_mode(g_shared.usb_present, &g_shared.settings, false, 0, 0);
+    gpio_set_irq_enabled_with_callback(PIN_RTC_SQW_INT, GPIO_IRQ_EDGE_FALL, true, &gp23_irq_cb);
+
+    // 4. Launch Core 1 (UI + SPI0 + ADC keypad)
     int lock_num = spin_lock_claim_unused(true);
     g_lock = spin_lock_init((uint)lock_num);
     multicore_launch_core1(core1_entry);
@@ -93,6 +120,7 @@ int main(void) {
     watchdog_enable(WATCHDOG_TIMEOUT_MS, true);
 
     uint32_t last_c1_hb = 0;
+    uint32_t last_edges = g_gp23_edges;
     uint32_t next_rtc_ms = 0;
     uint32_t next_keepalive_ms = 0;
     uint32_t gp7_off_ms = 0;
@@ -135,7 +163,7 @@ int main(void) {
             g_shared.core0_bus_yielded = true;
             spin_unlock(g_lock, irq);
             watchdog_update();
-            sleep_ms(20);
+            sleep_ms(stable_usb ? 10 : 20);
             continue;
         } else {
             irq = spin_lock_blocking(g_lock);
@@ -169,7 +197,10 @@ int main(void) {
                     next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
                 } else {
                     next_keepalive_ms = 0;
+                    next_rtc_ms = now_ms;
                 }
+                sync_ds3231_irq_mode(stable_usb, &g_shared.settings,
+                                     snooze_active, snooze_h, snooze_m);
             } else if (cur_usb != cand_usb) {
                 cand_usb = cur_usb;
                 usb_cnt = 1;
@@ -186,25 +217,41 @@ int main(void) {
             next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
         }
 
-        // Poll DS3231 every 200 ms on I2C0
-        if ((int32_t)(now_ms - next_rtc_ms) >= 0) {
-            next_rtc_ms = now_ms + 200u;
+        // Dual-mode DS3231 read policy (M2.3):
+        // - USB: read immediately on GP23 1 Hz SQW edge (1.5 s fallback to 200 ms poll)
+        // - Battery: IRQ-driven alarm wake + 5 s sync (no 200 ms I2C polling)
+        uint32_t cur_edges = g_gp23_edges;
+        bool edge_fired = (cur_edges != last_edges);
+        bool sqw_alive = stable_usb && ((uint32_t)(now_ms - g_gp23_edge_ms) <= 1500u);
+        bool should_read_rtc = edge_fired || (int32_t)(now_ms - next_rtc_ms) >= 0;
+
+        if (should_read_rtc) {
+            if (edge_fired) {
+                last_edges = cur_edges;
+                if (!stable_usb) {
+                    uint8_t fired_mask = 0;
+                    (void)ds3231_clear_alarm_flags(&fired_mask);
+                }
+            }
+            next_rtc_ms = now_ms + (stable_usb ? (sqw_alive ? 1500u : 200u) : 5000u);
             if (ds3231_read_state(&rtc)) {
                 i2c_err_cnt = 0;
                 bool save_once_disable = false;
                 clock_settings_t once_cfg;
 
                 irq = spin_lock_blocking(g_lock);
-                g_shared.sec       = rtc.sec;
-                g_shared.min       = rtc.min;
-                g_shared.hour      = rtc.hour;
-                g_shared.day       = rtc.day;
-                g_shared.date      = rtc.date;
-                g_shared.month     = rtc.month;
-                g_shared.year      = rtc.year;
-                g_shared.temp_c_q2 = rtc.temp_c_q2;
-                g_shared.rtc_osf   = rtc.osf;
-                g_shared.rtc_ok    = true;
+                g_shared.sec         = rtc.sec;
+                g_shared.min         = rtc.min;
+                g_shared.hour        = rtc.hour;
+                g_shared.day         = rtc.day;
+                g_shared.date        = rtc.date;
+                g_shared.month       = rtc.month;
+                g_shared.year        = rtc.year;
+                g_shared.temp_c_q2   = rtc.temp_c_q2;
+                g_shared.rtc_osf     = rtc.osf;
+                g_shared.rtc_ok      = true;
+                g_shared.sqw_edge_ms = g_gp23_edge_ms;
+                g_shared.sqw_locked  = sqw_alive;
 
                 // Update snooze remaining minutes
                 if (snooze_active) {
@@ -273,6 +320,9 @@ int main(void) {
 
                 if (save_once_disable) {
                     (void)settings_save_eeprom(&once_cfg);
+                    if (!stable_usb) {
+                        sync_ds3231_irq_mode(false, &once_cfg, snooze_active, snooze_h, snooze_m);
+                    }
                 }
             } else {
                 if (++i2c_err_cnt >= 3) {
@@ -309,6 +359,9 @@ int main(void) {
                     g_shared.settings = msg.settings;
                     spin_unlock(g_lock, irq);
                     (void)settings_save_eeprom(&msg.settings);
+                    if (!stable_usb) {
+                        sync_ds3231_irq_mode(false, &msg.settings, snooze_active, snooze_h, snooze_m);
+                    }
                     break;
                 case CORE_CMD_STOP_ALARM:
                     irq = spin_lock_blocking(g_lock);
@@ -320,6 +373,9 @@ int main(void) {
                     snooze_alarm_id = 0;
                     gpio_put(PIN_BUZZER, 0);
                     buz_off_ms = 0;
+                    if (!stable_usb) {
+                        sync_ds3231_irq_mode(false, &g_shared.settings, false, 0, 0);
+                    }
                     break;
                 case CORE_CMD_SNOOZE_ALARM:
                     irq = spin_lock_blocking(g_lock);
@@ -332,6 +388,9 @@ int main(void) {
                     snooze_active = true;
                     gpio_put(PIN_BUZZER, 0);
                     buz_off_ms = 0;
+                    if (!stable_usb) {
+                        sync_ds3231_irq_mode(false, &g_shared.settings, true, snooze_h, snooze_m);
+                    }
                     break;
                 default:
                     break;
@@ -386,6 +445,6 @@ int main(void) {
             watchdog_update();
         }
 
-        sleep_ms(20);
+        sleep_ms(stable_usb ? 10 : 20);
     }
 }

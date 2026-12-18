@@ -251,7 +251,7 @@ static void render_clock_screen(const shared_state_t *st,
 
     bool top_outer = true, top_inner = true, bot_inner = true, bot_outer = true;
     if (st->usb_present) {
-        uint32_t hb = now_ms % 1000u;
+        uint32_t hb = st->sqw_locked ? ((now_ms - st->sqw_edge_ms) % 1000u) : (now_ms % 1000u);
         if (hb < 120u) {
             // lub
         } else if (hb < 210u) {
