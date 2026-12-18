@@ -13,8 +13,10 @@
 
 #define BAT_SLEEP_DELAY_MS    4000u
 #define BAT_KEY_WAKE_MS       5000u
+#define BAT_FIXED_BRIGHTNESS  0x01u
 #define EMI_REFRESH_MS        10000u
 #define MENU_AUTO_HOME_MS     20000u
+#define SAVED_HUD_MS          1500u
 
 typedef enum {
     BTN_NONE = 0,
@@ -222,6 +224,37 @@ static void render_clock_screen(const shared_state_t *st,
     max7219_flush(fb);
 }
 
+static void render_brt_hud(int8_t old_t, int8_t new_t, uint8_t step_t,
+                           int8_t old_o, int8_t new_o, uint8_t step_o,
+                           uint8_t cur_b) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+
+    // Module [0]: 'B' (5x7 centered)
+    const uint8_t *b_cols = font5x7_get_cols('B');
+    for (int c = 0; c < 5; c++) {
+        for (int r = 0; r < 7; r++) {
+            if (b_cols[c] & (1u << r)) set_px(fb[0], 1 + c, r);
+        }
+    }
+    // Module [1]: bold ':' indicator
+    set_px(fb[1], 3, 2); set_px(fb[1], 4, 2);
+    set_px(fb[1], 3, 5); set_px(fb[1], 4, 5);
+
+    // Modules [2..3]: 7x8 sliding brightness digits (tens, ones)
+    draw_digit_slide(fb[2], 0, old_t, new_t, step_t);
+    draw_digit_slide(fb[3], 0, old_o, new_o, step_o);
+
+    // Module [4]: live vertical level bar (1..8 rows from bottom)
+    int rows_lit = (int)((cur_b + 1u) / 2u);
+    if (rows_lit < 1) rows_lit = 1;
+    if (rows_lit > 8) rows_lit = 8;
+    for (int r = 8 - rows_lit; r < 8; r++) {
+        for (int c = 2; c <= 5; c++) set_px(fb[4], c, r);
+    }
+
+    max7219_flush(fb);
+}
+
 static game_btn_t map_game_btn(ui_btn_t b) {
     switch (b) {
         case BTN_UP:    return GB_UP;
@@ -259,8 +292,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
     bool prev_usb = true, disp_sleep = false, user_sleep = false, first_frame = true;
     uint32_t bat_start_ms = 0, bat_wake_until_ms = 0, last_input_ms = 0;
-    uint32_t brt_hud_until_ms = 0, brt_save_at_ms = 0;
+    uint32_t brt_hud_until_ms = 0, brt_save_at_ms = 0, saved_hud_until_ms = 0;
     bool brt_dirty = false;
+    int8_t b_cur_t = -1, b_old_t = -1, b_cur_o = 1, b_old_o = 1;
+    uint8_t b_step_t = 0, b_step_o = 0;
+    uint32_t next_b_slide_ms = 0;
     uint32_t next_anim_ms = 0, next_slide_ms = 0, next_emi_ms = 0;
     uint8_t wave_frame = 0;
 
@@ -301,9 +337,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             if (!st.usb_present) {
                 bat_start_ms = now_ms;
                 bat_wake_until_ms = 0;
+                brt_dirty = false;
+                brt_hud_until_ms = 0;
                 memset(slide_step, 0, sizeof(slide_step));
                 screen = VIEW_CLOCK; // Battery preemption
-                max7219_set_intensity(0x00);
+                max7219_set_intensity(BAT_FIXED_BRIGHTNESS);
             } else {
                 disp_sleep = user_sleep;
                 max7219_set_shutdown(disp_sleep);
@@ -352,7 +390,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 if (disp_sleep) {
                     disp_sleep = false;
                     max7219_set_shutdown(false);
-                    max7219_set_intensity(0x00);
+                    max7219_set_intensity(BAT_FIXED_BRIGHTNESS);
                     btn = BTN_NONE;
                 }
             }
@@ -396,8 +434,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 case VIEW_CLOCK:
                     if (btn == BTN_MENU) { screen = VIEW_TOP_MENU; top_idx = 0; }
                     else if (btn == BTN_UP || btn == BTN_DOWN || btn == BTN_INPUT) { screen = VIEW_INFO; }
-                    else if (btn == BTN_AUTO) {
-                        uint8_t b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
+                    else if (btn == BTN_AUTO && st.usb_present) {
+                        uint8_t prev_b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
+                        uint8_t b = prev_b;
                         if (b < 1 || b > 15) {
                             b = 1;
                         } else if (is_rep) {
@@ -405,14 +444,23 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         } else {
                             b = (uint8_t)((b >= 15u) ? 1u : (b + 1u));
                         }
+                        int8_t nt = (b >= 10) ? (int8_t)(b / 10) : -1;
+                        int8_t no = (int8_t)(b % 10);
+                        if (!brt_dirty) {
+                            b_cur_t = (prev_b >= 10 && prev_b <= 15) ? (int8_t)(prev_b / 10) : -1;
+                            b_cur_o = (prev_b >= 1 && prev_b <= 15) ? (int8_t)(prev_b % 10) : 1;
+                        }
+                        if (nt != b_cur_t) { b_old_t = b_cur_t; b_cur_t = nt; b_step_t = 1; }
+                        if (no != b_cur_o) { b_old_o = b_cur_o; b_cur_o = no; b_step_o = 1; }
+                        next_b_slide_ms = now_ms + SLIDE_STEP_MS[1];
+
                         ed_cfg = st.settings;
                         ed_cfg.brightness = b;
                         brt_dirty = true;
+                        saved_hud_until_ms = 0;
                         brt_hud_until_ms = now_ms + 900u;
-                        brt_save_at_ms   = now_ms + 600u;
-                        if (st.usb_present) {
-                            max7219_set_intensity(b);
-                        }
+                        brt_save_at_ms   = now_ms + 800u;
+                        max7219_set_intensity(b);
                     } else if (btn == BTN_POWER && st.usb_present) {
                         user_sleep = !user_sleep;
                         disp_sleep = user_sleep;
@@ -548,7 +596,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         else ed_m = (uint8_t)((ed_m + 59u) % 60u);
                     } else if (btn == BTN_INPUT) {
                         if (edit_field == 0) edit_field = 1;
-                        else { send_cmd(shared, lock, CORE_CMD_SET_TIME, ed_h, ed_m, 0, NULL); screen = VIEW_CLOCK; }
+                        else { send_cmd(shared, lock, CORE_CMD_SET_TIME, ed_h, ed_m, 0, NULL); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
                     }
                     break;
 
@@ -561,7 +609,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         else ed_y = (uint8_t)((ed_y + delta + 100) % 100);
                     } else if (btn == BTN_INPUT) {
                         if (edit_field < 2) edit_field++;
-                        else { send_cmd(shared, lock, CORE_CMD_SET_DATE, ed_y, ed_mo, ed_d, NULL); screen = VIEW_CLOCK; }
+                        else { send_cmd(shared, lock, CORE_CMD_SET_DATE, ed_y, ed_mo, ed_d, NULL); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
                     }
                     break;
 
@@ -578,7 +626,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         else *am = (uint8_t)((*am + delta + 60) % 60);
                     } else if (btn == BTN_INPUT) {
                         if (edit_field < 2) edit_field++;
-                        else { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); screen = VIEW_CLOCK; }
+                        else { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
                     }
                     break;
                 }
@@ -586,40 +634,43 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 case VIEW_EDIT_CHIME:
                     if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_ALRMS;
                     else if (btn == BTN_UP || btn == BTN_DOWN) ed_cfg.chime_en = (uint8_t)!ed_cfg.chime_en;
-                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); screen = VIEW_CLOCK; }
+                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
                     break;
 
                 case VIEW_EDIT_FMT:
                     if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_SETUP;
                     else if (btn == BTN_UP || btn == BTN_DOWN) ed_cfg.fmt_24h = (uint8_t)!ed_cfg.fmt_24h;
-                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); screen = VIEW_CLOCK; }
+                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
                     break;
 
                 case VIEW_EDIT_BRT:
                     if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_SETUP;
                     else if (btn == BTN_UP) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 1u) % 16u);
                     else if (btn == BTN_DOWN) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 15u) % 16u);
-                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); screen = VIEW_CLOCK; }
+                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
                     if (st.usb_present) max7219_set_intensity(ed_cfg.brightness ? ed_cfg.brightness : 6);
                     break;
 
                 case VIEW_EDIT_SND:
                     if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_SETUP;
                     else if (btn == BTN_UP || btn == BTN_DOWN) ed_cfg.sound_en = (uint8_t)!ed_cfg.sound_en;
-                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); screen = VIEW_CLOCK; }
+                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
                     break;
             }
         }
 
-        // Deferred EEPROM save after AUTO brightness adjustment settles
+        // Deferred EEPROM save after AUTO brightness adjustment settles -> show SAVED
         if (brt_dirty && (int32_t)(now_ms - brt_save_at_ms) >= 0) {
             brt_dirty = false;
+            brt_hud_until_ms = 0;
+            saved_hud_until_ms = now_ms + SAVED_HUD_MS;
             send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
         }
 
-        // Periodic MAX7219 register refresh (10s, skip during active show breathing)
-        if (screen != VIEW_PLAY_SHOW && (int32_t)(now_ms - next_emi_ms) >= 0) {
-            uint8_t brt = st.usb_present ? compute_usb_brightness(&st) : 0x00;
+        // Periodic MAX7219 register refresh (10s, skip during active show breathing or AUTO drag)
+        if (screen != VIEW_PLAY_SHOW && !brt_dirty &&
+            (int32_t)(now_ms - next_emi_ms) >= 0) {
+            uint8_t brt = st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS;
             max7219_refresh_registers(brt, disp_sleep);
             next_emi_ms = now_ms + EMI_REFRESH_MS;
         }
@@ -680,10 +731,24 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     wave_frame = (uint8_t)((wave_frame + 1u) & 3u);
                 }
 
-                if (brt_hud_until_ms != 0 && (int32_t)(brt_hud_until_ms - now_ms) > 0) {
+                if (saved_hud_until_ms != 0 && (int32_t)(saved_hud_until_ms - now_ms) > 0) {
+                    max7219_draw_text("SAVED");
+                } else if (brt_hud_until_ms != 0 && (int32_t)(brt_hud_until_ms - now_ms) > 0) {
+                    if ((int32_t)(now_ms - next_b_slide_ms) >= 0) {
+                        uint8_t dly = 45;
+                        if (b_step_t > 0) {
+                            if (++b_step_t >= 8) { b_step_t = 0; b_old_t = b_cur_t; }
+                            else dly = SLIDE_STEP_MS[b_step_t];
+                        }
+                        if (b_step_o > 0) {
+                            if (++b_step_o >= 8) { b_step_o = 0; b_old_o = b_cur_o; }
+                            else dly = SLIDE_STEP_MS[b_step_o];
+                        }
+                        next_b_slide_ms = now_ms + dly;
+                    }
                     uint8_t show_b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
-                    snprintf(line, sizeof(line), "B: %02u", show_b);
-                    max7219_draw_text(line);
+                    render_brt_hud(b_old_t, b_cur_t, b_step_t,
+                                   b_old_o, b_cur_o, b_step_o, show_b);
                 } else {
                     render_clock_screen(&st, old_d, cur_d, slide_step,
                                         wave_frame, now_ms, ((now_ms / 250u) & 1u) == 0);
