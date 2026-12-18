@@ -335,6 +335,42 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             draw_8x8_at(fb, m * 8, SPRITE_DIYA[((s_tick / 3u) + m) & 3u]);
         }
         max7219_set_module_intensities(z);
+    } else if (id == SHOW_BREATHE) {
+        // 16 s guided box breathing at 120 Hz: 4s inhale, 4s hold, 4s exhale, 4s hold
+        s_next_ms = now_ms + 8u;
+        uint32_t ph = now_ms % 16000u;
+        int half_w = 0;
+        uint8_t level = 1;
+        if (ph < 4000u) {
+            half_w = (int)((ph * 20u) / 4000u);
+            level  = (uint8_t)(1u + (ph * 9u) / 4000u);
+        } else if (ph < 8000u) {
+            half_w = 20;
+            level  = (uint8_t)(9u + (SINE_32[(ph / 120u) & 31u] > 4 ? 1u : 0u));
+        } else if (ph < 12000u) {
+            uint32_t ex = 4000u - (ph - 8000u);
+            half_w = (int)((ex * 20u) / 4000u);
+            level  = (uint8_t)(1u + (ex * 9u) / 4000u);
+        } else {
+            half_w = 1;
+            level  = 1u;
+        }
+        uint8_t z[MAX7219_NUM_MODULES];
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            int dist = m - 2;
+            if (dist < 0) dist = -dist;
+            int lv = (int)level - dist;
+            z[m] = (uint8_t)((lv < 1) ? 1 : (lv > 15 ? 15 : lv));
+        }
+        max7219_set_module_intensities(z);
+        for (int dx = 0; dx < half_w; dx++) {
+            int lx = 19 - dx;
+            int rx = 20 + dx;
+            for (int y = 2; y <= 5; y++) {
+                fb_set(fb, lx, y);
+                fb_set(fb, rx, y);
+            }
+        }
     } else {
         s_next_ms = now_ms + 40u;
         max7219_set_intensity(BREATH_32[(s_tick / 2u) & 31u]);

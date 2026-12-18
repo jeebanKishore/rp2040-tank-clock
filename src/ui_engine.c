@@ -610,6 +610,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     const char *lock_hud_str = STR_LOCKED;
     uint32_t cancel_hud_until_ms = 0;
     bool sunrise_active = false;
+    uint32_t peek_until_ms = 0;
+    uint32_t shimmer_start_ms = 0;
+    uint8_t  last_shimmer_hr = 0xFF;
 
     // Timer & Stopwatch state
     uint32_t tmr_set_sec = 300u, tmr_rem_ms = 300000u, tmr_last_ms = 0;
@@ -662,7 +665,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     static const char *const SUB_SHOW[SHOW_COUNT] = {
         STR_SHOW_RAIN, STR_SHOW_WAVE, STR_SHOW_LIFE, STR_SHOW_STARS,
         STR_SHOW_SAKURA, STR_SHOW_KAMEH, STR_SHOW_NEKO,
-        STR_SHOW_SWASTIK, STR_SHOW_OM, STR_SHOW_JAGANNATH, STR_SHOW_TRISHUL, STR_SHOW_DIYA
+        STR_SHOW_SWASTIK, STR_SHOW_OM, STR_SHOW_JAGANNATH, STR_SHOW_TRISHUL,
+        STR_SHOW_DIYA, STR_SHOW_BREATHE
     };
     static const char *const SUB_SETUP[8]  = {
         STR_SET_TIME, STR_SET_DATE, STR_SET_FORMAT,
@@ -750,6 +754,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     fader_set_target(&fader, BAT_FIXED_BRIGHTNESS, 0, false, now_ms);
                     btn = BTN_NONE;
                 }
+            } else if (user_sleep && disp_sleep && btn != BTN_POWER) {
+                // Manual Sleep 3 s peek without clearing user_sleep
+                disp_sleep = false;
+                max7219_set_shutdown(false);
+                fader_set_target(&fader, 0x02u, 0, false, now_ms);
+                peek_until_ms = now_ms + 3000u;
+                btn = BTN_NONE;
             }
         }
 
@@ -803,6 +814,22 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             btn = BTN_NONE;
         } else {
             pwr_stopping = false;
+        }
+
+        // Manual Sleep 3 s peek auto-return
+        if (st.usb_present && user_sleep && !disp_sleep && peek_until_ms != 0 &&
+            (int32_t)(now_ms - peek_until_ms) >= 0) {
+            peek_until_ms = 0;
+            fader_set_target(&fader, 0, 20u, true, now_ms);
+            if (fader.cur == 0) disp_sleep = true;
+        }
+
+        // Daytime hourly shimmer wave (07:00-22:00 at :00:00, USB power, VIEW_CLOCK)
+        if (st.usb_present && !disp_sleep && screen == VIEW_CLOCK &&
+            st.min == 0 && st.sec < 2 && st.hour != last_shimmer_hr &&
+            st.hour >= APP_CHIME_START_HOUR && st.hour <= APP_CHIME_END_HOUR) {
+            last_shimmer_hr = st.hour;
+            shimmer_start_ms = now_ms;
         }
 
         // Battery sleep policy (4s)
@@ -866,6 +893,14 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             switch (screen) {
                 case VIEW_CLOCK:
                     if (btn == BTN_MENU) { screen = VIEW_TOP_MENU; top_idx = 0; }
+                    else if (btn == BTN_UP && is_rep) {
+                        // Long-press UP cycles clock faces (0 -> 1 -> 2 -> 0)
+                        ed_ext = st.ext;
+                        ed_ext.clock_face = (uint8_t)((ed_ext.clock_face + 1u) % 3u);
+                        st.ext.clock_face = ed_ext.clock_face;
+                        send_ext_cmd(shared, lock, &ed_ext);
+                        send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
+                    }
                     else if (btn == BTN_UP || btn == BTN_DOWN || btn == BTN_INPUT) { screen = VIEW_INFO; info_enter_ms = now_ms; }
                     else if (btn == BTN_AUTO && st.usb_present) {
                         uint8_t prev_b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
@@ -1323,6 +1358,18 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 active_mod_brt[2] = main_b;
                 active_mod_brt[3] = main_b;
                 active_mod_brt[4] = main_b;
+                if (shimmer_start_ms != 0) {
+                    uint32_t el = now_ms - shimmer_start_ms;
+                    if (el < 350u) {
+                        int crest = (int)((el * 5u) / 350u);
+                        if (crest >= 0 && crest < MAX7219_NUM_MODULES) {
+                            uint8_t v = (uint8_t)(active_mod_brt[crest] + 4u);
+                            active_mod_brt[crest] = (v > 15u) ? 15u : v;
+                        }
+                    } else {
+                        shimmer_start_ms = 0;
+                    }
+                }
                 max7219_set_module_intensities(active_mod_brt);
             } else {
                 for (int m = 0; m < MAX7219_NUM_MODULES; m++) active_mod_brt[m] = fader.cur;
@@ -1436,6 +1483,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     uint8_t show_b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
                     render_brt_hud(b_old_t, b_cur_t, b_step_t,
                                    b_old_o, b_cur_o, b_step_o, show_b);
+                } else if (st.ext.clock_face == 1u) {
+                    snprintf(line, sizeof(line), "%02u:%02u:%02u", disp_hr, st.min, st.sec);
+                    max7219_draw_text(line);
+                } else if (st.ext.clock_face == 2u) {
+                    int16_t aq = (st.temp_c_q2 < 0) ? (int16_t)(-st.temp_c_q2) : st.temp_c_q2;
+                    snprintf(line, sizeof(line), "%02u:%02u %dC", disp_hr, st.min, aq / 4);
+                    max7219_draw_text(line);
                 } else {
                     render_clock_screen(&st, old_d, cur_d, slide_step,
                                         wave_frame, now_ms, ((now_ms / 250u) & 1u) == 0);

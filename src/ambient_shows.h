@@ -16,6 +16,7 @@ typedef enum {
     SHOW_JAGNT,
     SHOW_TRISHL,
     SHOW_DIYA,
+    SHOW_BREATHE,
     SHOW_COUNT
 } show_id_t;
 

@@ -38,6 +38,7 @@
 #define STR_SHOW_JAGANNATH   "JAGANNATH"
 #define STR_SHOW_TRISHUL     "TRISHUL"
 #define STR_SHOW_DIYA        "DIYA"
+#define STR_SHOW_BREATHE     "BREATHE"
 
 // Settings submenu
 #define STR_SET_TIME         "SET TIME"
