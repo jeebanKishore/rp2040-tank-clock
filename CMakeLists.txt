@@ -102,3 +102,17 @@ target_link_libraries(keypad_adc_test
 pico_enable_stdio_usb(keypad_adc_test 1)
 pico_enable_stdio_uart(keypad_adc_test 0)
 pico_add_extra_outputs(keypad_adc_test)
+
+# Standalone active buzzer MOSFET test (GP8)
+add_executable(buzzer_test
+    src/buzzer_test.c
+)
+target_include_directories(buzzer_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/include
+)
+target_link_libraries(buzzer_test
+    pico_stdlib
+)
+pico_enable_stdio_usb(buzzer_test 1)
+pico_enable_stdio_uart(buzzer_test 0)
+pico_add_extra_outputs(buzzer_test)
