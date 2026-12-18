@@ -59,9 +59,12 @@ pico_enable_stdio_usb(blink_test 1)
 pico_enable_stdio_uart(blink_test 0)
 pico_add_extra_outputs(blink_test)
 
-# Standalone 5-module MAX7219 display orientation & chain test
+# Standalone 5-module MAX7219 full font sliding test
 add_executable(max_display_test
     src/max_display_test.c
+    src/max7219.c
+    src/font_5x7.c
+    src/power_mgr.c
 )
 target_include_directories(max_display_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/include
