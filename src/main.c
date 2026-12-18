@@ -1,6 +1,5 @@
 #include "config.h"
 #include "app_config.h"
-#include "bringup_diag.h"
 #include "ds3231.h"
 #include "keypad_adc.h"
 #include "max7219.h"
@@ -39,13 +38,6 @@ int main(void) {
     power_mgr_init();
     stdio_init_all();
 
-#if FW_BUILD_BRINGUP
-    max7219_init(MAX7219_BRINGUP_INTENS);
-    rtc_i2c_init();
-    keypad_adc_init();
-    bringup_diag_run();
-    return 0;
-#else
     rtc_i2c_init();
 
     // 2. Boot POST & initial state
@@ -296,5 +288,4 @@ int main(void) {
 
         sleep_ms(20);
     }
-#endif
 }
