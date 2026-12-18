@@ -1011,8 +1011,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"
                 };
                 // Start cleanly at 0 when entering INFO:
-                // 0..10s = full date, 10..13.5s = temp, 13.5..17s = power, 17..20s = high score
-                uint32_t cycle = (now_ms - info_enter_ms) % 20000u;
+                // 0..10s = full date, 10..13.5s = temp, 13.5..17s = power
+                uint32_t cycle = (now_ms - info_enter_ms) % 17000u;
                 if (cycle < 10000u) {
                     const char *dow_str = (st.day >= 1 && st.day <= 7) ? DOW_NAMES[st.day] : DOW_NAMES[0];
                     const char *mon_str = (st.month >= 1 && st.month <= 12) ? MON_NAMES[st.month] : MON_NAMES[0];
@@ -1025,11 +1025,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (temp_tenth < 0) temp_tenth = -temp_tenth;
                     snprintf(line, sizeof(line), "TEMP %02d.%dC", temp_whole, temp_tenth);
                     draw_or_scroll(line, now_ms);
-                } else if (cycle < 17000u) {
-                    draw_or_scroll(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
                 } else {
-                    snprintf(line, sizeof(line), "HIGH %03u", st.settings.snake_hi);
-                    draw_or_scroll(line, now_ms);
+                    draw_or_scroll(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
                 }
             } else if (menu_slide_step > 0 &&
                        (screen == VIEW_TOP_MENU || screen == VIEW_SUB_ALRMS ||
