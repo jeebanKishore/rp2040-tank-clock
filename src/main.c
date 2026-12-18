@@ -26,6 +26,13 @@ static void core1_entry(void) {
     ui_engine_run(&g_shared, g_lock);
 }
 
+static bool alarm_day_matches(uint8_t mode, uint8_t dow) {
+    // DS3231 DOW: 1=Sun, 2=Mon .. 6=Fri, 7=Sat
+    if (mode == 1) return (dow >= 2 && dow <= 6); // WEEKDAYS
+    if (mode == 2) return (dow == 1 || dow == 7); // WEEKENDS
+    return true;                                  // DAILY or ONCE
+}
+
 static void add_minutes(uint8_t h, uint8_t m, uint8_t add, uint8_t *oh, uint8_t *om) {
     uint16_t tot = (uint16_t)h * 60u + (uint16_t)m + add;
     tot %= (24u * 60u);
@@ -158,20 +165,34 @@ int main(void) {
                 g_shared.rtc_ok  = true;
 
                 // Check Alarms & Snooze on minute boundary
+                bool save_once_disable = false;
+                clock_settings_t once_cfg;
                 if (rtc.min != last_trig_min && rtc.sec < 2) {
                     last_trig_min = rtc.min;
                     if (g_shared.settings.al1_en &&
                         rtc.hour == g_shared.settings.al1_hour &&
-                        rtc.min == g_shared.settings.al1_min) {
+                        rtc.min == g_shared.settings.al1_min &&
+                        alarm_day_matches(g_shared.settings.al1_mode, rtc.day)) {
                         g_shared.alarm_ringing = 1;
                         alarm_start_ms = now_ms;
                         snooze_active = false;
+                        if (g_shared.settings.al1_mode == 3) {
+                            g_shared.settings.al1_en = 0;
+                            once_cfg = g_shared.settings;
+                            save_once_disable = true;
+                        }
                     } else if (g_shared.settings.al2_en &&
                                rtc.hour == g_shared.settings.al2_hour &&
-                               rtc.min == g_shared.settings.al2_min) {
+                               rtc.min == g_shared.settings.al2_min &&
+                               alarm_day_matches(g_shared.settings.al2_mode, rtc.day)) {
                         g_shared.alarm_ringing = 2;
                         alarm_start_ms = now_ms;
                         snooze_active = false;
+                        if (g_shared.settings.al2_mode == 3) {
+                            g_shared.settings.al2_en = 0;
+                            once_cfg = g_shared.settings;
+                            save_once_disable = true;
+                        }
                     } else if (snooze_active &&
                                rtc.hour == snooze_h && rtc.min == snooze_m) {
                         g_shared.alarm_ringing = 1;
@@ -190,6 +211,9 @@ int main(void) {
                     buz_off_ms = now_ms + APP_CHIME_CHIRP_MS;
                 }
                 spin_unlock(g_lock, irq);
+                if (save_once_disable) {
+                    (void)settings_save_eeprom(&once_cfg);
+                }
             } else {
                 if (++i2c_err_cnt >= 3) {
                     rtc_i2c_recover();
