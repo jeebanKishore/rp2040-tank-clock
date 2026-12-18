@@ -16,6 +16,7 @@ add_executable(tank_clock
     src/main.c
     src/max7219.c
     src/font_5x7.c
+    src/font_bold6x8.c
     src/ds3231.c
     src/keypad_adc.c
     src/power_mgr.c
