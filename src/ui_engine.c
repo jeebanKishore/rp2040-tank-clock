@@ -446,6 +446,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     int8_t menu_slide_dir = 1;
     uint32_t next_menu_slide_ms = 0;
     uint32_t next_anim_ms = 0, next_slide_ms = 0, next_emi_ms = 0;
+    uint32_t info_enter_ms = 0;
     uint8_t wave_frame = 0;
 
     static const char *const TOP_MENU[7]   = {
@@ -607,7 +608,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             switch (screen) {
                 case VIEW_CLOCK:
                     if (btn == BTN_MENU) { screen = VIEW_TOP_MENU; top_idx = 0; }
-                    else if (btn == BTN_UP || btn == BTN_DOWN || btn == BTN_INPUT) { screen = VIEW_INFO; }
+                    else if (btn == BTN_UP || btn == BTN_DOWN || btn == BTN_INPUT) { screen = VIEW_INFO; info_enter_ms = now_ms; }
                     else if (btn == BTN_AUTO && st.usb_present) {
                         uint8_t prev_b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
                         uint8_t b = prev_b;
@@ -665,7 +666,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         else if (top_idx == 2) screen = VIEW_STOPWATCH;
                         else if (top_idx == 3) screen = VIEW_SUB_GAMES;
                         else if (top_idx == 4) screen = VIEW_SUB_SHOW;
-                        else if (top_idx == 5) screen = VIEW_INFO;
+                        else if (top_idx == 5) { screen = VIEW_INFO; info_enter_ms = now_ms; }
                         else screen = VIEW_SUB_SETUP;
                     }
                     break;
@@ -893,7 +894,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
         // Render active screen
         if (!disp_sleep) {
-            char line[24];
+            char line[36];
             if (screen == VIEW_CLOCK) {
                 uint8_t disp_hr = st.hour;
                 if (!st.settings.fmt_24h) {
@@ -1002,24 +1003,26 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 max7219_draw_text(line);
             } else if (screen == VIEW_INFO) {
                 static const char *const DOW_NAMES[8] = {
-                    "DAY", "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"
+                    "DAY", "SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY",
+                    "THURSDAY", "FRIDAY", "SATURDAY"
                 };
                 static const char *const MON_NAMES[13] = {
-                    "---", "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-                    "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"
+                    "---", "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+                    "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"
                 };
-                // 11 s cycle: 5 s for scrolling date+DOW+year, 2 s each for temp, power, high score
-                uint32_t cycle = now_ms % 11000u;
-                if (cycle < 5000u) {
+                // Start cleanly at 0 when entering INFO:
+                // 0..10s = full date, 10..13.5s = temp, 13.5..17s = power, 17..20s = high score
+                uint32_t cycle = (now_ms - info_enter_ms) % 20000u;
+                if (cycle < 10000u) {
                     const char *dow_str = (st.day >= 1 && st.day <= 7) ? DOW_NAMES[st.day] : DOW_NAMES[0];
                     const char *mon_str = (st.month >= 1 && st.month <= 12) ? MON_NAMES[st.month] : MON_NAMES[0];
                     snprintf(line, sizeof(line), "%s %02u %s 20%02u",
                              dow_str, st.date, mon_str, st.year);
                     draw_or_scroll(line, now_ms);
-                } else if (cycle < 7000u) {
+                } else if (cycle < 13500u) {
                     snprintf(line, sizeof(line), "TEMP %02dC", (int)st.temp_c);
                     draw_or_scroll(line, now_ms);
-                } else if (cycle < 9000u) {
+                } else if (cycle < 17000u) {
                     draw_or_scroll(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
                 } else {
                     snprintf(line, sizeof(line), "HIGH %03u", st.settings.snake_hi);
