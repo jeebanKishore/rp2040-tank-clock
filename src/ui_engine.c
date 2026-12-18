@@ -1373,7 +1373,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                               (saved_hud_until_ms != 0 && (int32_t)(saved_hud_until_ms - now_ms) > 0) ||
                               (al_eta_until_ms != 0 && (int32_t)(al_eta_until_ms - now_ms) > 0) ||
                               (brt_hud_until_ms != 0 && (int32_t)(brt_hud_until_ms - now_ms) > 0);
-            if (screen == VIEW_CLOCK && st.usb_present && !hud_active) {
+            if (screen == VIEW_CLOCK && st.usb_present && st.ext.smart_mode && !hud_active) {
                 uint8_t main_b = fader.cur;
                 uint8_t status_b = (main_b >= 3u) ? (uint8_t)(main_b - 2u) : (main_b > 0u ? (uint8_t)(main_b - 1u) : 0u);
                 active_mod_brt[0] = status_b; // Subtle status panel (AC wave, A/P, AL1/AL2)
