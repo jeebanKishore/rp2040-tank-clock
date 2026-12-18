@@ -585,6 +585,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t info_enter_ms = 0;
     uint8_t  info_page = 0;
     uint8_t  wave_frame = 0;
+    uint8_t  active_mod_brt[MAX7219_NUM_MODULES] = {0x01, 0x01, 0x01, 0x01, 0x01};
 
     static const char *const TOP_MENU[7]   = {
         STR_MENU_ALARMS, STR_MENU_TIMER, STR_MENU_STOPWATCH,
@@ -1093,7 +1094,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             if (st.usb_present && !disp_sleep && !fader.pending_shutdown && fader.cur == fader.target) {
                 fader_set_target(&fader, brt, 1500u, false, now_ms);
             }
-            max7219_refresh_registers(disp_sleep ? 0 : fader.cur, disp_sleep);
+            max7219_refresh_registers_per_mod(active_mod_brt, disp_sleep);
             next_emi_ms = now_ms + EMI_REFRESH_MS;
         }
 
@@ -1101,6 +1102,30 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         if (screen != VIEW_PLAY_SHOW && !brt_dirty && fader_tick(&fader, now_ms)) {
             disp_sleep = true;
             max7219_set_shutdown(true);
+        }
+
+        // Update 5-zone hardware intensity (soft Module [0] status panel on USB clock view only)
+        if (screen != VIEW_PLAY_SHOW && !disp_sleep) {
+            bool hud_active = pwr_stopping ||
+                              (snz_off_until_ms != 0 && (int32_t)(snz_off_until_ms - now_ms) > 0) ||
+                              (off_hud_until_ms != 0 && (int32_t)(off_hud_until_ms - now_ms) > 0) ||
+                              (snooze_hud_until_ms != 0 && (int32_t)(snooze_hud_until_ms - now_ms) > 0) ||
+                              (saved_hud_until_ms != 0 && (int32_t)(saved_hud_until_ms - now_ms) > 0) ||
+                              (al_eta_until_ms != 0 && (int32_t)(al_eta_until_ms - now_ms) > 0) ||
+                              (brt_hud_until_ms != 0 && (int32_t)(brt_hud_until_ms - now_ms) > 0);
+            if (screen == VIEW_CLOCK && st.usb_present && !hud_active) {
+                uint8_t main_b = fader.cur;
+                uint8_t status_b = (main_b >= 3u) ? (uint8_t)(main_b - 2u) : (main_b > 0u ? (uint8_t)(main_b - 1u) : 0u);
+                active_mod_brt[0] = status_b; // Subtle status panel (AC wave, A/P, AL1/AL2)
+                active_mod_brt[1] = main_b;   // Bold 7x8 clock digits
+                active_mod_brt[2] = main_b;
+                active_mod_brt[3] = main_b;
+                active_mod_brt[4] = main_b;
+                max7219_set_module_intensities(active_mod_brt);
+            } else {
+                for (int m = 0; m < MAX7219_NUM_MODULES; m++) active_mod_brt[m] = fader.cur;
+                max7219_set_intensity(fader.cur);
+            }
         }
 
         // Render active screen
