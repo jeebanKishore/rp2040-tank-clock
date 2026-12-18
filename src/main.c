@@ -13,6 +13,8 @@
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define WATCHDOG_TIMEOUT_MS   APP_WATCHDOG_TIMEOUT_MS
 #define IP5306_KEEPALIVE_MS   APP_IP5306_KEEPALIVE_MS
@@ -130,6 +132,60 @@ static void add_minutes(uint8_t h, uint8_t m, uint8_t add, uint8_t *oh, uint8_t 
     tot %= (24u * 60u);
     *oh = (uint8_t)(tot / 60u);
     *om = (uint8_t)(tot % 60u);
+}
+
+// M4.6: Non-blocking USB CDC Serial CLI (SYNC, STAT, TEST)
+static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
+                         const clock_settings_t *cfg) {
+    static char line[48];
+    static uint8_t pos = 0;
+
+    int ch = getchar_timeout_us(0);
+    while (ch != PICO_ERROR_TIMEOUT) {
+        if (ch == '\r' || ch == '\n') {
+            if (pos > 0) {
+                line[pos] = '\0';
+                if (strncmp(line, "SYNC ", 5) == 0 && pos >= 24) {
+                    int yr = 0, mo = 0, dy = 0, hh = 0, mm = 0, ss = 0;
+                    if (sscanf(line + 5, "%d-%d-%d %d:%d:%d",
+                               &yr, &mo, &dy, &hh, &mm, &ss) == 6 &&
+                        yr >= 2000 && yr <= 2099 && mo >= 1 && mo <= 12 &&
+                        dy >= 1 && dy <= 31 && hh >= 0 && hh <= 23 &&
+                        mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59) {
+                        uint8_t y00 = (uint8_t)(yr - 2000);
+                        uint8_t dow = calc_dow_ds3231((uint16_t)yr, (uint8_t)mo, (uint8_t)dy);
+                        bool ok1 = ds3231_set_date(y00, (uint8_t)mo, (uint8_t)dy, dow);
+                        bool ok2 = ds3231_set_time((uint8_t)hh, (uint8_t)mm, (uint8_t)ss);
+                        printf("%s\n", (ok1 && ok2) ? "OK SYNC" : "ERR I2C");
+                    } else {
+                        printf("ERR FMT\n");
+                    }
+                } else if (strcmp(line, "STAT") == 0) {
+                    int16_t q2 = rtc->temp_c_q2;
+                    bool neg = (q2 < 0);
+                    int16_t aq = neg ? (int16_t)(-q2) : q2;
+                    printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) WD=%u\n",
+                           rtc->year, rtc->month, rtc->date, rtc->hour, rtc->min, rtc->sec,
+                           neg ? "-" : "", aq / 4, ((aq % 4) * 25 + 5) / 10,
+                           stable_usb ? 1u : 0u, g_shared.sqw_locked ? 1u : 0u,
+                           cfg->al1_en, cfg->al1_hour, cfg->al1_min,
+                           cfg->al2_en, cfg->al2_hour, cfg->al2_min,
+                           watchdog_caused_reboot() ? 1u : 0u);
+                } else if (strcmp(line, "TEST") == 0) {
+                    uint32_t irq = spin_lock_blocking(g_lock);
+                    g_shared.boot_eng_mode = true;
+                    spin_unlock(g_lock, irq);
+                    printf("OK TEST\n");
+                } else {
+                    printf("ERR CMD (SYNC/STAT/TEST)\n");
+                }
+                pos = 0;
+            }
+        } else if (pos < sizeof(line) - 1u) {
+            line[pos++] = (char)ch;
+        }
+        ch = getchar_timeout_us(0);
+    }
 }
 
 int main(void) {
@@ -491,6 +547,9 @@ int main(void) {
             last_c1_hb = c1_hb;
             watchdog_update();
         }
+
+        // Poll non-blocking USB CDC CLI (M4.6)
+        poll_usb_cli(stable_usb, &rtc, &g_shared.settings);
 
         sleep_ms(stable_usb ? 10 : 20);
     }

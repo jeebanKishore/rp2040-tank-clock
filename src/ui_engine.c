@@ -234,8 +234,12 @@ static void render_clock_screen(const shared_state_t *st,
         }
     }
 
-    bool al1_vis = (st->alarm_ringing == 1) ? blink_on : (st->settings.al1_en != 0);
-    bool al2_vis = (st->alarm_ringing == 2) ? blink_on : (st->settings.al2_en != 0);
+    bool al1_vis = (st->alarm_ringing == 1) ? blink_on :
+                   (st->snooze_alarm_id == 1) ? (((now_ms / 500u) & 1u) == 0) :
+                   (st->settings.al1_en != 0);
+    bool al2_vis = (st->alarm_ringing == 2) ? blink_on :
+                   (st->snooze_alarm_id == 2) ? (((now_ms / 500u) & 1u) == 0) :
+                   (st->settings.al2_en != 0);
     if (al1_vis) {
         set_px(fb[0], 0, 6); set_px(fb[0], 1, 6); set_px(fb[0], 2, 6);
         set_px(fb[0], 0, 7); set_px(fb[0], 1, 7); set_px(fb[0], 2, 7);
@@ -560,6 +564,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t bat_start_ms = 0, bat_wake_until_ms = 0, last_input_ms = 0;
     uint32_t brt_hud_until_ms = 0, brt_save_at_ms = 0, saved_hud_until_ms = 0;
     uint32_t snooze_hud_until_ms = 0, off_hud_until_ms = 0;
+    uint32_t al_eta_until_ms = 0, snz_off_until_ms = 0;
+    char     al_eta_buf[20] = {0};
     uint32_t pwr_stop_start_ms = 0;
     bool pwr_stopping = false;
     bool brt_dirty = false;
@@ -572,7 +578,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t next_menu_slide_ms = 0;
     uint32_t next_anim_ms = 0, next_emi_ms = 0;
     uint32_t info_enter_ms = 0;
-    uint8_t wave_frame = 0;
+    uint8_t  info_page = 0;
+    uint8_t  wave_frame = 0;
 
     static const char *const TOP_MENU[7]   = {
         STR_MENU_ALARMS, STR_MENU_TIMER, STR_MENU_STOPWATCH,
@@ -704,6 +711,17 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     btn = BTN_NONE; // Short POWER press does not stop alarm
                 }
             }
+        } else if (st.snooze_alarm_id != 0 && screen == VIEW_CLOCK && power_held) {
+            if (!pwr_stopping) {
+                pwr_stopping = true;
+                pwr_stop_start_ms = now_ms;
+            }
+            if ((uint32_t)(now_ms - pwr_stop_start_ms) >= ALARM_STOP_HOLD_MS) {
+                send_cmd(shared, lock, CORE_CMD_STOP_ALARM, 0, 0, 0, NULL);
+                pwr_stopping = false;
+                snz_off_until_ms = now_ms + APP_ALARM_OFF_HUD_MS;
+            }
+            btn = BTN_NONE;
         } else {
             pwr_stopping = false;
         }
@@ -769,7 +787,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     break;
 
                 case VIEW_INFO:
-                    screen = VIEW_CLOCK;
+                    if (btn == BTN_DOWN) {
+                        info_page = (uint8_t)((info_page + 1u) % 4u);
+                        info_enter_ms = now_ms;
+                    } else if (btn == BTN_UP) {
+                        info_page = (uint8_t)((info_page + 3u) % 4u);
+                        info_enter_ms = now_ms;
+                    } else {
+                        screen = VIEW_CLOCK;
+                    }
                     break;
 
                 case VIEW_TOP_MENU:
@@ -969,7 +995,21 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         else *md = (uint8_t)((*md + delta + 4) % 4);
                     } else if (btn == BTN_INPUT) {
                         if (edit_field < 3) edit_field++;
-                        else { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
+                        else {
+                            send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
+                            send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
+                            saved_hud_until_ms = now_ms + SAVED_HUD_MS;
+                            if (*en) {
+                                int32_t cur_m = (int32_t)st.hour * 60 + st.min;
+                                int32_t tgt_m = (int32_t)(*ah) * 60 + (*am);
+                                int32_t diff = tgt_m - cur_m;
+                                if (diff <= 0) diff += 1440;
+                                snprintf(al_eta_buf, sizeof(al_eta_buf), "IN %02ldH %02ldM",
+                                         (long)(diff / 60), (long)(diff % 60));
+                                al_eta_until_ms = saved_hud_until_ms + 2400u;
+                            }
+                            screen = VIEW_CLOCK;
+                        }
                     }
                     break;
                 }
@@ -1105,12 +1145,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
                 if (pwr_stopping) {
                     render_power_stop_bar(now_ms - pwr_stop_start_ms);
+                } else if (snz_off_until_ms != 0 && (int32_t)(snz_off_until_ms - now_ms) > 0) {
+                    draw_or_scroll(STR_SNOOZE_OFF, now_ms);
                 } else if (off_hud_until_ms != 0 && (int32_t)(off_hud_until_ms - now_ms) > 0) {
                     draw_or_scroll(STR_ALARM_OFF, now_ms);
                 } else if (snooze_hud_until_ms != 0 && (int32_t)(snooze_hud_until_ms - now_ms) > 0) {
                     render_snooze_anim(now_ms);
                 } else if (saved_hud_until_ms != 0 && (int32_t)(saved_hud_until_ms - now_ms) > 0) {
                     max7219_draw_text(STR_SAVED);
+                } else if (al_eta_until_ms != 0 && (int32_t)(al_eta_until_ms - now_ms) > 0) {
+                    draw_or_scroll(al_eta_buf, now_ms);
                 } else if (brt_hud_until_ms != 0 && (int32_t)(brt_hud_until_ms - now_ms) > 0) {
                     if ((int32_t)(now_ms - next_b_slide_ms) >= 0) {
                         uint8_t dly = 45;
@@ -1153,8 +1197,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 max7219_draw_text(tmr_done ? STR_TIMER_DONE : line);
             } else if (screen == VIEW_STOPWATCH) {
                 uint32_t s = sw_elap_ms / 1000u;
-                snprintf(line, sizeof(line), "%02lu:%02lu",
-                         (unsigned long)((s / 60u) % 100u), (unsigned long)(s % 60u));
+                uint32_t tenths = (sw_elap_ms / 100u) % 10u;
+                snprintf(line, sizeof(line), "%02lu:%02lu.%lu",
+                         (unsigned long)((s / 60u) % 100u), (unsigned long)(s % 60u),
+                         (unsigned long)tenths);
                 max7219_draw_text(line);
             } else if (screen == VIEW_INFO) {
                 static const char *const DOW_NAMES[8] = {
@@ -1165,22 +1211,45 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     "---", "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
                     "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"
                 };
-                // Start cleanly at 0 when entering INFO:
-                // 0..10s = full date, 10..13.5s = temp, 13.5..17s = power
-                uint32_t cycle = (now_ms - info_enter_ms) % 17000u;
-                if (cycle < 10000u) {
+                // 4 interactive pages (auto-cycle every 10s/4s/4s/4s or UP/DOWN)
+                uint32_t el = now_ms - info_enter_ms;
+                uint8_t pg = (uint8_t)((info_page + (el / 6000u)) % 4u);
+                if (pg == 0) {
                     const char *dow_str = (st.day >= 1 && st.day <= 7) ? DOW_NAMES[st.day] : DOW_NAMES[0];
                     const char *mon_str = (st.month >= 1 && st.month <= 12) ? MON_NAMES[st.month] : MON_NAMES[0];
                     snprintf(line, sizeof(line), "%s %02u %s 20%02u",
                              dow_str, st.date, mon_str, st.year);
                     draw_or_scroll(line, now_ms);
-                } else if (cycle < 13500u) {
+                } else if (pg == 1) {
                     int16_t q2 = st.temp_c_q2;
                     bool neg = (q2 < 0);
                     int16_t abs_q2 = neg ? (int16_t)(-q2) : q2;
                     int whole = abs_q2 / 4;
                     int tenth = ((abs_q2 % 4) * 25 + 5) / 10;
                     snprintf(line, sizeof(line), "TEMP %s%d.%dC", neg ? "-" : "", whole, tenth);
+                    draw_or_scroll(line, now_ms);
+                } else if (pg == 2) {
+                    if (st.snooze_alarm_id != 0) {
+                        snprintf(line, sizeof(line), "SNOOZE %02uM", st.snooze_rem_min);
+                    } else if (st.settings.al1_en) {
+                        uint8_t h = st.settings.al1_hour;
+                        if (!st.settings.fmt_24h) {
+                            uint8_t h12 = (h % 12u) ? (h % 12u) : 12u;
+                            snprintf(line, sizeof(line), "AL1 %02u:%02u%c", h12, st.settings.al1_min, (h >= 12) ? 'P' : 'A');
+                        } else {
+                            snprintf(line, sizeof(line), "AL1 %02u:%02u", h, st.settings.al1_min);
+                        }
+                    } else if (st.settings.al2_en) {
+                        uint8_t h = st.settings.al2_hour;
+                        if (!st.settings.fmt_24h) {
+                            uint8_t h12 = (h % 12u) ? (h % 12u) : 12u;
+                            snprintf(line, sizeof(line), "AL2 %02u:%02u%c", h12, st.settings.al2_min, (h >= 12) ? 'P' : 'A');
+                        } else {
+                            snprintf(line, sizeof(line), "AL2 %02u:%02u", h, st.settings.al2_min);
+                        }
+                    } else {
+                        snprintf(line, sizeof(line), "ALARMS OFF");
+                    }
                     draw_or_scroll(line, now_ms);
                 } else {
                     draw_or_scroll(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
@@ -1216,8 +1285,19 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             } else if (screen == VIEW_SUB_SETUP) {
                 draw_or_scroll(SUB_SETUP[sub_idx], now_ms);
             } else if (screen == VIEW_EDIT_TIME) {
-                snprintf(line, sizeof(line), "TIME %02u:%02u", ed_h, ed_m);
-                draw_or_scroll(line, now_ms);
+                bool blk = ((now_ms / 250u) & 1u) != 0;
+                char hbuf[4], mbuf[4];
+                if (!st.settings.fmt_24h) {
+                    uint8_t h12 = (ed_h % 12u) ? (ed_h % 12u) : 12u;
+                    snprintf(hbuf, sizeof(hbuf), (edit_field == 0 && blk) ? "  " : "%02u", h12);
+                    snprintf(mbuf, sizeof(mbuf), (edit_field == 1 && blk) ? "  " : "%02u", ed_m);
+                    snprintf(line, sizeof(line), "%s:%s%c", hbuf, mbuf, (ed_h >= 12) ? 'P' : 'A');
+                } else {
+                    snprintf(hbuf, sizeof(hbuf), (edit_field == 0 && blk) ? "  " : "%02u", ed_h);
+                    snprintf(mbuf, sizeof(mbuf), (edit_field == 1 && blk) ? "  " : "%02u", ed_m);
+                    snprintf(line, sizeof(line), "%s:%s", hbuf, mbuf);
+                }
+                max7219_draw_text(line);
             } else if (screen == VIEW_EDIT_DATE) {
                 if (edit_field == 0) snprintf(line, sizeof(line), "DAY %02u", ed_d);
                 else if (edit_field == 1) snprintf(line, sizeof(line), "MONTH %02u", ed_mo);
@@ -1232,8 +1312,21 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     STR_MODE_DAILY, STR_MODE_WEEKDAYS, STR_MODE_WEEKENDS, STR_MODE_ONCE
                 };
                 if (edit_field == 0) draw_or_scroll(en ? STR_ALARM_ON : STR_ALARM_OFF, now_ms);
-                else if (edit_field <= 2) { snprintf(line, sizeof(line), "AT %02u:%02u", ah, am); draw_or_scroll(line, now_ms); }
-                else draw_or_scroll(AL_MODES[md & 3u], now_ms);
+                else if (edit_field <= 2) {
+                    bool blk = ((now_ms / 250u) & 1u) != 0;
+                    char hbuf[4], mbuf[4];
+                    if (!st.settings.fmt_24h) {
+                        uint8_t h12 = (ah % 12u) ? (ah % 12u) : 12u;
+                        snprintf(hbuf, sizeof(hbuf), (edit_field == 1 && blk) ? "  " : "%02u", h12);
+                        snprintf(mbuf, sizeof(mbuf), (edit_field == 2 && blk) ? "  " : "%02u", am);
+                        snprintf(line, sizeof(line), "%s:%s%c", hbuf, mbuf, (ah >= 12) ? 'P' : 'A');
+                    } else {
+                        snprintf(hbuf, sizeof(hbuf), (edit_field == 1 && blk) ? "  " : "%02u", ah);
+                        snprintf(mbuf, sizeof(mbuf), (edit_field == 2 && blk) ? "  " : "%02u", am);
+                        snprintf(line, sizeof(line), "%s:%s", hbuf, mbuf);
+                    }
+                    max7219_draw_text(line);
+                } else draw_or_scroll(AL_MODES[md & 3u], now_ms);
             } else if (screen == VIEW_EDIT_CHIME) {
                 draw_or_scroll(ed_cfg.chime_en ? STR_CHIME_ON : STR_CHIME_OFF, now_ms);
             } else if (screen == VIEW_EDIT_FMT) {

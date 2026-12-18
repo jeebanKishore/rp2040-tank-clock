@@ -51,6 +51,7 @@
 #define STR_TIMER_DONE       "DONE!!"
 #define STR_ALARM_ON         "ALARM ON"
 #define STR_ALARM_OFF        "ALARM OFF"
+#define STR_SNOOZE_OFF       "SNOOZE OFF"
 #define STR_MODE_DAILY       "DAILY"
 #define STR_MODE_WEEKDAYS    "WEEKDAYS"
 #define STR_MODE_WEEKENDS    "WEEKENDS"
