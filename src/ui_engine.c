@@ -1012,8 +1012,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         screen == VIEW_SUB_SETUP)) {
                 render_menu_transition(menu_old_str, menu_new_str, menu_slide_step, menu_slide_dir);
                 if ((int32_t)(now_ms - next_menu_slide_ms) >= 0) {
-                    next_menu_slide_ms = now_ms + 28u;
-                    if (++menu_slide_step >= 8) menu_slide_step = 0;
+                    if (++menu_slide_step >= 8) {
+                        menu_slide_step = 0;
+                    } else {
+                        next_menu_slide_ms = now_ms + SLIDE_STEP_MS[menu_slide_step];
+                    }
                 }
             } else if (screen == VIEW_TOP_MENU) {
                 draw_or_scroll(TOP_MENU[top_idx], now_ms);
