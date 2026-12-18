@@ -40,8 +40,8 @@
 #define APP_SAVED_HUD_MS            1500u
 #define APP_ALARM_OFF_HUD_MS        2200u
 #define APP_SNOOZE_ANIM_MS          2600u
-#define APP_BRT_HUD_MS              900u
-#define APP_BRT_SAVE_DELAY_MS       800u
+#define APP_BRT_HUD_MS              1200u   // Keep B:xx HUD visible until save triggers
+#define APP_BRT_SAVE_DELAY_MS       1200u   // Save cleanly right as HUD closes
 #define APP_UI_FRAME_US             16667u  // 60.0 Hz fixed-timestep UI loop
 #define APP_SLEEP_FRAME_US          50000u  // 20.0 Hz polling when display is off
 #define APP_SCROLL_LEAD_MS          600u
