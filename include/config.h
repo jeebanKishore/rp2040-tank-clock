@@ -7,7 +7,7 @@
 // ============================================================================
 // Firmware Mode & Section 5 Configurable Defaults
 // ============================================================================
-#define FW_BUILD_BRINGUP        1   // 1 = Phase 1 bring-up/diag mode, 0 = Phase 2 clock mode
+#define FW_BUILD_BRINGUP        0   // 1 = Phase 1 bring-up/diag mode, 0 = Phase 2 clock mode
 #define CFG_DEFAULT_24H_FORMAT  0   // 0 = 12-hour AM/PM, 1 = 24-hour
 #define CFG_USB_STDIO_ENABLED   1   // 1 = stdio_usb enabled
 #define CFG_SQW_INTERNAL_PULLUP 1   // 1 = enable RP2040 pull-up on GP23 as fallback

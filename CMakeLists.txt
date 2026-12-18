@@ -16,10 +16,13 @@ add_executable(tank_clock
     src/main.c
     src/max7219.c
     src/font_5x7.c
-    src/font_bold6x8.c
+    src/font_bold7x8.c
     src/ds3231.c
     src/keypad_adc.c
     src/power_mgr.c
+    src/settings_store.c
+    src/ui_engine.c
+    src/hw_selftest.c
     src/bringup_diag.c
 )
 
@@ -35,9 +38,11 @@ target_compile_options(tank_clock PRIVATE
 
 target_link_libraries(tank_clock
     pico_stdlib
+    pico_multicore
     hardware_spi
     hardware_i2c
     hardware_adc
+    hardware_sync
     hardware_watchdog
 )
 

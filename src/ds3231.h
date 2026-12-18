@@ -23,7 +23,10 @@ typedef struct {
 } i2c_scan_result_t;
 
 void rtc_i2c_init(void);
+void rtc_i2c_recover(void);
 i2c_scan_result_t rtc_i2c_scan(bool verbose);
 bool ds3231_read_state(ds3231_state_t *out);
+bool ds3231_set_time(uint8_t hour24, uint8_t min, uint8_t sec);
+bool ds3231_set_date(uint8_t year00_99, uint8_t month, uint8_t date, uint8_t dow);
 
 #endif // DS3231_H

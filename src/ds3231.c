@@ -3,9 +3,33 @@
 #include <stdio.h>
 #include "hardware/gpio.h"
 #include "hardware/i2c.h"
+#include "pico/time.h"
 
 static uint8_t bcd_to_bin(uint8_t val) {
     return (uint8_t)((val & 0x0Fu) + ((val >> 4) * 10u));
+}
+
+static uint8_t bin_to_bcd(uint8_t val) {
+    return (uint8_t)(((val / 10u) << 4) | (val % 10u));
+}
+
+void rtc_i2c_recover(void) {
+    // 9-clock SCL pulse recovery if an I2C slave is holding SDA LOW
+    gpio_init(PIN_I2C0_SDA);
+    gpio_set_dir(PIN_I2C0_SDA, GPIO_IN);
+    gpio_pull_up(PIN_I2C0_SDA);
+
+    gpio_init(PIN_I2C0_SCL);
+    gpio_put(PIN_I2C0_SCL, 1);
+    gpio_set_dir(PIN_I2C0_SCL, GPIO_OUT);
+
+    for (int i = 0; i < 9; i++) {
+        gpio_put(PIN_I2C0_SCL, 0);
+        sleep_us(5);
+        gpio_put(PIN_I2C0_SCL, 1);
+        sleep_us(5);
+    }
+    rtc_i2c_init();
 }
 
 void rtc_i2c_init(void) {
@@ -110,4 +134,36 @@ bool ds3231_read_state(ds3231_state_t *out) {
     out->temp_c = (float)msb + ((float)frac * 0.25f);
 
     return true;
+}
+
+bool ds3231_set_time(uint8_t hour24, uint8_t min, uint8_t sec) {
+    uint8_t pkt[4] = {0x00, bin_to_bcd(sec), bin_to_bcd(min), bin_to_bcd(hour24)};
+    if (i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, pkt, 4, false,
+                             RTC_I2C_TIMEOUT_US) != 4) {
+        return false;
+    }
+    // Clear OSF bit (0x0F bit 7)
+    uint8_t stat_reg = 0x0F;
+    uint8_t stat_val = 0;
+    if (i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, &stat_reg, 1, true,
+                             RTC_I2C_TIMEOUT_US) == 1 &&
+        i2c_read_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, &stat_val, 1, false,
+                            RTC_I2C_TIMEOUT_US) == 1) {
+        uint8_t clr[2] = {0x0F, (uint8_t)(stat_val & ~0x80u)};
+        (void)i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, clr, 2, false,
+                                   RTC_I2C_TIMEOUT_US);
+    }
+    return true;
+}
+
+bool ds3231_set_date(uint8_t year00_99, uint8_t month, uint8_t date, uint8_t dow) {
+    uint8_t pkt[5] = {
+        0x03,
+        bin_to_bcd(dow),
+        bin_to_bcd(date),
+        bin_to_bcd(month),
+        bin_to_bcd(year00_99)
+    };
+    return i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, pkt, 5, false,
+                                RTC_I2C_TIMEOUT_US) == 5;
 }

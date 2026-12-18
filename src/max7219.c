@@ -64,6 +64,18 @@ void max7219_set_intensity(uint8_t intensity) {
     write_all(REG_INTENSITY, intensity & 0x0F);
 }
 
+void max7219_set_shutdown(bool sleep) {
+    write_all(REG_SHUTDOWN, sleep ? 0x00 : 0x01);
+}
+
+void max7219_refresh_registers(uint8_t intensity, bool sleep) {
+    write_all(REG_DISPLAYTEST, 0x00);
+    write_all(REG_DECODE_MODE, 0x00);
+    write_all(REG_SCAN_LIMIT,  0x07);
+    write_all(REG_INTENSITY,   intensity & 0x0F);
+    write_all(REG_SHUTDOWN,    sleep ? 0x00 : 0x01);
+}
+
 void max7219_clear(void) {
     uint8_t empty[MAX7219_NUM_MODULES][8] = {0};
     max7219_flush(empty);
