@@ -17,6 +17,7 @@
 // Alarms submenu
 #define STR_SUB_ALARM1       "ALARM 1"
 #define STR_SUB_ALARM2       "ALARM 2"
+#define STR_SUB_ALARM3       "ALARM 3"
 #define STR_SUB_CHIME        "HOURLY CHIME"
 
 // Games submenu
@@ -44,6 +45,7 @@
 #define STR_SET_FORMAT       "FORMAT"
 #define STR_SET_BRIGHTNESS   "BRIGHTNESS"
 #define STR_SET_SOUND        "SOUND"
+#define STR_SET_DESK_LOCK    "DESK LOCK"
 #define STR_SET_HWTEST       "HARDWARE TEST"
 
 // Status / Feedback banners
@@ -56,6 +58,17 @@
 #define STR_MODE_WEEKDAYS    "WEEKDAYS"
 #define STR_MODE_WEEKENDS    "WEEKENDS"
 #define STR_MODE_ONCE        "ONCE"
+#define STR_AL3_ALT_DAY      "ALT DAY"
+#define STR_AL3_WEEKLY       "WEEKLY"
+#define STR_AL3_ALT_WEEK     "ALT WEEK"
+#define STR_AL3_MONTHLY      "MONTHLY"
+#define STR_AL3_GENTLE       "GENTLE"
+#define STR_AL3_LOUD         "LOUD"
+#define STR_LOCK_ON          "LOCK ON"
+#define STR_LOCK_OFF         "LOCK OFF"
+#define STR_LOCKED           "LOCKED"
+#define STR_UNLOCKED         "UNLOCKED"
+#define STR_HOLD_INPUT       "HOLD INP"
 #define STR_CHIME_ON         "CHIME ON"
 #define STR_CHIME_OFF        "CHIME OFF"
 #define STR_SOUND_ON         "SOUND ON"

@@ -23,10 +23,31 @@ typedef struct {
 } clock_settings_t;
 
 typedef enum {
+    AL3_MODE_ALT_DAY = 0,   // Every 2 days
+    AL3_MODE_WEEKLY,        // Every 7 days
+    AL3_MODE_ALT_WEEK,      // Every 14 days
+    AL3_MODE_MONTHLY        // Same day-of-month
+} al3_mode_t;
+
+typedef struct {
+    uint8_t  al3_en;          // 0 or 1
+    uint8_t  al3_hour;        // 0..23
+    uint8_t  al3_min;         // 0..59
+    uint8_t  al3_mode;        // al3_mode_t (0..3)
+    uint8_t  al3_gentle;      // 1 = gentle reminder (soft double-pip/30s, any-key dismiss)
+    uint16_t al3_anchor_day;  // days_since_2000() of first scheduled ring
+    int8_t   temp_offset_q2;  // -20..+20 (-5.0 C .. +5.0 C in 0.25 C steps)
+    uint8_t  desk_lock;       // 1 = guard SET TIME/DATE/ALARMS behind 2 s INPUT hold
+    uint8_t  clock_face;      // 0 = Bold 7x8, 1 = HH:MM:SS, 2 = HH:MM + Temp
+    uint8_t  reserved[2];
+} ext_settings_t;
+
+typedef enum {
     CORE_CMD_NONE = 0,
     CORE_CMD_SET_TIME,
     CORE_CMD_SET_DATE,
     CORE_CMD_SAVE_SETTINGS,
+    CORE_CMD_SAVE_EXT,
     CORE_CMD_STOP_ALARM,
     CORE_CMD_SNOOZE_ALARM
 } core_cmd_type_t;
@@ -46,6 +67,7 @@ typedef struct {
     uint8_t          p2;
     uint8_t          p3;
     clock_settings_t settings;
+    ext_settings_t   ext;
 } core_cmd_msg_t;
 
 typedef struct {
@@ -61,13 +83,14 @@ typedef struct {
     bool     rtc_ok;
     bool     rtc_osf;
     bool     usb_present;
-    uint8_t  alarm_ringing;     // 0 = none, 1 = AL1, 2 = AL2
+    uint8_t  alarm_ringing;     // 0 = none, 1 = AL1, 2 = AL2, 3 = AL3
     uint8_t  snooze_alarm_id;   // 0 = none, 1 = AL1, 2 = AL2
     uint8_t  snooze_rem_min;    // Remaining snooze minutes
     bool     boot_eng_mode;     // GP20 LOW at boot or remote TEST
     uint32_t sqw_edge_ms;       // Timestamp of last GP23 1 Hz falling edge
     bool     sqw_locked;        // True when locked to DS3231 1 Hz SQW
     clock_settings_t settings;
+    ext_settings_t   ext;
 
     // Core 0 <-> Core 1 bus-yield handshake for hw_selftest_run()
     volatile bool     core1_req_bus_yield; // Core 1 requests exclusive I2C0/GP7/GP8

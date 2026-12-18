@@ -138,3 +138,157 @@ bool settings_save_eeprom(const clock_settings_t *in) {
     s_last_saved_cfg = *in;
     return true;
 }
+
+// ============================================================================
+// Extended Config (TKX1) — A/B Ping-Pong at 0x0040 / 0x0060
+// ============================================================================
+#define EXT_SLOT_A_ADDR 0x0040u
+#define EXT_SLOT_B_ADDR 0x0060u
+#define EXT_MAGIC       0x544B5831u // "TKX1"
+
+typedef struct {
+    uint32_t       magic;
+    uint32_t       seq;
+    ext_settings_t ext;
+    uint16_t       crc;
+} ext_record_t;
+
+_Static_assert(sizeof(ext_record_t) <= 32, "AT24C32 ext page overflow");
+
+static uint8_t        s_ext_active_slot = 0;
+static uint32_t       s_ext_last_seq    = 0;
+static ext_settings_t s_ext_last_saved  = {0};
+
+static void clamp_ext(ext_settings_t *e) {
+    if (e->al3_en > 1)      e->al3_en = 0;
+    if (e->al3_hour > 23)   e->al3_hour = 8;
+    if (e->al3_min > 59)    e->al3_min = 0;
+    if (e->al3_mode > 3)    e->al3_mode = 0;
+    if (e->al3_gentle > 1)  e->al3_gentle = 1;
+    if (e->temp_offset_q2 < -20) e->temp_offset_q2 = -20;
+    if (e->temp_offset_q2 > 20)  e->temp_offset_q2 = 20;
+    if (e->desk_lock > 1)   e->desk_lock = 0;
+    if (e->clock_face > 2)  e->clock_face = 0;
+}
+
+static bool read_ext_slot(uint16_t mem_addr, ext_record_t *rec) {
+    uint8_t addr[2] = {(uint8_t)(mem_addr >> 8), (uint8_t)(mem_addr & 0xFFu)};
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, addr, 2, true,
+                             RTC_I2C_TIMEOUT_US) != 2 ||
+        i2c_read_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, (uint8_t *)rec,
+                            sizeof(*rec), false, RTC_I2C_TIMEOUT_US) != (int)sizeof(*rec)) {
+        return false;
+    }
+    uint16_t expected = calc_crc16((const uint8_t *)rec, offsetof(ext_record_t, crc));
+    return (rec->magic == EXT_MAGIC && rec->crc == expected && rec->seq > 0);
+}
+
+void settings_load_ext_defaults(ext_settings_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->al3_en         = 0;
+    out->al3_hour       = 8;
+    out->al3_min        = 0;
+    out->al3_mode       = AL3_MODE_WEEKLY;
+    out->al3_gentle     = 1;
+    out->al3_anchor_day = 0;
+    out->temp_offset_q2 = 0;
+    out->desk_lock      = 0;
+    out->clock_face     = 0;
+}
+
+bool settings_load_ext(ext_settings_t *out) {
+    if (!out) return false;
+    ext_record_t rec_a = {0};
+    ext_record_t rec_b = {0};
+    bool valid_a = read_ext_slot(EXT_SLOT_A_ADDR, &rec_a);
+    bool valid_b = read_ext_slot(EXT_SLOT_B_ADDR, &rec_b);
+
+    if (valid_a && (!valid_b || rec_a.seq >= rec_b.seq)) {
+        *out = rec_a.ext;
+        clamp_ext(out);
+        s_ext_active_slot = 0;
+        s_ext_last_seq    = rec_a.seq;
+        s_ext_last_saved  = *out;
+        return true;
+    }
+    if (valid_b) {
+        *out = rec_b.ext;
+        clamp_ext(out);
+        s_ext_active_slot = 1;
+        s_ext_last_seq    = rec_b.seq;
+        s_ext_last_saved  = *out;
+        return true;
+    }
+
+    settings_load_ext_defaults(out);
+    s_ext_active_slot = 0;
+    s_ext_last_seq    = 0;
+    s_ext_last_saved  = *out;
+    return false;
+}
+
+bool settings_save_ext(const ext_settings_t *in) {
+    if (!in) return false;
+    if (s_ext_last_seq > 0 && memcmp(in, &s_ext_last_saved, sizeof(*in)) == 0) {
+        return true;
+    }
+
+    uint8_t target_slot = (s_ext_last_seq == 0) ? 0u : (uint8_t)(s_ext_active_slot ^ 1u);
+    uint16_t target_addr = target_slot ? EXT_SLOT_B_ADDR : EXT_SLOT_A_ADDR;
+
+    ext_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = EXT_MAGIC;
+    rec.seq   = s_ext_last_seq + 1u;
+    rec.ext   = *in;
+    rec.crc   = calc_crc16((const uint8_t *)&rec, offsetof(ext_record_t, crc));
+
+    uint8_t pkt[2 + sizeof(ext_record_t)];
+    pkt[0] = (uint8_t)(target_addr >> 8);
+    pkt[1] = (uint8_t)(target_addr & 0xFFu);
+    memcpy(&pkt[2], &rec, sizeof(rec));
+
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, pkt, sizeof(pkt),
+                             false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
+        return false;
+    }
+    sleep_ms(10);
+
+    s_ext_active_slot = target_slot;
+    s_ext_last_seq    = rec.seq;
+    s_ext_last_saved  = *in;
+    return true;
+}
+
+// ============================================================================
+// Monotonic Calendar Math (Zero Float, Exact Leap Years)
+// ============================================================================
+static bool is_leap_year(uint16_t y) {
+    return (y % 4u == 0u && y % 100u != 0u) || (y % 400u == 0u);
+}
+
+static uint8_t dim_for_month(uint16_t y, uint8_t m) {
+    static const uint8_t dm[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (m < 1 || m > 12) return 31;
+    if (m == 2 && is_leap_year(y)) return 29;
+    return dm[m - 1];
+}
+
+uint16_t days_since_2000(uint8_t y00_99, uint8_t m, uint8_t d) {
+    if (m < 1) m = 1;
+    if (m > 12) m = 12;
+    uint16_t y_full = (uint16_t)(2000u + y00_99);
+    uint16_t days = 0;
+    for (uint16_t y = 2000u; y < y_full; y++) {
+        days = (uint16_t)(days + (is_leap_year(y) ? 366u : 365u));
+    }
+    for (uint8_t mo = 1; mo < m; mo++) {
+        days = (uint16_t)(days + dim_for_month(y_full, mo));
+    }
+    uint8_t max_d = dim_for_month(y_full, m);
+    if (d < 1) d = 1;
+    if (d > max_d) d = max_d;
+    days = (uint16_t)(days + (uint16_t)(d - 1u));
+    return days;
+}

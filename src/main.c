@@ -127,6 +127,47 @@ static uint8_t calc_dow_ds3231(uint16_t y, uint8_t m, uint8_t d) {
     return (uint8_t)(dow0 + 1u);
 }
 
+static uint8_t day_of_month_from_days(uint16_t days) {
+    uint16_t y = 2000u;
+    static const uint8_t dm[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    while (true) {
+        bool leap = (y % 4u == 0u && y % 100u != 0u) || (y % 400u == 0u);
+        uint16_t yd = leap ? 366u : 365u;
+        if (days < yd) {
+            for (uint8_t m = 0; m < 12; m++) {
+                uint8_t md = (m == 1 && leap) ? 29u : dm[m];
+                if (days < md) return (uint8_t)(days + 1u);
+                days = (uint16_t)(days - md);
+            }
+        }
+        days = (uint16_t)(days - yd);
+        y++;
+    }
+}
+
+static bool al3_day_matches(const ext_settings_t *ext, uint8_t y00_99, uint8_t m, uint8_t d) {
+    if (!ext->al3_en) return false;
+    uint16_t today = days_since_2000(y00_99, m, d);
+    uint16_t anchor = ext->al3_anchor_day;
+    if (today < anchor) return false;
+    uint16_t diff = (uint16_t)(today - anchor);
+    switch (ext->al3_mode) {
+        case AL3_MODE_ALT_DAY:  return (diff % 2u) == 0u;
+        case AL3_MODE_WEEKLY:   return (diff % 7u) == 0u;
+        case AL3_MODE_ALT_WEEK: return (diff % 14u) == 0u;
+        case AL3_MODE_MONTHLY: {
+            uint8_t ad = day_of_month_from_days(anchor);
+            static const uint8_t dm[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+            uint16_t y_full = (uint16_t)(2000u + y00_99);
+            bool leap = (y_full % 4u == 0u && y_full % 100u != 0u) || (y_full % 400u == 0u);
+            uint8_t max_d = (m == 2 && leap) ? 29u : dm[(m >= 1 && m <= 12) ? (m - 1) : 0];
+            uint8_t target_d = (ad > max_d) ? max_d : ad;
+            return (d == target_d);
+        }
+        default: return false;
+    }
+}
+
 static void add_minutes(uint8_t h, uint8_t m, uint8_t add, uint8_t *oh, uint8_t *om) {
     uint16_t tot = (uint16_t)h * 60u + (uint16_t)m + add;
     tot %= (24u * 60u);
@@ -199,6 +240,7 @@ int main(void) {
     g_shared.usb_present   = power_mgr_usb_present();
     g_shared.boot_eng_mode = power_mgr_diag_strap_active();
     (void)settings_load_eeprom(&g_shared.settings);
+    (void)settings_load_ext(&g_shared.ext);
 
     ds3231_state_t rtc = {0};
     if (!ds3231_read_state(&rtc)) {
@@ -252,6 +294,7 @@ int main(void) {
     uint8_t snooze_h = 0, snooze_m = 0;
     uint8_t snooze_alarm_id = 0;
     uint32_t alarm_start_ms = 0;
+    uint32_t next_gentle_ms = 0;
 
     // M1.1: Arm IP5306 keep-alive immediately if booting or WD-resetting on battery
     uint32_t boot_ms = to_ms_since_boot(get_absolute_time());
@@ -414,6 +457,14 @@ int main(void) {
                         snooze_alarm_id = 0;
                         g_shared.snooze_alarm_id = 0;
                         g_shared.snooze_rem_min = 0;
+                    } else if (g_shared.alarm_ringing == 0 &&
+                               g_shared.ext.al3_en &&
+                               rtc.hour == g_shared.ext.al3_hour &&
+                               rtc.min == g_shared.ext.al3_min &&
+                               al3_day_matches(&g_shared.ext, rtc.year, rtc.month, rtc.date)) {
+                        g_shared.alarm_ringing = 3;
+                        alarm_start_ms = now_ms;
+                        next_gentle_ms = now_ms;
                     }
                 }
 
@@ -472,6 +523,12 @@ int main(void) {
                         sync_ds3231_irq_mode(false, &msg.settings, snooze_active, snooze_h, snooze_m);
                     }
                     break;
+                case CORE_CMD_SAVE_EXT:
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.ext = msg.ext;
+                    spin_unlock(g_lock, irq);
+                    (void)settings_save_ext(&msg.ext);
+                    break;
                 case CORE_CMD_STOP_ALARM:
                     irq = spin_lock_blocking(g_lock);
                     g_shared.alarm_ringing = 0;
@@ -517,28 +574,41 @@ int main(void) {
         }
 
         // Progressive 4-stage alarm ramp (gentle -> moderate -> firm -> urgent, 3-min max)
+        // Or gentle Alarm 3 reminder (soft double-pip every 30 s, 5-min max)
         if (al_ring != 0) {
-            if (g_cue_tid >= 0) cue_cancel();
             uint32_t elapsed = (uint32_t)(now_ms - alarm_start_ms);
-            if (elapsed >= ALARM_MAX_DUR_MS) {
-                irq = spin_lock_blocking(g_lock);
-                g_shared.alarm_ringing = 0;
-                spin_unlock(g_lock, irq);
-                gpio_put(PIN_BUZZER, 0);
-            } else {
-                bool buzz_on = false;
-                if (elapsed < APP_ALARM_STAGE1_END_MS) {
-                    buzz_on = (elapsed % 2000u) < 40u;
-                } else if (elapsed < APP_ALARM_STAGE2_END_MS) {
-                    uint32_t p = elapsed % 1200u;
-                    buzz_on = (p < 75u) || (p >= 165u && p < 240u);
-                } else if (elapsed < APP_ALARM_STAGE3_END_MS) {
-                    uint32_t p = elapsed % 900u;
-                    buzz_on = (p < 100u) || (p >= 180u && p < 280u) || (p >= 360u && p < 460u);
-                } else {
-                    buzz_on = (elapsed % 200u) < 120u;
+            if (al_ring == 3 && g_shared.ext.al3_gentle) {
+                if (elapsed >= 300000u) {
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.alarm_ringing = 0;
+                    spin_unlock(g_lock, irq);
+                    cue_cancel();
+                } else if ((int32_t)(now_ms - next_gentle_ms) >= 0) {
+                    next_gentle_ms = now_ms + 30000u;
+                    cue_start(AUDIO_CUE_CONFIRM);
                 }
-                gpio_put(PIN_BUZZER, buzz_on ? 1 : 0);
+            } else {
+                if (g_cue_tid >= 0) cue_cancel();
+                if (elapsed >= ALARM_MAX_DUR_MS) {
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.alarm_ringing = 0;
+                    spin_unlock(g_lock, irq);
+                    gpio_put(PIN_BUZZER, 0);
+                } else {
+                    bool buzz_on = false;
+                    if (elapsed < APP_ALARM_STAGE1_END_MS) {
+                        buzz_on = (elapsed % 2000u) < 40u;
+                    } else if (elapsed < APP_ALARM_STAGE2_END_MS) {
+                        uint32_t p = elapsed % 1200u;
+                        buzz_on = (p < 75u) || (p >= 165u && p < 240u);
+                    } else if (elapsed < APP_ALARM_STAGE3_END_MS) {
+                        uint32_t p = elapsed % 900u;
+                        buzz_on = (p < 100u) || (p >= 180u && p < 280u) || (p >= 360u && p < 460u);
+                    } else {
+                        buzz_on = (elapsed % 200u) < 120u;
+                    }
+                    gpio_put(PIN_BUZZER, buzz_on ? 1 : 0);
+                }
             }
         }
 
