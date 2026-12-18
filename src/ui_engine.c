@@ -1001,11 +1001,30 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                          (unsigned long)((s / 60u) % 100u), (unsigned long)(s % 60u));
                 max7219_draw_text(line);
             } else if (screen == VIEW_INFO) {
-                uint32_t phase = (now_ms / 2200u) % 4u;
-                if (phase == 0) { snprintf(line, sizeof(line), "%02u/%02u/20%02u", st.date, st.month, st.year); draw_or_scroll(line, now_ms); }
-                else if (phase == 1) { snprintf(line, sizeof(line), "TEMP %02dC", (int)st.temp_c); draw_or_scroll(line, now_ms); }
-                else if (phase == 2) draw_or_scroll(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
-                else { snprintf(line, sizeof(line), "HIGH %03u", st.settings.snake_hi); draw_or_scroll(line, now_ms); }
+                static const char *const DOW_NAMES[8] = {
+                    "DAY", "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"
+                };
+                static const char *const MON_NAMES[13] = {
+                    "---", "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+                    "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"
+                };
+                // 11 s cycle: 5 s for scrolling date+DOW+year, 2 s each for temp, power, high score
+                uint32_t cycle = now_ms % 11000u;
+                if (cycle < 5000u) {
+                    const char *dow_str = (st.day >= 1 && st.day <= 7) ? DOW_NAMES[st.day] : DOW_NAMES[0];
+                    const char *mon_str = (st.month >= 1 && st.month <= 12) ? MON_NAMES[st.month] : MON_NAMES[0];
+                    snprintf(line, sizeof(line), "%s %02u %s 20%02u",
+                             dow_str, st.date, mon_str, st.year);
+                    draw_or_scroll(line, now_ms);
+                } else if (cycle < 7000u) {
+                    snprintf(line, sizeof(line), "TEMP %02dC", (int)st.temp_c);
+                    draw_or_scroll(line, now_ms);
+                } else if (cycle < 9000u) {
+                    draw_or_scroll(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
+                } else {
+                    snprintf(line, sizeof(line), "HIGH %03u", st.settings.snake_hi);
+                    draw_or_scroll(line, now_ms);
+                }
             } else if (menu_slide_step > 0 &&
                        (screen == VIEW_TOP_MENU || screen == VIEW_SUB_ALRMS ||
                         screen == VIEW_SUB_GAMES || screen == VIEW_SUB_SHOW ||
