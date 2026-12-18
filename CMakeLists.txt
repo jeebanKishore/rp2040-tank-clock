@@ -86,3 +86,19 @@ target_link_libraries(rtc_eeprom_test
 pico_enable_stdio_usb(rtc_eeprom_test 1)
 pico_enable_stdio_uart(rtc_eeprom_test 0)
 pico_add_extra_outputs(rtc_eeprom_test)
+
+# Standalone Samsung 6-key ADC keypad test (ADC0 GP26 + ADC2 GP28)
+add_executable(keypad_adc_test
+    src/keypad_adc_test.c
+)
+target_include_directories(keypad_adc_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/include
+)
+target_link_libraries(keypad_adc_test
+    pico_stdlib
+    hardware_adc
+    hardware_spi
+)
+pico_enable_stdio_usb(keypad_adc_test 1)
+pico_enable_stdio_uart(keypad_adc_test 0)
+pico_add_extra_outputs(keypad_adc_test)

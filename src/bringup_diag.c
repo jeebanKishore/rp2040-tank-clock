@@ -100,8 +100,8 @@ void bringup_diag_run(void) {
         if (stream_enabled && time_reached(next_tick)) {
             uint16_t raw1 = keypad_adc_read_raw(KEY1_ADC_CH);
             uint16_t raw2 = keypad_adc_read_raw(KEY2_ADC_CH);
-            key1_id_t k1 = keypad_decode_key1(raw1);
-            key2_id_t k2 = keypad_decode_key2(raw2);
+            key1_id_t k1 = keypad_decode_key1(raw1, KEY1_IDLE);
+            key2_id_t k2 = keypad_decode_key2(raw2, KEY2_IDLE);
 
             printf("[LIVE] USB(GP22)=%s | SQW(GP23)=%u | STRAP(GP20)=%s | "
                    "ADC0(GP26)=%4u (%s) | ADC2(GP28)=%4u (%s)\n",

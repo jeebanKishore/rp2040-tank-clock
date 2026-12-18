@@ -53,10 +53,10 @@
 // ============================================================================
 // Keypad ADC Thresholds (12-bit 0..4095, 3.3 V reference)
 // ============================================================================
-#define ADC_THRESH_BTN1_MAX     265     // < 266   -> MENU (KEY1) / POWER (KEY2)
-#define ADC_THRESH_BTN2_MAX     869     // 266-869 -> DOWN (KEY1) / AUTO  (KEY2)
-#define ADC_THRESH_BTN3_MAX     2651    // 870-2651-> UP   (KEY1) / ENTER (KEY2)
-                                        // >= 2652 -> IDLE
+#define ADC_THRESH_BTN1_MAX     265     // < 266     -> MENU (KEY1) / POWER (KEY2)
+#define ADC_THRESH_BTN2_MAX     869     // 266-869   -> DOWN (KEY1) / AUTO  (KEY2)
+#define ADC_THRESH_BTN3_MAX     2000    // 870-2000  -> UP   (KEY1) / ENTER (KEY2)
+#define ADC_THRESH_IDLE_MIN     3000    // >= 3000   -> IDLE (2001-2999 = deadband)
 #define ADC_AVG_SAMPLES         8       // Multi-sample average per channel
 
 // ============================================================================
