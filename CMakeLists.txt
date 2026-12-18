@@ -130,3 +130,17 @@ target_link_libraries(power_sense_test
 pico_enable_stdio_usb(power_sense_test 1)
 pico_enable_stdio_uart(power_sense_test 0)
 pico_add_extra_outputs(power_sense_test)
+
+# Standalone IP5306 KEY MOSFET trigger test (GP7)
+add_executable(ip5306_test
+    src/ip5306_test.c
+)
+target_include_directories(ip5306_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/include
+)
+target_link_libraries(ip5306_test
+    pico_stdlib
+)
+pico_enable_stdio_usb(ip5306_test 1)
+pico_enable_stdio_uart(ip5306_test 0)
+pico_add_extra_outputs(ip5306_test)
