@@ -32,5 +32,7 @@ bool ds3231_enable_1hz_sqw(void);
 bool ds3231_arm_battery_alarms(bool al1_en, uint8_t al1_h, uint8_t al1_m,
                                bool al2_en, uint8_t al2_h, uint8_t al2_m);
 bool ds3231_clear_alarm_flags(uint8_t *fired_mask);
+bool ds3231_read_aging(int8_t *out);
+bool ds3231_write_aging(int8_t val);
 
 #endif // DS3231_H

@@ -79,7 +79,12 @@ typedef struct {
     uint8_t  date;              // 1..31
     uint8_t  month;             // 1..12
     uint8_t  year;              // 0..99
-    int16_t  temp_c_q2;         // Signed quarter-degrees C (value * 4)
+    int16_t  temp_c_q2;         // Calibrated quarter-degrees C (value * 4)
+    int16_t  temp_hi_q2;        // RAM-only 24h high
+    int16_t  temp_lo_q2;        // RAM-only 24h low
+    int8_t   temp_trend;        // -1 cooling, 0 steady, +1 warming
+    uint16_t last_outage_min;   // Last mains outage duration (minutes)
+    uint16_t cum_bat_min;       // Cumulative battery runtime (minutes)
     bool     rtc_ok;
     bool     rtc_osf;
     bool     usb_present;

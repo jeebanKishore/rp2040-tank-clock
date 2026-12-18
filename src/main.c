@@ -175,10 +175,16 @@ static void add_minutes(uint8_t h, uint8_t m, uint8_t add, uint8_t *oh, uint8_t 
     *om = (uint8_t)(tot % 60u);
 }
 
-// M4.6: Non-blocking USB CDC Serial CLI (SYNC, STAT, TEST)
+static uint32_t epoch_from_ymdhms(uint8_t y00, uint8_t mo, uint8_t dy,
+                                  uint8_t hh, uint8_t mm, uint8_t ss) {
+    uint32_t d = days_since_2000(y00, mo, dy);
+    return d * 86400u + (uint32_t)hh * 3600u + (uint32_t)mm * 60u + (uint32_t)ss;
+}
+
+// Non-blocking USB CDC Serial CLI (SYNC, STAT, TEST, EVENT ADD/LIST/DEL)
 static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
-                         const clock_settings_t *cfg) {
-    static char line[48];
+                         const clock_settings_t *cfg, telemetry_store_t *tel) {
+    static char line[64];
     static uint8_t pos = 0;
 
     int ch = getchar_timeout_us(0);
@@ -193,16 +199,43 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                         yr >= 2000 && yr <= 2099 && mo >= 1 && mo <= 12 &&
                         dy >= 1 && dy <= 31 && hh >= 0 && hh <= 23 &&
                         mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59) {
+                        uint32_t new_ep = epoch_from_ymdhms((uint8_t)(yr - 2000), (uint8_t)mo,
+                                                            (uint8_t)dy, (uint8_t)hh, (uint8_t)mm, (uint8_t)ss);
+                        uint32_t rtc_ep = epoch_from_ymdhms(rtc->year, rtc->month, rtc->date,
+                                                            rtc->hour, rtc->min, rtc->sec);
+                        bool trimmed = false;
+                        if (tel->last_sync_epoch_s > 0 && new_ep > tel->last_sync_epoch_s) {
+                            uint32_t elapsed_s = new_ep - tel->last_sync_epoch_s;
+                            if (elapsed_s >= 7u * 86400u) {
+                                int64_t diff_s = (int64_t)rtc_ep - (int64_t)new_ep;
+                                int64_t delta_lsb = (diff_s * 10000000LL) / (int64_t)elapsed_s;
+                                if (delta_lsb > 5) delta_lsb = 5;
+                                if (delta_lsb < -5) delta_lsb = -5;
+                                int8_t cur_ag = 0;
+                                if (delta_lsb != 0 && ds3231_read_aging(&cur_ag)) {
+                                    int16_t next_ag = (int16_t)cur_ag + (int16_t)delta_lsb;
+                                    if (next_ag > 127) next_ag = 127;
+                                    if (next_ag < -128) next_ag = -128;
+                                    trimmed = ds3231_write_aging((int8_t)next_ag);
+                                }
+                            }
+                        }
                         uint8_t y00 = (uint8_t)(yr - 2000);
                         uint8_t dow = calc_dow_ds3231((uint16_t)yr, (uint8_t)mo, (uint8_t)dy);
                         bool ok1 = ds3231_set_date(y00, (uint8_t)mo, (uint8_t)dy, dow);
                         bool ok2 = ds3231_set_time((uint8_t)hh, (uint8_t)mm, (uint8_t)ss);
-                        printf("%s\n", (ok1 && ok2) ? "OK SYNC" : "ERR I2C");
+                        if (ok1 && ok2) {
+                            tel->last_sync_epoch_s = new_ep;
+                            (void)telemetry_save(tel);
+                            printf("%s\n", trimmed ? "OK SYNC DRIFT TRIMMED" : "OK SYNC");
+                        } else {
+                            printf("ERR I2C\n");
+                        }
                     } else {
                         printf("ERR FMT\n");
                     }
                 } else if (strcmp(line, "STAT") == 0) {
-                    int16_t q2 = rtc->temp_c_q2;
+                    int16_t q2 = g_shared.temp_c_q2;
                     bool neg = (q2 < 0);
                     int16_t aq = neg ? (int16_t)(-q2) : q2;
                     printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) WD=%u\n",
@@ -217,8 +250,47 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                     g_shared.boot_eng_mode = true;
                     spin_unlock(g_lock, irq);
                     printf("OK TEST\n");
+                } else if (strcmp(line, "EVENT LIST") == 0) {
+                    for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
+                        special_event_t ev = {0};
+                        if (event_load(i, &ev)) {
+                            printf("[%u] %02u-%02u SHOW=%u %s\n", i, ev.month, ev.day, ev.show_id, ev.label);
+                        }
+                    }
+                    printf("OK LIST\n");
+                } else if (strncmp(line, "EVENT DEL ", 10) == 0) {
+                    int idx = atoi(line + 10);
+                    if (idx >= 0 && idx < (int)MAX_SPECIAL_EVENTS) {
+                        printf("%s\n", event_delete((uint8_t)idx) ? "OK DEL" : "ERR I2C");
+                    } else {
+                        printf("ERR IDX\n");
+                    }
+                } else if (strncmp(line, "EVENT ADD ", 10) == 0) {
+                    int mo = 0, dy = 0, sh = 0;
+                    char lbl[16] = {0};
+                    if (sscanf(line + 10, "%d-%d %d %15[^\r\n]", &mo, &dy, &sh, lbl) == 4 &&
+                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh <= 15) {
+                        uint8_t slot = MAX_SPECIAL_EVENTS;
+                        for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
+                            special_event_t tmp = {0};
+                            if (!event_load(i, &tmp)) { slot = i; break; }
+                        }
+                        if (slot < MAX_SPECIAL_EVENTS) {
+                            special_event_t ev = {0};
+                            ev.month = (uint8_t)mo;
+                            ev.day = (uint8_t)dy;
+                            ev.show_id = (uint8_t)sh;
+                            memcpy(ev.label, lbl, 15);
+                            ev.label[15] = '\0';
+                            printf("%s\n", event_save(slot, &ev) ? "OK ADD" : "ERR I2C");
+                        } else {
+                            printf("ERR FULL\n");
+                        }
+                    } else {
+                        printf("ERR FMT\n");
+                    }
                 } else {
-                    printf("ERR CMD (SYNC/STAT/TEST)\n");
+                    printf("ERR CMD (SYNC/STAT/TEST/EVENT)\n");
                 }
                 pos = 0;
             }
@@ -241,6 +313,11 @@ int main(void) {
     g_shared.boot_eng_mode = power_mgr_diag_strap_active();
     (void)settings_load_eeprom(&g_shared.settings);
     (void)settings_load_ext(&g_shared.ext);
+    telemetry_store_t tel = {0};
+    (void)telemetry_load(&tel);
+    g_shared.last_outage_min = tel.last_outage_min;
+    g_shared.cum_bat_min     = tel.cum_bat_min;
+    (void)settings_load_ext(&g_shared.ext);
 
     ds3231_state_t rtc = {0};
     if (!ds3231_read_state(&rtc)) {
@@ -254,7 +331,11 @@ int main(void) {
     g_shared.date      = rtc.date;
     g_shared.month     = rtc.month;
     g_shared.year      = rtc.year;
-    g_shared.temp_c_q2 = rtc.temp_c_q2;
+    int16_t init_cal_q2 = (int16_t)(rtc.temp_c_q2 + (int16_t)g_shared.ext.temp_offset_q2);
+    g_shared.temp_c_q2  = init_cal_q2;
+    g_shared.temp_hi_q2 = init_cal_q2;
+    g_shared.temp_lo_q2 = init_cal_q2;
+    g_shared.temp_trend = 0;
     g_shared.rtc_osf   = rtc.osf;
     g_shared.rtc_ok    = (rtc.month >= 1 && rtc.month <= 12);
 
@@ -295,6 +376,10 @@ int main(void) {
     uint8_t snooze_alarm_id = 0;
     uint32_t alarm_start_ms = 0;
     uint32_t next_gentle_ms = 0;
+    uint32_t outage_start_ms = 0;
+    uint32_t next_tel_commit_ms = 0;
+    uint32_t usb_resume_ms = to_ms_since_boot(get_absolute_time());
+    uint8_t  last_temp_day = rtc.date;
 
     // M1.1: Arm IP5306 keep-alive immediately if booting or WD-resetting on battery
     uint32_t boot_ms = to_ms_since_boot(get_absolute_time());
@@ -345,10 +430,24 @@ int main(void) {
                 spin_unlock(g_lock, irq);
 
                 if (!stable_usb) {
+                    outage_start_ms = now_ms;
+                    next_tel_commit_ms = now_ms + (30u * 60000u);
                     gpio_put(PIN_IP5306_KEY, 1);
                     gp7_off_ms = now_ms + IP5306_KEY_PULSE_MS;
                     next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
                 } else {
+                    if (outage_start_ms != 0) {
+                        uint16_t mins = (uint16_t)((now_ms - outage_start_ms) / 60000u);
+                        tel.last_outage_min = mins;
+                        tel.cum_bat_min = (uint16_t)(tel.cum_bat_min + mins);
+                        (void)telemetry_save(&tel);
+                        irq = spin_lock_blocking(g_lock);
+                        g_shared.last_outage_min = tel.last_outage_min;
+                        g_shared.cum_bat_min     = tel.cum_bat_min;
+                        spin_unlock(g_lock, irq);
+                        outage_start_ms = 0;
+                    }
+                    usb_resume_ms = now_ms;
                     next_keepalive_ms = 0;
                     next_rtc_ms = now_ms;
                 }
@@ -368,6 +467,24 @@ int main(void) {
             gpio_put(PIN_IP5306_KEY, 1);
             gp7_off_ms = now_ms + IP5306_KEY_PULSE_MS;
             next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
+        }
+
+        // Wear-safe telemetry commit every 30 min during extended blackouts
+        if (!stable_usb && outage_start_ms != 0 && (int32_t)(now_ms - next_tel_commit_ms) >= 0) {
+            next_tel_commit_ms = now_ms + (30u * 60000u);
+            uint16_t mins = (uint16_t)((now_ms - outage_start_ms) / 60000u);
+            tel.last_outage_min = mins;
+            (void)telemetry_save(&tel);
+        }
+
+        // Reset cumulative battery runtime after 6 continuous hours on USB
+        if (stable_usb && tel.cum_bat_min > 0 &&
+            (uint32_t)(now_ms - usb_resume_ms) >= (6u * 3600000u)) {
+            tel.cum_bat_min = 0;
+            (void)telemetry_save(&tel);
+            irq = spin_lock_blocking(g_lock);
+            g_shared.cum_bat_min = 0;
+            spin_unlock(g_lock, irq);
         }
 
         // Dual-mode DS3231 read policy (M2.3):
@@ -400,7 +517,16 @@ int main(void) {
                 g_shared.date        = rtc.date;
                 g_shared.month       = rtc.month;
                 g_shared.year        = rtc.year;
-                g_shared.temp_c_q2   = rtc.temp_c_q2;
+                int16_t cal_q2 = (int16_t)(rtc.temp_c_q2 + (int16_t)g_shared.ext.temp_offset_q2);
+                g_shared.temp_c_q2   = cal_q2;
+                if (rtc.date != last_temp_day) {
+                    last_temp_day = rtc.date;
+                    g_shared.temp_hi_q2 = cal_q2;
+                    g_shared.temp_lo_q2 = cal_q2;
+                } else {
+                    if (cal_q2 > g_shared.temp_hi_q2) g_shared.temp_hi_q2 = cal_q2;
+                    if (cal_q2 < g_shared.temp_lo_q2) g_shared.temp_lo_q2 = cal_q2;
+                }
                 g_shared.rtc_osf     = rtc.osf;
                 g_shared.rtc_ok      = true;
                 g_shared.sqw_edge_ms = g_gp23_edge_ms;
@@ -618,8 +744,8 @@ int main(void) {
             watchdog_update();
         }
 
-        // Poll non-blocking USB CDC CLI (M4.6)
-        poll_usb_cli(stable_usb, &rtc, &g_shared.settings);
+        // Poll non-blocking USB CDC CLI
+        poll_usb_cli(stable_usb, &rtc, &g_shared.settings, &tel);
 
         sleep_ms(stable_usb ? 10 : 20);
     }

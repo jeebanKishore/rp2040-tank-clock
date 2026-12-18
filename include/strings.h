@@ -46,6 +46,7 @@
 #define STR_SET_BRIGHTNESS   "BRIGHTNESS"
 #define STR_SET_SOUND        "SOUND"
 #define STR_SET_DESK_LOCK    "DESK LOCK"
+#define STR_SET_TEMP_CAL     "TEMP CAL"
 #define STR_SET_HWTEST       "HARDWARE TEST"
 
 // Status / Feedback banners

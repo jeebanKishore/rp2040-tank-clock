@@ -292,3 +292,168 @@ uint16_t days_since_2000(uint8_t y00_99, uint8_t m, uint8_t d) {
     days = (uint16_t)(days + (uint16_t)(d - 1u));
     return days;
 }
+
+// ============================================================================
+// Telemetry Log (TKT1) — A/B Ping-Pong at 0x0080 / 0x00A0
+// ============================================================================
+#define TEL_SLOT_A_ADDR 0x0080u
+#define TEL_SLOT_B_ADDR 0x00A0u
+#define TEL_MAGIC       0x544B5431u // "TKT1"
+
+typedef struct {
+    uint32_t          magic;
+    uint32_t          seq;
+    telemetry_store_t tel;
+    uint16_t          crc;
+} tel_record_t;
+
+_Static_assert(sizeof(tel_record_t) <= 32, "AT24C32 tel page overflow");
+
+static uint8_t           s_tel_active_slot = 0;
+static uint32_t          s_tel_last_seq    = 0;
+static telemetry_store_t s_tel_last_saved  = {0};
+
+static bool read_tel_slot(uint16_t mem_addr, tel_record_t *rec) {
+    uint8_t addr[2] = {(uint8_t)(mem_addr >> 8), (uint8_t)(mem_addr & 0xFFu)};
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, addr, 2, true,
+                             RTC_I2C_TIMEOUT_US) != 2 ||
+        i2c_read_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, (uint8_t *)rec,
+                            sizeof(*rec), false, RTC_I2C_TIMEOUT_US) != (int)sizeof(*rec)) {
+        return false;
+    }
+    uint16_t expected = calc_crc16((const uint8_t *)rec, offsetof(tel_record_t, crc));
+    return (rec->magic == TEL_MAGIC && rec->crc == expected && rec->seq > 0);
+}
+
+bool telemetry_load(telemetry_store_t *out) {
+    if (!out) return false;
+    tel_record_t rec_a = {0};
+    tel_record_t rec_b = {0};
+    bool valid_a = read_tel_slot(TEL_SLOT_A_ADDR, &rec_a);
+    bool valid_b = read_tel_slot(TEL_SLOT_B_ADDR, &rec_b);
+
+    if (valid_a && (!valid_b || rec_a.seq >= rec_b.seq)) {
+        *out = rec_a.tel;
+        s_tel_active_slot = 0;
+        s_tel_last_seq    = rec_a.seq;
+        s_tel_last_saved  = *out;
+        return true;
+    }
+    if (valid_b) {
+        *out = rec_b.tel;
+        s_tel_active_slot = 1;
+        s_tel_last_seq    = rec_b.seq;
+        s_tel_last_saved  = *out;
+        return true;
+    }
+    memset(out, 0, sizeof(*out));
+    s_tel_active_slot = 0;
+    s_tel_last_seq    = 0;
+    s_tel_last_saved  = *out;
+    return false;
+}
+
+bool telemetry_save(const telemetry_store_t *in) {
+    if (!in) return false;
+    if (s_tel_last_seq > 0 && memcmp(in, &s_tel_last_saved, sizeof(*in)) == 0) {
+        return true;
+    }
+    uint8_t target_slot = (s_tel_last_seq == 0) ? 0u : (uint8_t)(s_tel_active_slot ^ 1u);
+    uint16_t target_addr = target_slot ? TEL_SLOT_B_ADDR : TEL_SLOT_A_ADDR;
+
+    tel_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = TEL_MAGIC;
+    rec.seq   = s_tel_last_seq + 1u;
+    rec.tel   = *in;
+    rec.crc   = calc_crc16((const uint8_t *)&rec, offsetof(tel_record_t, crc));
+
+    uint8_t pkt[2 + sizeof(tel_record_t)];
+    pkt[0] = (uint8_t)(target_addr >> 8);
+    pkt[1] = (uint8_t)(target_addr & 0xFFu);
+    memcpy(&pkt[2], &rec, sizeof(rec));
+
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, pkt, sizeof(pkt),
+                             false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
+        return false;
+    }
+    sleep_ms(10);
+
+    s_tel_active_slot = target_slot;
+    s_tel_last_seq    = rec.seq;
+    s_tel_last_saved  = *in;
+    return true;
+}
+
+// ============================================================================
+// Special Dates Table (8 x 32-byte slots at 0x0100..0x01FF)
+// ============================================================================
+#define EVT_BASE_ADDR 0x0100u
+#define EVT_MAGIC     0x45565431u // "EVT1"
+
+typedef struct {
+    uint32_t magic;
+    uint8_t  month;
+    uint8_t  day;
+    uint8_t  show_id;
+    char     label[16];
+    uint16_t crc;
+} evt_record_t;
+
+_Static_assert(sizeof(evt_record_t) <= 32, "AT24C32 event page overflow");
+
+bool event_load(uint8_t idx, special_event_t *out) {
+    if (!out || idx >= MAX_SPECIAL_EVENTS) return false;
+    uint16_t mem_addr = (uint16_t)(EVT_BASE_ADDR + (uint16_t)idx * 32u);
+    uint8_t addr[2] = {(uint8_t)(mem_addr >> 8), (uint8_t)(mem_addr & 0xFFu)};
+    evt_record_t rec = {0};
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, addr, 2, true,
+                             RTC_I2C_TIMEOUT_US) != 2 ||
+        i2c_read_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, (uint8_t *)&rec,
+                            sizeof(rec), false, RTC_I2C_TIMEOUT_US) != (int)sizeof(rec)) {
+        return false;
+    }
+    uint16_t expected = calc_crc16((const uint8_t *)&rec, offsetof(evt_record_t, crc));
+    if (rec.magic != EVT_MAGIC || rec.crc != expected || rec.month < 1 || rec.month > 12) {
+        memset(out, 0, sizeof(*out));
+        return false;
+    }
+    out->month   = rec.month;
+    out->day     = rec.day;
+    out->show_id = rec.show_id;
+    memcpy(out->label, rec.label, sizeof(out->label));
+    out->label[15] = '\0';
+    return true;
+}
+
+bool event_save(uint8_t idx, const special_event_t *in) {
+    if (!in || idx >= MAX_SPECIAL_EVENTS) return false;
+    uint16_t mem_addr = (uint16_t)(EVT_BASE_ADDR + (uint16_t)idx * 32u);
+    evt_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.magic   = EVT_MAGIC;
+    rec.month   = in->month;
+    rec.day     = in->day;
+    rec.show_id = in->show_id;
+    memcpy(rec.label, in->label, sizeof(rec.label));
+    rec.label[15] = '\0';
+    rec.crc = calc_crc16((const uint8_t *)&rec, offsetof(evt_record_t, crc));
+
+    uint8_t pkt[2 + sizeof(evt_record_t)];
+    pkt[0] = (uint8_t)(mem_addr >> 8);
+    pkt[1] = (uint8_t)(mem_addr & 0xFFu);
+    memcpy(&pkt[2], &rec, sizeof(rec));
+
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, pkt, sizeof(pkt),
+                             false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
+        return false;
+    }
+    sleep_ms(10);
+    return true;
+}
+
+bool event_delete(uint8_t idx) {
+    if (idx >= MAX_SPECIAL_EVENTS) return false;
+    special_event_t empty = {0};
+    return event_save(idx, &empty);
+}

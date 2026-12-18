@@ -204,3 +204,23 @@ bool ds3231_arm_battery_alarms(bool al1_en, uint8_t al1_h, uint8_t al1_m,
     return i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, ctrl, 2, false,
                                 RTC_I2C_TIMEOUT_US) == 2;
 }
+
+bool ds3231_read_aging(int8_t *out) {
+    if (!out) return false;
+    uint8_t reg = 0x10;
+    uint8_t val = 0;
+    if (i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, &reg, 1, true,
+                             RTC_I2C_TIMEOUT_US) != 1 ||
+        i2c_read_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, &val, 1, false,
+                            RTC_I2C_TIMEOUT_US) != 1) {
+        return false;
+    }
+    *out = (int8_t)val;
+    return true;
+}
+
+bool ds3231_write_aging(int8_t val) {
+    uint8_t pkt[2] = {0x10, (uint8_t)val};
+    return i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, pkt, 2, false,
+                                RTC_I2C_TIMEOUT_US) == 2;
+}
