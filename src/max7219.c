@@ -131,14 +131,18 @@ void max7219_show_walking_pixel(uint8_t step) {
 
 void max7219_draw_text(const char *text) {
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
-    if (!text) {
+    if (!text || text[0] == '\0') {
         max7219_flush(fb);
         return;
     }
-    int x = 1; // 1 px left margin on 40x8
-    for (int i = 0; text[i] != '\0' && x < (MAX7219_NUM_MODULES * 8); i++) {
-        const uint8_t *cols = font5x7_get_cols(text[i]);
-        for (int c = 0; c < 5 && x < (MAX7219_NUM_MODULES * 8); c++, x++) {
+    const int disp_w = MAX7219_NUM_MODULES * 8;
+    int total_w = font5x7_measure_text(text);
+    int x = (total_w < disp_w) ? ((disp_w - total_w) / 2) : 0;
+
+    for (int i = 0; text[i] != '\0' && x < disp_w; i++) {
+        const uint8_t *cols = NULL;
+        uint8_t w = font5x7_get_glyph(text[i], &cols);
+        for (int c = 0; c < (int)w && x < disp_w; c++, x++) {
             int mod = x / 8;
             int bit = 7 - (x % 8);
             for (int y = 0; y < 7; y++) {
@@ -147,7 +151,7 @@ void max7219_draw_text(const char *text) {
                 }
             }
         }
-        x++; // 1 px inter-character gap
+        x++; // 1 px inter-glyph gap
     }
     max7219_flush(fb);
 }

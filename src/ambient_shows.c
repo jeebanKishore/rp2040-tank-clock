@@ -23,20 +23,20 @@ static void fb_set(uint8_t fb[MAX7219_NUM_MODULES][8], int x, int y) {
 static uint32_t s_next_ms = 0;
 static uint16_t s_tick = 0;
 
-// Rain (Q4 fixed point y for smooth 40 FPS motion)
-static int16_t rain_y_q4[W];
-static uint8_t rain_spd[W];
+// Rain (Q8 fixed point y for silky 60 FPS motion)
+static int32_t rain_y_q8[W];
+static uint8_t rain_spd_q8[W];
 
 // Life
 static uint8_t life_grid[H][W];
 static uint16_t life_gen = 0;
 
-// Sakura (Q4 sub-pixel positions)
+// Sakura (Q8 sub-pixel positions)
 #define SAKURA_PETALS 16
-static int16_t sak_x_q4[SAKURA_PETALS], sak_y_q4[SAKURA_PETALS];
+static int32_t sak_x_q8[SAKURA_PETALS], sak_y_q8[SAKURA_PETALS];
 
-// Neko (Q4 x position)
-static int16_t neko_x_q4 = 0;
+// Neko (Q8 x position)
+static int32_t neko_x_q8 = 0;
 
 // Smooth 32-step sine wave (0..7)
 static const uint8_t SINE_32[32] = {
@@ -44,9 +44,10 @@ static const uint8_t SINE_32[32] = {
     3, 2, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3
 };
 
-// Smooth 16-step luxury breathing intensity curve (0x01..0x07)
-static const uint8_t BREATH_16[16] = {
-    1, 1, 2, 3, 4, 5, 6, 7, 7, 6, 5, 4, 3, 2, 1, 1
+// Smooth 32-step luxury breathing intensity curve (0x01..0x08..0x01)
+static const uint8_t BREATH_32[32] = {
+    1, 1, 1, 2, 2, 3, 4, 4, 5, 6, 6, 7, 7, 8, 8, 8,
+    8, 8, 8, 7, 7, 6, 6, 5, 4, 4, 3, 2, 2, 1, 1, 1
 };
 
 static const uint8_t NEKO_SPRITE[2][7] = {
@@ -101,18 +102,18 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
 
     if (id == SHOW_RAIN) {
         for (int x = 0; x < W; x++) {
-            rain_y_q4[x] = (int16_t)(-(int)(next_rng() % 12) * 16);
-            rain_spd[x]  = (uint8_t)(2 + (next_rng() % 3));
+            rain_y_q8[x]   = (int32_t)(-(int)(next_rng() % 12) * 256);
+            rain_spd_q8[x] = (uint8_t)(22 + (next_rng() % 24));
         }
     } else if (id == SHOW_LIFE) {
         seed_life();
     } else if (id == SHOW_SAKURA) {
         for (int i = 0; i < SAKURA_PETALS; i++) {
-            sak_x_q4[i] = (int16_t)((next_rng() % W) * 16);
-            sak_y_q4[i] = (int16_t)((next_rng() % H) * 16);
+            sak_x_q8[i] = (int32_t)((next_rng() % W) * 256);
+            sak_y_q8[i] = (int32_t)((next_rng() % H) * 256);
         }
     } else if (id == SHOW_NEKO) {
-        neko_x_q4 = -8 * 16;
+        neko_x_q8 = -8 * 256;
     }
 }
 
@@ -123,22 +124,23 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
     s_tick++;
 
     if (id == SHOW_RAIN) {
-        s_next_ms = now_ms + 28u; // ~35 FPS fluid rain
+        s_next_ms = now_ms + 16u; // 60 FPS Q8 fluid rain
         for (int x = 0; x < W; x++) {
-            rain_y_q4[x] += rain_spd[x];
-            int y = rain_y_q4[x] >> 4;
+            rain_y_q8[x] += rain_spd_q8[x];
+            int y = (int)(rain_y_q8[x] >> 8);
             if (y > 11) {
-                rain_y_q4[x] = (int16_t)(-(int)(next_rng() % 8) * 16);
-                rain_spd[x]  = (uint8_t)(2 + (next_rng() % 3));
-                y = rain_y_q4[x] >> 4;
+                rain_y_q8[x]   = (int32_t)(-(int)(next_rng() % 8) * 256);
+                rain_spd_q8[x] = (uint8_t)(22 + (next_rng() % 24));
+                y = (int)(rain_y_q8[x] >> 8);
             }
             for (int t = 0; t < 3; t++) fb_set(fb, x, y - t);
         }
     } else if (id == SHOW_WAVE) {
-        s_next_ms = now_ms + 25u; // 40 FPS silky dual-sine ribbon
+        s_next_ms = now_ms + 16u; // 60 FPS silky dual-sine ribbon
+        uint8_t ph = (uint8_t)(s_tick >> 1);
         for (int x = 0; x < W; x++) {
-            uint8_t y1 = SINE_32[(x + s_tick) & 31u];
-            uint8_t y2 = SINE_32[(x * 2 + s_tick + 8) & 31u];
+            uint8_t y1 = SINE_32[(x + ph) & 31u];
+            uint8_t y2 = SINE_32[(x * 2 + ph + 8) & 31u];
             fb_set(fb, x, y1);
             fb_set(fb, x, y2);
         }
@@ -163,24 +165,24 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         memcpy(life_grid, next, sizeof(life_grid));
         if (alive < 6 || ++life_gen > 140) seed_life();
     } else if (id == SHOW_SAKURA) {
-        s_next_ms = now_ms + 30u; // ~33 FPS sub-pixel wind drift
+        s_next_ms = now_ms + 16u; // 60 FPS Q8 wind drift
         for (int i = 0; i < SAKURA_PETALS; i++) {
-            int sway = (SINE_32[(s_tick / 3 + i * 3) & 31u] > 3) ? 2 : 1;
-            sak_x_q4[i] -= (2 + sway);
-            sak_y_q4[i] += (1 + (i & 1));
-            if (sak_x_q4[i] < 0) sak_x_q4[i] += W * 16;
-            if ((sak_y_q4[i] >> 4) >= H) {
-                sak_y_q4[i] = 0;
-                sak_x_q4[i] = (int16_t)((next_rng() % W) * 16);
+            int sway = (SINE_32[(s_tick / 5 + i * 3) & 31u] > 3) ? 16 : 8;
+            sak_x_q8[i] -= (18 + sway);
+            sak_y_q8[i] += (10 + ((i & 1) * 8));
+            if (sak_x_q8[i] < 0) sak_x_q8[i] += W * 256;
+            if ((sak_y_q8[i] >> 8) >= H) {
+                sak_y_q8[i] = 0;
+                sak_x_q8[i] = (int32_t)((next_rng() % W) * 256);
             }
-            int px = sak_x_q4[i] >> 4;
-            int py = sak_y_q4[i] >> 4;
+            int px = (int)(sak_x_q8[i] >> 8);
+            int py = (int)(sak_y_q8[i] >> 8);
             fb_set(fb, px, py);
             if ((i % 3) == 0) fb_set(fb, (px + 1) % W, py);
         }
     } else if (id == SHOW_KAMEH) {
-        s_next_ms = now_ms + 28u; // ~35 FPS anime charge & blast
-        uint16_t t = s_tick % 90u;
+        s_next_ms = now_ms + 16u; // 60 FPS anime charge & blast
+        uint16_t t = (uint16_t)((s_tick / 2u) % 90u);
 
         // Fighter silhouette
         fb_set(fb, 2, 1); fb_set(fb, 2, 2);
@@ -210,22 +212,22 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             max7219_set_intensity(0x02);
         }
     } else if (id == SHOW_NEKO) {
-        s_next_ms = now_ms + 32u; // ~31 FPS fluid chibi cat walk
-        neko_x_q4 += 3;
-        if ((neko_x_q4 >> 4) > W) neko_x_q4 = -8 * 16;
-        int nx = neko_x_q4 >> 4;
-        uint8_t frame = ((s_tick / 8u) & 3u) == 3u ? 1u : 0u;
+        s_next_ms = now_ms + 16u; // 60 FPS Q8 chibi cat walk
+        neko_x_q8 += 24;
+        if ((neko_x_q8 >> 8) > W) neko_x_q8 = -8 * 256;
+        int nx = (int)(neko_x_q8 >> 8);
+        uint8_t frame = ((s_tick / 16u) & 3u) == 3u ? 1u : 0u;
         for (int r = 0; r < 7; r++) {
             for (int c = 0; c < 8; c++) {
                 if (NEKO_SPRITE[frame][r] & (0x80u >> c)) fb_set(fb, nx + c, 1 + r);
             }
         }
-        int tail_y = SINE_32[s_tick & 31u] > 3 ? 4 : 5;
+        int tail_y = SINE_32[(s_tick >> 1) & 31u] > 3 ? 4 : 5;
         fb_set(fb, nx - 1, 5);
         fb_set(fb, nx - 2, tail_y);
     } else if (id == SHOW_SWASTK) {
-        s_next_ms = now_ms + 40u; // 25 FPS luxury breathing + flowing aura
-        max7219_set_intensity(BREATH_16[(s_tick / 3u) & 15u]);
+        s_next_ms = now_ms + 32u;
+        max7219_set_intensity(BREATH_32[(s_tick / 2u) & 31u]);
         draw_8x8_at(fb, 16, SPRITE_SWASTIK);
         int w = (int)((s_tick / 2u) % 14u);
         fb_set(fb, 13 - w, 2); fb_set(fb, 13 - w, 5);
@@ -233,8 +235,8 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         draw_8x8_at(fb, 1,  SPRITE_DIYA[(s_tick / 4u) & 3u]);
         draw_8x8_at(fb, 31, SPRITE_DIYA[((s_tick / 4u) + 2u) & 3u]);
     } else if (id == SHOW_OM) {
-        s_next_ms = now_ms + 40u;
-        max7219_set_intensity(BREATH_16[(s_tick / 3u) & 15u]);
+        s_next_ms = now_ms + 32u;
+        max7219_set_intensity(BREATH_32[(s_tick / 2u) & 31u]);
         draw_8x8_at(fb, 16, SPRITE_OM);
         int w = (int)((s_tick / 2u) % 10u);
         fb_set(fb, 14 - w, 3); fb_set(fb, 14 - w, 4);
@@ -242,9 +244,9 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         draw_8x8_at(fb, 1,  SPRITE_DIYA[(s_tick / 4u) & 3u]);
         draw_8x8_at(fb, 31, SPRITE_DIYA[((s_tick / 4u) + 2u) & 3u]);
     } else if (id == SHOW_JAGNT) {
-        s_next_ms = now_ms + 40u;
-        max7219_set_intensity(BREATH_16[(s_tick / 3u) & 15u]);
-        bool blink = (s_tick % 75u) < 4u;
+        s_next_ms = now_ms + 32u;
+        max7219_set_intensity(BREATH_32[(s_tick / 2u) & 31u]);
+        bool blink = (s_tick % 90u) < 4u;
         fb_set(fb, 19, 0); fb_set(fb, 20, 0);
         fb_set(fb, 19, 1); fb_set(fb, 20, 1);
         fb_set(fb, 19, 2); fb_set(fb, 20, 2);
@@ -267,21 +269,21 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         draw_8x8_at(fb, 1,  SPRITE_DIYA[(s_tick / 4u) & 3u]);
         draw_8x8_at(fb, 31, SPRITE_DIYA[((s_tick / 4u) + 2u) & 3u]);
     } else if (id == SHOW_TRISHL) {
-        s_next_ms = now_ms + 35u;
-        max7219_set_intensity(BREATH_16[(s_tick / 3u) & 15u]);
+        s_next_ms = now_ms + 32u;
+        max7219_set_intensity(BREATH_32[(s_tick / 2u) & 31u]);
         draw_8x8_at(fb, 16, SPRITE_TRISHUL);
         int w = (int)((s_tick / 2u) % 14u);
         fb_set(fb, 14 - w, 2); fb_set(fb, 14 - w, 5);
         fb_set(fb, 25 + w, 2); fb_set(fb, 25 + w, 5);
     } else if (id == SHOW_DIYA) {
-        s_next_ms = now_ms + 45u;
+        s_next_ms = now_ms + 40u;
         max7219_set_intensity((uint8_t)(2 + (SINE_32[(s_tick / 2u) & 31u] >> 1)));
         for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
             draw_8x8_at(fb, m * 8, SPRITE_DIYA[((s_tick / 3u) + m) & 3u]);
         }
     } else {
-        s_next_ms = now_ms + 45u;
-        max7219_set_intensity(BREATH_16[(s_tick / 3u) & 15u]);
+        s_next_ms = now_ms + 40u;
+        max7219_set_intensity(BREATH_32[(s_tick / 2u) & 31u]);
         for (int i = 0; i < 20; i++) fb_set(fb, (int)(next_rng() % W), (int)(next_rng() % H));
     }
 

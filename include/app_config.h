@@ -42,9 +42,11 @@
 #define APP_SNOOZE_ANIM_MS          2600u
 #define APP_BRT_HUD_MS              900u
 #define APP_BRT_SAVE_DELAY_MS       800u
-#define APP_SCROLL_LEAD_MS          600u    // Exact multiple of 20 ms UI tick (zero judder)
-#define APP_SCROLL_PX_MS            60u     // 3 x 20 ms ticks per pixel (smooth, even cadence)
-#define APP_SCROLL_TAIL_MS          800u
+#define APP_UI_FRAME_US             16667u  // 60.0 Hz fixed-timestep UI loop
+#define APP_SLEEP_FRAME_US          50000u  // 20.0 Hz polling when display is off
+#define APP_SCROLL_LEAD_MS          600u
+#define APP_SCROLL_PX_MS            33u     // Exact 2 frames at 60 Hz (silky scroll)
+#define APP_SCROLL_TAIL_MS          600u
 #define APP_KEY_REPEAT_DELAY_MS     450u
 #define APP_KEY_REPEAT_RATE_MS      110u
 #define APP_AUTO_REPEAT_RATE_MS     150u

@@ -1,4 +1,5 @@
 #include "font_5x7.h"
+#include <stddef.h>
 
 typedef struct {
     char ch;
@@ -106,4 +107,32 @@ const uint8_t *font5x7_get_cols(char ch) {
         }
     }
     return FONT_TABLE[0].cols;
+}
+
+uint8_t font5x7_get_glyph(char ch, const uint8_t **out_cols) {
+    const uint8_t *cols = font5x7_get_cols(ch);
+    if (ch == ' ') {
+        if (out_cols) *out_cols = cols;
+        return 3u;
+    }
+    int first = 0;
+    while (first < 5 && cols[first] == 0x00) first++;
+    int last = 4;
+    while (last >= first && cols[last] == 0x00) last--;
+    if (first > last) {
+        if (out_cols) *out_cols = cols;
+        return 3u;
+    }
+    if (out_cols) *out_cols = &cols[first];
+    return (uint8_t)(last - first + 1);
+}
+
+int font5x7_measure_text(const char *text) {
+    if (!text || text[0] == '\0') return 0;
+    int width = 0;
+    for (int i = 0; text[i] != '\0'; i++) {
+        if (i > 0) width += 1;
+        width += (int)font5x7_get_glyph(text[i], NULL);
+    }
+    return width;
 }

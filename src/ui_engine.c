@@ -368,25 +368,20 @@ static void draw_or_scroll(const char *str, uint32_t now_ms) {
     static uint32_t s_last_hash = 0;
     static uint32_t s_start_ms = 0;
 
-    if (!str) { max7219_clear(); return; }
-    int len = (int)strlen(str);
+    if (!str || str[0] == '\0') { max7219_clear(); return; }
     uint32_t hash = fnv1a_hash(str);
     if (hash != s_last_hash) {
         s_last_hash = hash;
         s_start_ms = now_ms;
     }
-    if (len <= 6) {
+
+    int total_w = font5x7_measure_text(str);
+    if (total_w <= 40) {
         max7219_draw_text(str);
         return;
     }
 
-    int max_off = len * 6 - 38;
-    if (max_off < 1) {
-        max7219_draw_text(str);
-        return;
-    }
-
-    // Brief lead-in pause -> smooth scroll -> end pause
+    int max_off = total_w - 40;
     uint32_t elapsed_ms = now_ms - s_start_ms;
     uint32_t scroll_duration_ms = (uint32_t)max_off * APP_SCROLL_PX_MS;
     uint32_t cycle_duration_ms = APP_SCROLL_LEAD_MS + scroll_duration_ms + APP_SCROLL_TAIL_MS;
@@ -399,17 +394,95 @@ static void draw_or_scroll(const char *str, uint32_t now_ms) {
     }
 
     uint8_t framebuffer[MAX7219_NUM_MODULES][8] = {0};
-    for (int screen_x = 0; screen_x < 40; screen_x++) {
-        int text_x = pixel_offset_x + screen_x;
-        if (text_x < 0 || text_x >= len * 6) continue;
-        int char_index = text_x / 6;
-        int col_index = text_x % 6;
-        uint8_t col_bits = (col_index < 5) ? font5x7_get_cols(str[char_index])[col_index] : 0x00;
-        for (int row = 0; row < 7; row++) {
-            if (col_bits & (1u << row)) set_px(framebuffer[screen_x / 8], screen_x % 8, row);
+    int cur_x = -pixel_offset_x;
+    for (int i = 0; str[i] != '\0' && cur_x < 40; i++) {
+        const uint8_t *cols = NULL;
+        uint8_t w = font5x7_get_glyph(str[i], &cols);
+        for (int c = 0; c < (int)w; c++, cur_x++) {
+            if (cur_x < 0 || cur_x >= 40) continue;
+            for (int row = 0; row < 7; row++) {
+                if (cols[c] & (1u << row)) set_px(framebuffer[cur_x / 8], cur_x % 8, row);
+            }
         }
+        cur_x++; // 1 px inter-glyph gap
     }
     max7219_flush(framebuffer);
+}
+
+// Q10 integer ease-out-cubic: elapsed_ms in [0..dur_ms] -> [0..max_px] (zero float)
+static uint8_t ease_out_px(uint32_t elapsed_ms, uint32_t dur_ms, uint8_t max_px) {
+    if (dur_ms == 0 || elapsed_ms >= dur_ms) return max_px;
+    uint32_t inv  = 1024u - (elapsed_ms * 1024u) / dur_ms;
+    uint32_t cube = (((inv * inv) >> 10) * inv) >> 10;
+    uint32_t p    = 1024u - cube;
+    return (uint8_t)((p * max_px + 512u) >> 10);
+}
+
+// Non-blocking hardware-intensity fader (zero software PWM)
+typedef struct {
+    uint8_t  cur;
+    uint8_t  target;
+    uint16_t step_ms;
+    uint32_t next_ms;
+    bool     pending_shutdown;
+} brt_fader_t;
+
+static void fader_set_target(brt_fader_t *f, uint8_t target, uint16_t step_ms,
+                             bool shutdown_when_zero, uint32_t now_ms) {
+    f->target = target & 0x0Fu;
+    f->step_ms = step_ms;
+    f->pending_shutdown = shutdown_when_zero;
+    if (step_ms == 0 || f->cur == f->target) {
+        f->cur = f->target;
+        max7219_set_intensity(f->cur);
+        if (shutdown_when_zero && f->cur == 0) {
+            max7219_set_shutdown(true);
+            f->pending_shutdown = false;
+        }
+    } else {
+        f->next_ms = now_ms + step_ms;
+    }
+}
+
+static bool fader_tick(brt_fader_t *f, uint32_t now_ms) {
+    if (f->cur == f->target) return false;
+    if ((int32_t)(now_ms - f->next_ms) < 0) return false;
+    f->next_ms = now_ms + f->step_ms;
+    if (f->cur < f->target) f->cur++;
+    else f->cur--;
+    max7219_set_intensity(f->cur);
+    if (f->pending_shutdown && f->cur == 0) {
+        f->pending_shutdown = false;
+        return true; // Caller asserts hardware shutdown
+    }
+    return false;
+}
+
+// Renders a proportional 1-px scrollbar on column 39 for long menus
+static void overlay_scrollbar(uint8_t fb[MAX7219_NUM_MODULES][8], uint8_t idx, uint8_t count) {
+    if (count <= 1) return;
+    int y = (int)(((uint32_t)idx * 6u) / (uint32_t)(count - 1u));
+    if (y > 6) y = 6;
+    set_px(fb[4], 7, y);
+    set_px(fb[4], 7, y + 1);
+}
+
+static void draw_text_with_scrollbar(const char *text, uint8_t idx, uint8_t count) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    int total_w = font5x7_measure_text(text);
+    int x = (total_w < 38) ? ((38 - total_w) / 2) : 0;
+    for (int i = 0; text[i] != '\0' && x < 38; i++) {
+        const uint8_t *cols = NULL;
+        uint8_t w = font5x7_get_glyph(text[i], &cols);
+        for (int c = 0; c < (int)w && x < 38; c++, x++) {
+            for (int r = 0; r < 7; r++) {
+                if (cols[c] & (1u << r)) set_px(fb[x / 8], x % 8, r);
+            }
+        }
+        x++;
+    }
+    overlay_scrollbar(fb, idx, count);
+    max7219_flush(fb);
 }
 
 // Renders a vertical slide transition between two menu strings (dir: +1 = scroll up, -1 = scroll down)
@@ -477,6 +550,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     int8_t cur_d[4] = {-1, -1, -1, -1};
     int8_t old_d[4] = {-1, -1, -1, -1};
     uint8_t slide_step[4] = {0, 0, 0, 0};
+    uint32_t slide_start_ms[4] = {0, 0, 0, 0};
+
+    brt_fader_t fader = { .cur = 0, .target = 0, .step_ms = 20, .next_ms = 0, .pending_shutdown = false };
+    uint32_t next_tmr_beep_ms = 0;
+    absolute_time_t next_frame = get_absolute_time();
 
     bool prev_usb = true, disp_sleep = false, user_sleep = false, first_frame = true;
     uint32_t bat_start_ms = 0, bat_wake_until_ms = 0, last_input_ms = 0;
@@ -492,7 +570,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint8_t menu_slide_step = 0;
     int8_t menu_slide_dir = 1;
     uint32_t next_menu_slide_ms = 0;
-    uint32_t next_anim_ms = 0, next_slide_ms = 0, next_emi_ms = 0;
+    uint32_t next_anim_ms = 0, next_emi_ms = 0;
     uint32_t info_enter_ms = 0;
     uint8_t wave_frame = 0;
 
@@ -564,7 +642,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 tmr_rem_ms -= dt;
             }
         }
-        if (tmr_done && ((now_ms / 400u) & 1u) == 0) {
+        if (tmr_done && (int32_t)(now_ms - next_tmr_beep_ms) >= 0) {
+            next_tmr_beep_ms = now_ms + 1000u;
             send_audio_cue(shared, lock, AUDIO_CUE_TIMER_DONE);
         }
 
@@ -939,8 +1018,17 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         if (screen != VIEW_PLAY_SHOW && !brt_dirty &&
             (int32_t)(now_ms - next_emi_ms) >= 0) {
             uint8_t brt = st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS;
-            max7219_refresh_registers(brt, disp_sleep);
+            if (st.usb_present && !disp_sleep && fader.cur == fader.target) {
+                fader_set_target(&fader, brt, 1500u, false, now_ms);
+            }
+            max7219_refresh_registers(disp_sleep ? 0 : fader.cur, disp_sleep);
             next_emi_ms = now_ms + EMI_REFRESH_MS;
+        }
+
+        // Tick hardware-intensity fader when not in ambient show mode
+        if (screen != VIEW_PLAY_SHOW && !brt_dirty && fader_tick(&fader, now_ms)) {
+            disp_sleep = true;
+            max7219_set_shutdown(true);
         }
 
         // Render active screen
@@ -961,37 +1049,53 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
                 if (first_frame) {
                     memcpy(cur_d, target_d, sizeof(cur_d));
-                    memcpy(old_d, target_d, sizeof(old_d));
-                    memset(slide_step, 0, sizeof(slide_step));
+                    for (int i = 0; i < 4; i++) {
+                        old_d[i] = -1;
+                        if (st.usb_present) {
+                            slide_start_ms[i] = now_ms + (uint32_t)i * 70u;
+                            slide_step[i] = 1;
+                        } else {
+                            slide_step[i] = 0;
+                        }
+                    }
+                    if (st.usb_present && !disp_sleep) {
+                        fader_set_target(&fader, compute_usb_brightness(&st), 20u, false, now_ms);
+                    }
                     first_frame = false;
                 } else {
-                    bool started = false;
                     for (int i = 0; i < 4; i++) {
                         if (target_d[i] != cur_d[i]) {
                             if (st.usb_present) {
-                                old_d[i] = cur_d[i]; cur_d[i] = target_d[i];
-                                slide_step[i] = 1; started = true;
+                                old_d[i] = cur_d[i];
+                                cur_d[i] = target_d[i];
+                                slide_start_ms[i] = now_ms;
+                                slide_step[i] = 1;
                             } else {
-                                old_d[i] = target_d[i]; cur_d[i] = target_d[i];
+                                old_d[i] = target_d[i];
+                                cur_d[i] = target_d[i];
                                 slide_step[i] = 0;
                             }
                         }
                     }
-                    if (started) next_slide_ms = now_ms + SLIDE_STEP_MS[1];
                 }
 
-                if (st.usb_present && (int32_t)(now_ms - next_slide_ms) >= 0) {
-                    uint8_t next_delay = 45;
+                if (st.usb_present) {
                     for (int i = 0; i < 4; i++) {
                         if (slide_step[i] > 0) {
-                            if (++slide_step[i] >= 8) {
-                                slide_step[i] = 0; old_d[i] = cur_d[i];
+                            if ((int32_t)(now_ms - slide_start_ms[i]) < 0) {
+                                slide_step[i] = 1;
                             } else {
-                                next_delay = SLIDE_STEP_MS[slide_step[i]];
+                                uint32_t el = now_ms - slide_start_ms[i];
+                                uint8_t px = ease_out_px(el, 280u, 8u);
+                                if (px >= 8u) {
+                                    slide_step[i] = 0;
+                                    old_d[i] = cur_d[i];
+                                } else {
+                                    slide_step[i] = px;
+                                }
                             }
                         }
                     }
-                    next_slide_ms = now_ms + next_delay;
                 }
 
                 if (st.usb_present && (int32_t)(now_ms - next_anim_ms) >= 0) {
@@ -1094,13 +1198,21 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     }
                 }
             } else if (screen == VIEW_TOP_MENU) {
-                draw_or_scroll(TOP_MENU[top_idx], now_ms);
+                if (font5x7_measure_text(TOP_MENU[top_idx]) <= 38) {
+                    draw_text_with_scrollbar(TOP_MENU[top_idx], top_idx, 7);
+                } else {
+                    draw_or_scroll(TOP_MENU[top_idx], now_ms);
+                }
             } else if (screen == VIEW_SUB_ALRMS) {
                 draw_or_scroll(SUB_ALRMS[sub_idx], now_ms);
             } else if (screen == VIEW_SUB_GAMES) {
                 draw_or_scroll(SUB_GAMES[sub_idx], now_ms);
             } else if (screen == VIEW_SUB_SHOW) {
-                draw_or_scroll(SUB_SHOW[sub_idx], now_ms);
+                if (font5x7_measure_text(SUB_SHOW[sub_idx]) <= 38) {
+                    draw_text_with_scrollbar(SUB_SHOW[sub_idx], sub_idx, SHOW_COUNT);
+                } else {
+                    draw_or_scroll(SUB_SHOW[sub_idx], now_ms);
+                }
             } else if (screen == VIEW_SUB_SETUP) {
                 draw_or_scroll(SUB_SETUP[sub_idx], now_ms);
             } else if (screen == VIEW_EDIT_TIME) {
@@ -1134,6 +1246,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             }
         }
 
-        sleep_ms(disp_sleep ? 60 : ((screen == VIEW_PLAY_SHOW || screen == VIEW_PLAY_GAME) ? 14 : 20));
+        // M3.1: Fixed-timestep 60.0 Hz pacer (20.0 Hz while display is in shutdown)
+        uint32_t frame_us = disp_sleep ? APP_SLEEP_FRAME_US : APP_UI_FRAME_US;
+        next_frame = delayed_by_us(next_frame, frame_us);
+        absolute_time_t now_abs = get_absolute_time();
+        if (absolute_time_diff_us(now_abs, next_frame) < 0) {
+            next_frame = delayed_by_us(now_abs, frame_us);
+        }
+        sleep_until(next_frame);
     }
 }

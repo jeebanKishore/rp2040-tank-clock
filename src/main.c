@@ -22,6 +22,66 @@
 static shared_state_t g_shared;
 static spin_lock_t   *g_lock;
 
+// M3.6: Non-blocking multi-signature GP8 buzzer sequencer (1 ms hardware timer)
+typedef struct {
+    uint16_t dur_ms;
+    uint8_t  on;
+} cue_step_t;
+
+static const cue_step_t CUE_TICK[]       = {{8, 1}};
+static const cue_step_t CUE_BACK[]       = {{16, 1}};
+static const cue_step_t CUE_CONFIRM[]    = {{12, 1}, {35, 0}, {22, 1}};
+static const cue_step_t CUE_CHIME[]      = {{22, 1}, {85, 0}, {45, 1}};
+static const cue_step_t CUE_TIMER_DONE[] = {{40, 1}, {70, 0}, {40, 1}};
+
+static const cue_step_t *volatile g_cue_steps = NULL;
+static volatile uint8_t  g_cue_len   = 0;
+static volatile uint8_t  g_cue_idx   = 0;
+static volatile alarm_id_t g_cue_tid = -1;
+
+static int64_t cue_timer_cb(alarm_id_t id, void *user_data) {
+    (void)id; (void)user_data;
+    if (!g_cue_steps || g_cue_idx >= g_cue_len) {
+        gpio_put(PIN_BUZZER, 0);
+        g_cue_steps = NULL;
+        g_cue_tid = -1;
+        return 0;
+    }
+    const cue_step_t *step = &g_cue_steps[g_cue_idx++];
+    gpio_put(PIN_BUZZER, step->on ? 1 : 0);
+    return (int64_t)step->dur_ms * 1000; // microseconds to next step
+}
+
+static void cue_cancel(void) {
+    if (g_cue_tid >= 0) {
+        cancel_alarm(g_cue_tid);
+        g_cue_tid = -1;
+    }
+    g_cue_steps = NULL;
+    g_cue_len = 0;
+    g_cue_idx = 0;
+    gpio_put(PIN_BUZZER, 0);
+}
+
+static void cue_start(audio_cue_t cue) {
+    const cue_step_t *steps = NULL;
+    uint8_t len = 0;
+    switch (cue) {
+        case AUDIO_CUE_TICK:       steps = CUE_TICK;       len = 1; break;
+        case AUDIO_CUE_BACK:       steps = CUE_BACK;       len = 1; break;
+        case AUDIO_CUE_CONFIRM:    steps = CUE_CONFIRM;    len = 3; break;
+        case AUDIO_CUE_CHIME:      steps = CUE_CHIME;      len = 3; break;
+        case AUDIO_CUE_TIMER_DONE: steps = CUE_TIMER_DONE; len = 3; break;
+        default: return;
+    }
+    cue_cancel();
+    g_cue_steps = steps;
+    g_cue_len   = len;
+    g_cue_idx   = 1;
+    gpio_put(PIN_BUZZER, steps[0].on ? 1 : 0);
+    g_cue_tid = add_alarm_in_ms(steps[0].dur_ms, cue_timer_cb, NULL, true);
+}
+
 static volatile uint32_t g_gp23_edge_ms = 0;
 static volatile uint32_t g_gp23_edges   = 0;
 
@@ -124,7 +184,6 @@ int main(void) {
     uint32_t next_rtc_ms = 0;
     uint32_t next_keepalive_ms = 0;
     uint32_t gp7_off_ms = 0;
-    uint32_t buz_off_ms = 0;
 
     bool stable_usb = g_shared.usb_present;
     bool cand_usb = stable_usb;
@@ -156,9 +215,8 @@ int main(void) {
 
         if (req_yield) {
             gpio_put(PIN_IP5306_KEY, 0);
-            gpio_put(PIN_BUZZER, 0);
+            cue_cancel();
             gp7_off_ms = 0;
-            buz_off_ms = 0;
             irq = spin_lock_blocking(g_lock);
             g_shared.core0_bus_yielded = true;
             spin_unlock(g_lock, irq);
@@ -171,14 +229,10 @@ int main(void) {
             spin_unlock(g_lock, irq);
         }
 
-        // Non-blocking pulse off timers (GP7 & GP8)
+        // Non-blocking pulse off timer (GP7)
         if (gp7_off_ms != 0 && (int32_t)(now_ms - gp7_off_ms) >= 0) {
             gpio_put(PIN_IP5306_KEY, 0);
             gp7_off_ms = 0;
-        }
-        if (buz_off_ms != 0 && (int32_t)(now_ms - buz_off_ms) >= 0) {
-            gpio_put(PIN_BUZZER, 0);
-            buz_off_ms = 0;
         }
 
         // Debounce GP22 USB 5V sense (~30 ms)
@@ -307,14 +361,13 @@ int main(void) {
                     }
                 }
 
-                // Daytime hourly chime
+                // Daytime hourly chime (twin-pip)
                 if (g_shared.settings.chime_en && stable_usb &&
                     rtc.min == 0 && rtc.sec < 2 && rtc.hour != last_chime_hr &&
                     rtc.hour >= APP_CHIME_START_HOUR && rtc.hour <= APP_CHIME_END_HOUR &&
                     g_shared.alarm_ringing == 0) {
                     last_chime_hr = rtc.hour;
-                    gpio_put(PIN_BUZZER, 1);
-                    buz_off_ms = now_ms + APP_CHIME_CHIRP_MS;
+                    g_shared.pending_cue = AUDIO_CUE_CHIME;
                 }
                 spin_unlock(g_lock, irq);
 
@@ -371,8 +424,7 @@ int main(void) {
                     spin_unlock(g_lock, irq);
                     snooze_active = false;
                     snooze_alarm_id = 0;
-                    gpio_put(PIN_BUZZER, 0);
-                    buz_off_ms = 0;
+                    cue_cancel();
                     if (!stable_usb) {
                         sync_ds3231_irq_mode(false, &g_shared.settings, false, 0, 0);
                     }
@@ -386,8 +438,7 @@ int main(void) {
                     add_minutes(g_shared.hour, g_shared.min, SNOOZE_MIN, &snooze_h, &snooze_m);
                     spin_unlock(g_lock, irq);
                     snooze_active = true;
-                    gpio_put(PIN_BUZZER, 0);
-                    buz_off_ms = 0;
+                    cue_cancel();
                     if (!stable_usb) {
                         sync_ds3231_irq_mode(false, &g_shared.settings, true, snooze_h, snooze_m);
                     }
@@ -405,17 +456,13 @@ int main(void) {
         uint8_t al_ring = g_shared.alarm_ringing;
         spin_unlock(g_lock, irq);
 
-        if (cue != AUDIO_CUE_NONE && al_ring == 0 && buz_off_ms == 0) {
-            uint32_t dur = (cue == AUDIO_CUE_BACK) ? 16u :
-                           (cue == AUDIO_CUE_CONFIRM) ? 25u :
-                           (cue == AUDIO_CUE_CHIME) ? APP_CHIME_CHIRP_MS :
-                           (cue == AUDIO_CUE_TIMER_DONE) ? 60u : APP_KEY_CHIRP_MS;
-            gpio_put(PIN_BUZZER, 1);
-            buz_off_ms = now_ms + dur;
+        if (cue != AUDIO_CUE_NONE && al_ring == 0) {
+            cue_start(cue);
         }
 
         // Progressive 4-stage alarm ramp (gentle -> moderate -> firm -> urgent, 3-min max)
         if (al_ring != 0) {
+            if (g_cue_tid >= 0) cue_cancel();
             uint32_t elapsed = (uint32_t)(now_ms - alarm_start_ms);
             if (elapsed >= ALARM_MAX_DUR_MS) {
                 irq = spin_lock_blocking(g_lock);
