@@ -17,6 +17,8 @@
 #define EMI_REFRESH_MS        10000u
 #define MENU_AUTO_HOME_MS     20000u
 #define SAVED_HUD_MS          1500u
+#define ALARM_STOP_HOLD_MS    3000u
+#define SNOOZE_ANIM_MS        2600u
 
 typedef enum {
     BTN_NONE = 0,
@@ -102,7 +104,7 @@ static uint8_t compute_usb_brightness(const shared_state_t *st) {
     return 0x06;
 }
 
-static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat) {
+static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held) {
     static ui_btn_t stable = BTN_NONE, cand = BTN_NONE;
     static uint8_t cnt = 0;
     static uint32_t next_rep_ms = 0;
@@ -124,13 +126,14 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat) {
     else if (p2 == KEY2_UP)    raw_btn = BTN_UP;
     else if (p2 == KEY2_INPUT) raw_btn = BTN_INPUT;
 
+    ui_btn_t evt = BTN_NONE;
     if (raw_btn != stable) {
         if (raw_btn == cand) {
             if (++cnt >= 3) {
                 stable = raw_btn;
                 cnt = 0;
                 next_rep_ms = now_ms + 450u;
-                return stable;
+                evt = stable;
             }
         } else {
             cand = raw_btn;
@@ -142,10 +145,11 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat) {
             (int32_t)(now_ms - next_rep_ms) >= 0) {
             next_rep_ms = now_ms + ((stable == BTN_AUTO) ? 150u : 110u);
             *is_repeat = true;
-            return stable;
+            evt = stable;
         }
     }
-    return BTN_NONE;
+    *power_held = (stable == BTN_POWER);
+    return evt;
 }
 
 static void send_cmd(shared_state_t *shared, spin_lock_t *lock,
@@ -255,6 +259,55 @@ static void render_brt_hud(int8_t old_t, int8_t new_t, uint8_t step_t,
     max7219_flush(fb);
 }
 
+static void render_power_stop_bar(uint32_t held_ms) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    int fill = (int)((held_ms * 40u) / ALARM_STOP_HOLD_MS);
+    if (fill > 40) fill = 40;
+    if (fill < 0) fill = 0;
+
+    for (int x = 0; x < 40; x++) {
+        // Outer top & bottom progress rail
+        set_px(fb[x / 8], x % 8, 1);
+        set_px(fb[x / 8], x % 8, 6);
+        // Filled inner bar
+        if (x < fill) {
+            set_px(fb[x / 8], x % 8, 2);
+            set_px(fb[x / 8], x % 8, 3);
+            set_px(fb[x / 8], x % 8, 4);
+            set_px(fb[x / 8], x % 8, 5);
+        }
+    }
+    max7219_flush(fb);
+}
+
+static void render_snooze_anim(uint32_t now_ms) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    uint8_t phase = (uint8_t)((now_ms / 180u) & 7u);
+    const uint8_t *big_z = font5x7_get_cols('Z');
+    const uint8_t *sm_z  = font5x7_get_cols('z');
+
+    // Three floating Z's rising gently across 40x8
+    int y1 = 1 - (int)((phase + 0) % 4) / 2;
+    int y2 = 2 - (int)((phase + 2) % 4) / 2;
+    int y3 = 1 - (int)((phase + 4) % 4) / 2;
+
+    for (int c = 0; c < 5; c++) {
+        for (int r = 0; r < 7; r++) {
+            if (big_z[c] & (1u << r)) {
+                int dy = y1 + r;
+                if (dy >= 0 && dy < 8) set_px(fb[(4 + c) / 8], (4 + c) % 8, dy);
+                dy = y3 + r;
+                if (dy >= 0 && dy < 8) set_px(fb[(28 + c) / 8], (28 + c) % 8, dy);
+            }
+            if (sm_z[c] & (1u << r)) {
+                int dy = y2 + r;
+                if (dy >= 0 && dy < 8) set_px(fb[(17 + c) / 8], (17 + c) % 8, dy);
+            }
+        }
+    }
+    max7219_flush(fb);
+}
+
 static game_btn_t map_game_btn(ui_btn_t b) {
     switch (b) {
         case BTN_UP:    return GB_UP;
@@ -293,6 +346,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     bool prev_usb = true, disp_sleep = false, user_sleep = false, first_frame = true;
     uint32_t bat_start_ms = 0, bat_wake_until_ms = 0, last_input_ms = 0;
     uint32_t brt_hud_until_ms = 0, brt_save_at_ms = 0, saved_hud_until_ms = 0;
+    uint32_t snooze_hud_until_ms = 0, off_hud_until_ms = 0;
+    uint32_t pwr_stop_start_ms = 0;
+    bool pwr_stopping = false;
     bool brt_dirty = false;
     int8_t b_cur_t = -1, b_old_t = -1, b_cur_o = 1, b_old_o = 1;
     uint8_t b_step_t = 0, b_step_o = 0;
@@ -374,8 +430,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         }
 
         // Poll keypad
-        bool is_rep = false;
-        ui_btn_t btn = poll_keypad(now_ms, &is_rep);
+        bool is_rep = false, power_held = false;
+        ui_btn_t btn = poll_keypad(now_ms, &is_rep, &power_held);
         if (btn != BTN_NONE) {
             last_input_ms = now_ms;
             if (tmr_done) {
@@ -396,16 +452,33 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             }
         }
 
-        // Alarm preemption
+        // Alarm preemption: any non-POWER key snoozes; hold POWER 3s stops alarm
         if (st.alarm_ringing != 0) {
             screen = VIEW_CLOCK;
             if (disp_sleep) { disp_sleep = false; max7219_set_shutdown(false); }
-            if (btn != BTN_NONE) {
-                send_cmd(shared, lock,
-                         (btn == BTN_INPUT) ? CORE_CMD_SNOOZE_ALARM : CORE_CMD_STOP_ALARM,
-                         0, 0, 0, NULL);
+            if (power_held) {
+                if (!pwr_stopping) {
+                    pwr_stopping = true;
+                    pwr_stop_start_ms = now_ms;
+                }
+                if ((uint32_t)(now_ms - pwr_stop_start_ms) >= ALARM_STOP_HOLD_MS) {
+                    send_cmd(shared, lock, CORE_CMD_STOP_ALARM, 0, 0, 0, NULL);
+                    pwr_stopping = false;
+                    off_hud_until_ms = now_ms + 1200u;
+                }
                 btn = BTN_NONE;
+            } else {
+                pwr_stopping = false;
+                if (btn != BTN_NONE && btn != BTN_POWER) {
+                    send_cmd(shared, lock, CORE_CMD_SNOOZE_ALARM, 0, 0, 0, NULL);
+                    snooze_hud_until_ms = now_ms + SNOOZE_ANIM_MS;
+                    btn = BTN_NONE;
+                } else if (btn == BTN_POWER) {
+                    btn = BTN_NONE; // Short POWER press does not stop alarm
+                }
             }
+        } else {
+            pwr_stopping = false;
         }
 
         // Battery sleep policy (4s)
@@ -731,7 +804,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     wave_frame = (uint8_t)((wave_frame + 1u) & 3u);
                 }
 
-                if (saved_hud_until_ms != 0 && (int32_t)(saved_hud_until_ms - now_ms) > 0) {
+                if (pwr_stopping) {
+                    render_power_stop_bar(now_ms - pwr_stop_start_ms);
+                } else if (off_hud_until_ms != 0 && (int32_t)(off_hud_until_ms - now_ms) > 0) {
+                    max7219_draw_text("AL OFF");
+                } else if (snooze_hud_until_ms != 0 && (int32_t)(snooze_hud_until_ms - now_ms) > 0) {
+                    render_snooze_anim(now_ms);
+                } else if (saved_hud_until_ms != 0 && (int32_t)(saved_hud_until_ms - now_ms) > 0) {
                     max7219_draw_text("SAVED");
                 } else if (brt_hud_until_ms != 0 && (int32_t)(brt_hud_until_ms - now_ms) > 0) {
                     if ((int32_t)(now_ms - next_b_slide_ms) >= 0) {
