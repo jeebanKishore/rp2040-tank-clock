@@ -308,6 +308,55 @@ static void render_snooze_anim(uint32_t now_ms) {
     max7219_flush(fb);
 }
 
+static void draw_or_scroll(const char *str, uint32_t now_ms) {
+    static const char *s_last_ptr = NULL;
+    static uint32_t s_start_ms = 0;
+
+    if (!str) { max7219_clear(); return; }
+    int len = (int)strlen(str);
+    if (len <= 6) {
+        s_last_ptr = str;
+        max7219_draw_text(str);
+        return;
+    }
+
+    if (str != s_last_ptr) {
+        s_last_ptr = str;
+        s_start_ms = now_ms;
+    }
+
+    int max_off = len * 6 - 38;
+    if (max_off < 1) {
+        max7219_draw_text(str);
+        return;
+    }
+
+    // Brief lead-in pause (450 ms) -> smooth scroll (55 ms/px) -> end pause (700 ms)
+    uint32_t elapsed = now_ms - s_start_ms;
+    uint32_t scroll_ms = (uint32_t)max_off * 55u;
+    uint32_t cycle_ms = 450u + scroll_ms + 700u;
+    uint32_t t = elapsed % cycle_ms;
+    int x_off = 0;
+    if (t >= 450u && t < 450u + scroll_ms) {
+        x_off = (int)((t - 450u) / 55u);
+    } else if (t >= 450u + scroll_ms) {
+        x_off = max_off;
+    }
+
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    for (int sx = 0; sx < 40; sx++) {
+        int mx = x_off + sx;
+        if (mx < 0 || mx >= len * 6) continue;
+        int ci = mx / 6;
+        int col = mx % 6;
+        uint8_t col_bits = (col < 5) ? font5x7_get_cols(str[ci])[col] : 0x00;
+        for (int y = 0; y < 7; y++) {
+            if (col_bits & (1u << y)) set_px(fb[sx / 8], sx % 8, y);
+        }
+    }
+    max7219_flush(fb);
+}
+
 static game_btn_t map_game_btn(ui_btn_t b) {
     switch (b) {
         case BTN_UP:    return GB_UP;
@@ -356,14 +405,20 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t next_anim_ms = 0, next_slide_ms = 0, next_emi_ms = 0;
     uint8_t wave_frame = 0;
 
-    static const char *const TOP_MENU[7]   = {"ALRMs", "TIMER", "STOPW", "GAMES", "SHOW", "INFO", "SETUP"};
-    static const char *const SUB_ALRMS[3]  = {"ALRM 1", "ALRM 2", "CHIME"};
+    static const char *const TOP_MENU[7]   = {
+        "ALARMS", "TIMER", "STOPWATCH", "GAMES", "SHOWS", "INFO", "SETTINGS"
+    };
+    static const char *const SUB_ALRMS[3]  = {
+        "ALARM 1", "ALARM 2", "HOURLY CHIME"
+    };
     static const char *const SUB_GAMES[3]  = {"SNAKE", "JUMP", "PONG"};
     static const char *const SUB_SHOW[SHOW_COUNT] = {
-        "RAIN", "WAVE", "LIFE", "STARS", "SAKURA", "KAMEH", "NEKO",
-        "SWASTK", "OM", "JAGNT", "TRISHL", "DIYA"
+        "RAIN", "WAVE", "GAME OF LIFE", "STARS", "SAKURA", "KAMEHAMEHA", "NEKO",
+        "SWASTIK", "OM", "JAGANNATH", "TRISHUL", "DIYA"
     };
-    static const char *const SUB_SETUP[6]  = {"TIME", "DATE", "FMT", "BRT", "SOUND", "HW TST"};
+    static const char *const SUB_SETUP[6]  = {
+        "SET TIME", "SET DATE", "FORMAT", "BRIGHTNESS", "SOUND", "HARDWARE TEST"
+    };
     static const uint8_t SLIDE_STEP_MS[8]  = {0, 95, 70, 45, 35, 45, 70, 105};
 
     while (true) {
@@ -464,7 +519,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 if ((uint32_t)(now_ms - pwr_stop_start_ms) >= ALARM_STOP_HOLD_MS) {
                     send_cmd(shared, lock, CORE_CMD_STOP_ALARM, 0, 0, 0, NULL);
                     pwr_stopping = false;
-                    off_hud_until_ms = now_ms + 1200u;
+                    off_hud_until_ms = now_ms + 2200u;
                 }
                 btn = BTN_NONE;
             } else {
@@ -807,7 +862,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 if (pwr_stopping) {
                     render_power_stop_bar(now_ms - pwr_stop_start_ms);
                 } else if (off_hud_until_ms != 0 && (int32_t)(off_hud_until_ms - now_ms) > 0) {
-                    max7219_draw_text("AL OFF");
+                    draw_or_scroll("ALARM OFF", now_ms);
                 } else if (snooze_hud_until_ms != 0 && (int32_t)(snooze_hud_until_ms - now_ms) > 0) {
                     render_snooze_anim(now_ms);
                 } else if (saved_hud_until_ms != 0 && (int32_t)(saved_hud_until_ms - now_ms) > 0) {
@@ -858,46 +913,44 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                          (unsigned long)((s / 60u) % 100u), (unsigned long)(s % 60u));
                 max7219_draw_text(line);
             } else if (screen == VIEW_INFO) {
-                uint32_t phase = (now_ms / 1500u) % 4u;
-                if (phase == 0) snprintf(line, sizeof(line), "%02u/%02u", st.date, st.month);
-                else if (phase == 1) snprintf(line, sizeof(line), "T:%02dC", (int)st.temp_c);
-                else if (phase == 2) snprintf(line, sizeof(line), "%s", st.usb_present ? "USB AC" : "BATTRY");
-                else snprintf(line, sizeof(line), "HI:%03u", st.settings.snake_hi);
-                max7219_draw_text(line);
+                uint32_t phase = (now_ms / 2200u) % 4u;
+                if (phase == 0) { snprintf(line, sizeof(line), "%02u/%02u/20%02u", st.date, st.month, st.year); draw_or_scroll(line, now_ms); }
+                else if (phase == 1) { snprintf(line, sizeof(line), "TEMP %02dC", (int)st.temp_c); draw_or_scroll(line, now_ms); }
+                else if (phase == 2) draw_or_scroll(st.usb_present ? "USB POWER" : "BATTERY", now_ms);
+                else { snprintf(line, sizeof(line), "HIGH %03u", st.settings.snake_hi); draw_or_scroll(line, now_ms); }
             } else if (screen == VIEW_TOP_MENU) {
-                max7219_draw_text(TOP_MENU[top_idx]);
+                draw_or_scroll(TOP_MENU[top_idx], now_ms);
             } else if (screen == VIEW_SUB_ALRMS) {
-                max7219_draw_text(SUB_ALRMS[sub_idx]);
+                draw_or_scroll(SUB_ALRMS[sub_idx], now_ms);
             } else if (screen == VIEW_SUB_GAMES) {
-                max7219_draw_text(SUB_GAMES[sub_idx]);
+                draw_or_scroll(SUB_GAMES[sub_idx], now_ms);
             } else if (screen == VIEW_SUB_SHOW) {
-                max7219_draw_text(SUB_SHOW[sub_idx]);
+                draw_or_scroll(SUB_SHOW[sub_idx], now_ms);
             } else if (screen == VIEW_SUB_SETUP) {
-                max7219_draw_text(SUB_SETUP[sub_idx]);
+                draw_or_scroll(SUB_SETUP[sub_idx], now_ms);
             } else if (screen == VIEW_EDIT_TIME) {
-                snprintf(line, sizeof(line), "T%02u:%02u", ed_h, ed_m);
-                max7219_draw_text(line);
+                snprintf(line, sizeof(line), "TIME %02u:%02u", ed_h, ed_m);
+                draw_or_scroll(line, now_ms);
             } else if (screen == VIEW_EDIT_DATE) {
-                if (edit_field == 0) snprintf(line, sizeof(line), "D: %02u", ed_d);
-                else if (edit_field == 1) snprintf(line, sizeof(line), "M: %02u", ed_mo);
-                else snprintf(line, sizeof(line), "Y:20%02u", ed_y);
-                max7219_draw_text(line);
+                if (edit_field == 0) snprintf(line, sizeof(line), "DAY %02u", ed_d);
+                else if (edit_field == 1) snprintf(line, sizeof(line), "MONTH %02u", ed_mo);
+                else snprintf(line, sizeof(line), "YEAR 20%02u", ed_y);
+                draw_or_scroll(line, now_ms);
             } else if (screen == VIEW_EDIT_AL1 || screen == VIEW_EDIT_AL2) {
                 uint8_t en = (screen == VIEW_EDIT_AL1) ? ed_cfg.al1_en : ed_cfg.al2_en;
                 uint8_t ah = (screen == VIEW_EDIT_AL1) ? ed_cfg.al1_hour : ed_cfg.al2_hour;
                 uint8_t am = (screen == VIEW_EDIT_AL1) ? ed_cfg.al1_min : ed_cfg.al2_min;
-                if (edit_field == 0) snprintf(line, sizeof(line), "AL:%s", en ? "ON" : "OF");
-                else snprintf(line, sizeof(line), "A%02u:%02u", ah, am);
-                max7219_draw_text(line);
+                if (edit_field == 0) draw_or_scroll(en ? "ALARM ON" : "ALARM OFF", now_ms);
+                else { snprintf(line, sizeof(line), "AT %02u:%02u", ah, am); draw_or_scroll(line, now_ms); }
             } else if (screen == VIEW_EDIT_CHIME) {
-                max7219_draw_text(ed_cfg.chime_en ? "CHM:ON" : "CHM:OF");
+                draw_or_scroll(ed_cfg.chime_en ? "CHIME ON" : "CHIME OFF", now_ms);
             } else if (screen == VIEW_EDIT_FMT) {
-                max7219_draw_text(ed_cfg.fmt_24h ? "24H" : "12H");
+                draw_or_scroll(ed_cfg.fmt_24h ? "24 HOUR" : "12 HOUR", now_ms);
             } else if (screen == VIEW_EDIT_BRT) {
-                if (ed_cfg.brightness == 0) max7219_draw_text("B:AUTO");
-                else { snprintf(line, sizeof(line), "B: %02u", ed_cfg.brightness); max7219_draw_text(line); }
+                if (ed_cfg.brightness == 0) draw_or_scroll("AUTO BRIGHT", now_ms);
+                else { snprintf(line, sizeof(line), "BRIGHT %02u", ed_cfg.brightness); draw_or_scroll(line, now_ms); }
             } else if (screen == VIEW_EDIT_SND) {
-                max7219_draw_text(ed_cfg.sound_en ? "SND:ON" : "SND:OF");
+                draw_or_scroll(ed_cfg.sound_en ? "SOUND ON" : "SOUND OFF", now_ms);
             }
         }
 
