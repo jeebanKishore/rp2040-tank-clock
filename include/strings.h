@@ -50,6 +50,8 @@
 
 // Status / Feedback banners
 #define STR_SAVED            "SAVED"
+#define STR_CANCEL           "CANCEL"
+#define STR_EDIT_HINT        "UP/DN EDIT - INP NEXT"
 #define STR_TIMER_DONE       "DONE!!"
 #define STR_ALARM_ON         "ALARM ON"
 #define STR_ALARM_OFF        "ALARM OFF"

@@ -15,12 +15,14 @@
 #define APP_BAT_SLEEP_DELAY_MS      4000u   // Auto display-off after USB removal
 #define APP_BAT_KEY_WAKE_MS         5000u   // Display peek duration on key press in battery mode
 
-// --- Auto Brightness (USB Mode) ---
-#define APP_NIGHT_START_HOUR        23u     // 23:00 -> dim
-#define APP_NIGHT_END_HOUR          6u      // 06:30 -> day
+// --- Auto Brightness (4-Zone Circadian USB Mode) ---
+#define APP_NIGHT_START_HOUR        23u     // 23:00 -> night
+#define APP_NIGHT_END_HOUR          6u      // 06:30 -> dawn
 #define APP_NIGHT_END_MIN           30u
-#define APP_AUTO_BRT_NIGHT          0x01u
-#define APP_AUTO_BRT_DAY            0x06u
+#define APP_AUTO_BRT_NIGHT          0x01u   // 23:00..06:29
+#define APP_AUTO_BRT_DAWN           0x03u   // 06:30..08:59
+#define APP_AUTO_BRT_DAY            0x07u   // 09:00..19:29
+#define APP_AUTO_BRT_EVENING        0x03u   // 19:30..22:59
 
 // --- Alarms & Chimes ---
 #define APP_ALARM_AUTO_STOP_MIN     3u

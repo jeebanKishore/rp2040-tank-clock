@@ -101,26 +101,50 @@ static void draw_digit_slide(uint8_t mod_fb[8], int start_col,
     }
 }
 
+static bool is_night_window(uint8_t hour, uint8_t min) {
+    return (hour >= APP_NIGHT_START_HOUR) ||
+           (hour < APP_NIGHT_END_HOUR) ||
+           (hour == APP_NIGHT_END_HOUR && min < APP_NIGHT_END_MIN);
+}
+
 static uint8_t compute_usb_brightness(const shared_state_t *state) {
     // Fixed brightness override from user settings (1..15)
     if (state->settings.brightness > 0) {
         return state->settings.brightness;
     }
-    // AUTO mode: dim during configured night window, brighter during daytime
-    bool is_night = (state->hour >= APP_NIGHT_START_HOUR) ||
-                    (state->hour < APP_NIGHT_END_HOUR) ||
-                    (state->hour == APP_NIGHT_END_HOUR && state->min < APP_NIGHT_END_MIN);
-    return is_night ? APP_AUTO_BRT_NIGHT : APP_AUTO_BRT_DAY;
+    // 4-zone circadian AUTO schedule
+    uint16_t hm = (uint16_t)state->hour * 60u + state->min;
+    if (hm >= 23u * 60u || hm < 6u * 60u + 30u) return APP_AUTO_BRT_NIGHT;   // 23:00-06:29
+    if (hm < 9u * 60u)                          return APP_AUTO_BRT_DAWN;    // 06:30-08:59
+    if (hm < 19u * 60u + 30u)                   return APP_AUTO_BRT_DAY;     // 09:00-19:29
+    return APP_AUTO_BRT_EVENING;                                             // 19:30-22:59
 }
 
-// Polls ADC0/ADC2 with debounce, deadband hold, and hold-to-repeat on UP/DOWN/AUTO
+// Returns true if AL1 or AL2 will ring within 1..3 minutes
+static bool is_pre_alarm_sunrise(const shared_state_t *st) {
+    if (!st->usb_present || st->alarm_ringing != 0) return false;
+    int32_t cur_m = (int32_t)st->hour * 60 + st->min;
+    if (st->settings.al1_en) {
+        int32_t diff = ((int32_t)st->settings.al1_hour * 60 + st->settings.al1_min - cur_m + 1440) % 1440;
+        if (diff >= 1 && diff <= 3) return true;
+    }
+    if (st->settings.al2_en) {
+        int32_t diff = ((int32_t)st->settings.al2_hour * 60 + st->settings.al2_min - cur_m + 1440) % 1440;
+        if (diff >= 1 && diff <= 3) return true;
+    }
+    return false;
+}
+
+// Polls ADC0/ADC2 with debounce, deadband hold, and hold-to-repeat + velocity on UP/DOWN/AUTO
 static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held,
-                            bool *menu_held, bool *input_held) {
+                            bool *menu_held, bool *input_held, uint8_t *step_size) {
     static ui_btn_t stable = BTN_NONE, cand = BTN_NONE;
     static uint8_t cnt = 0;
     static uint32_t next_rep_ms = 0;
+    static uint32_t press_start_ms = 0;
 
     *is_repeat = false;
+    *step_size = 1u;
     uint16_t r1 = keypad_adc_read_raw(KEY1_ADC_CH);
     uint16_t r2 = keypad_adc_read_raw(KEY2_ADC_CH);
 
@@ -143,6 +167,7 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held,
             if (++cnt >= APP_KEY_DEBOUNCE_SAMPLES) {
                 stable = raw_btn;
                 cnt = 0;
+                press_start_ms = now_ms;
                 next_rep_ms = now_ms + APP_KEY_REPEAT_DELAY_MS;
                 evt = stable;
             }
@@ -156,6 +181,10 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held,
             (int32_t)(now_ms - next_rep_ms) >= 0) {
             next_rep_ms = now_ms + ((stable == BTN_AUTO) ? APP_AUTO_REPEAT_RATE_MS : APP_KEY_REPEAT_RATE_MS);
             *is_repeat = true;
+            if ((stable == BTN_UP || stable == BTN_DOWN) &&
+                (uint32_t)(now_ms - press_start_ms) >= 1000u) {
+                *step_size = 5u;
+            }
             evt = stable;
         }
     }
@@ -273,17 +302,22 @@ static void render_clock_screen(const shared_state_t *st,
 
     bool top_outer = true, top_inner = true, bot_inner = true, bot_outer = true;
     if (st->usb_present) {
-        uint32_t hb = st->sqw_locked ? ((now_ms - st->sqw_edge_ms) % 1000u) : (now_ms % 1000u);
-        if (hb < 120u) {
-            // lub
-        } else if (hb < 210u) {
+        if (is_night_window(st->hour, st->min)) {
+            // Nighttime zero-motion mode: calm static inner dots
             top_outer = false; bot_outer = false;
-        } else if (hb < 330u) {
-            // dub
-        } else if (hb < 460u) {
-            top_inner = false; bot_inner = false;
         } else {
-            top_outer = top_inner = bot_inner = bot_outer = false;
+            uint32_t hb = st->sqw_locked ? ((now_ms - st->sqw_edge_ms) % 1000u) : (now_ms % 1000u);
+            if (hb < 120u) {
+                // lub
+            } else if (hb < 210u) {
+                top_outer = false; bot_outer = false;
+            } else if (hb < 330u) {
+                // dub
+            } else if (hb < 460u) {
+                top_inner = false; bot_inner = false;
+            } else {
+                top_outer = top_inner = bot_inner = bot_outer = false;
+            }
         }
     }
     if (top_outer) { set_px(fb[2], 7, 1); set_px(fb[3], 0, 1); }
@@ -570,6 +604,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     bool input_hold_fired = false;
     uint32_t lock_hud_until_ms = 0;
     const char *lock_hud_str = STR_LOCKED;
+    uint32_t cancel_hud_until_ms = 0;
+    bool sunrise_active = false;
 
     // Timer & Stopwatch state
     uint32_t tmr_set_sec = 300u, tmr_rem_ms = 300000u, tmr_last_ms = 0;
@@ -691,7 +727,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
         // Poll keypad
         bool is_rep = false, power_held = false, menu_held = false, input_held = false;
-        ui_btn_t btn = poll_keypad(now_ms, &is_rep, &power_held, &menu_held, &input_held);
+        uint8_t key_step = 1u;
+        ui_btn_t btn = poll_keypad(now_ms, &is_rep, &power_held, &menu_held, &input_held, &key_step);
         if (btn != BTN_NONE) {
             last_input_ms = now_ms;
             if (tmr_done) {
@@ -1052,13 +1089,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     break; // Handled in mini_games_step()
 
                 case VIEW_EDIT_TIME:
-                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_SETUP;
-                    else if (btn == BTN_UP) {
+                    if (btn == BTN_MENU || btn == BTN_POWER) {
+                        send_audio_cue(shared, lock, AUDIO_CUE_BACK);
+                        cancel_hud_until_ms = now_ms + 500u;
+                        screen = VIEW_SUB_SETUP;
+                    } else if (btn == BTN_UP) {
                         if (edit_field == 0) ed_h = (uint8_t)((ed_h + 1u) % 24u);
-                        else ed_m = (uint8_t)((ed_m + 1u) % 60u);
+                        else ed_m = (uint8_t)((ed_m + key_step) % 60u);
                     } else if (btn == BTN_DOWN) {
                         if (edit_field == 0) ed_h = (uint8_t)((ed_h + 23u) % 24u);
-                        else ed_m = (uint8_t)((ed_m + 59u) % 60u);
+                        else ed_m = (uint8_t)((ed_m + 60u - key_step) % 60u);
                     } else if (btn == BTN_INPUT) {
                         if (edit_field == 0) edit_field = 1;
                         else { send_cmd(shared, lock, CORE_CMD_SET_TIME, ed_h, ed_m, 0, NULL); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
@@ -1091,12 +1131,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     uint8_t *ah = (screen == VIEW_EDIT_AL1) ? &ed_cfg.al1_hour : &ed_cfg.al2_hour;
                     uint8_t *am = (screen == VIEW_EDIT_AL1) ? &ed_cfg.al1_min : &ed_cfg.al2_min;
                     uint8_t *md = (screen == VIEW_EDIT_AL1) ? &ed_cfg.al1_mode : &ed_cfg.al2_mode;
-                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_ALRMS;
-                    else if (btn == BTN_UP || btn == BTN_DOWN) {
+                    if (btn == BTN_MENU || btn == BTN_POWER) {
+                        send_audio_cue(shared, lock, AUDIO_CUE_BACK);
+                        cancel_hud_until_ms = now_ms + 500u;
+                        screen = VIEW_SUB_ALRMS;
+                    } else if (btn == BTN_UP || btn == BTN_DOWN) {
                         int delta = (btn == BTN_UP) ? 1 : -1;
                         if (edit_field == 0) *en = (uint8_t)(!*en);
                         else if (edit_field == 1) *ah = (uint8_t)((*ah + delta + 24) % 24);
-                        else if (edit_field == 2) *am = (uint8_t)((*am + delta + 60) % 60);
+                        else if (edit_field == 2) *am = (uint8_t)((*am + delta * (int)key_step + 60) % 60);
                         else *md = (uint8_t)((*md + delta + 4) % 4);
                     } else if (btn == BTN_INPUT) {
                         if (edit_field < 3) edit_field++;
@@ -1120,12 +1163,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 }
 
                 case VIEW_EDIT_AL3:
-                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_ALRMS;
-                    else if (btn == BTN_UP || btn == BTN_DOWN) {
+                    if (btn == BTN_MENU || btn == BTN_POWER) {
+                        send_audio_cue(shared, lock, AUDIO_CUE_BACK);
+                        cancel_hud_until_ms = now_ms + 500u;
+                        screen = VIEW_SUB_ALRMS;
+                    } else if (btn == BTN_UP || btn == BTN_DOWN) {
                         int delta = (btn == BTN_UP) ? 1 : -1;
                         if (edit_field == 0) ed_ext.al3_en = (uint8_t)!ed_ext.al3_en;
                         else if (edit_field == 1) ed_ext.al3_hour = (uint8_t)((ed_ext.al3_hour + delta + 24) % 24);
-                        else if (edit_field == 2) ed_ext.al3_min = (uint8_t)((ed_ext.al3_min + delta + 60) % 60);
+                        else if (edit_field == 2) ed_ext.al3_min = (uint8_t)((ed_ext.al3_min + delta * (int)key_step + 60) % 60);
                         else if (edit_field == 3) ed_ext.al3_mode = (uint8_t)((ed_ext.al3_mode + delta + 4) % 4);
                         else ed_ext.al3_gentle = (uint8_t)!ed_ext.al3_gentle;
                     } else if (btn == BTN_INPUT) {
@@ -1209,11 +1255,22 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             st.settings.brightness = ed_cfg.brightness; // Prevent EMI_REFRESH_MS reverting before Core 0 ticks
         }
 
+        // Pre-alarm visual sunrise (USB, 1..3 min before AL1/AL2)
+        if (is_pre_alarm_sunrise(&st)) {
+            if (!sunrise_active) {
+                sunrise_active = true;
+                if (disp_sleep) { disp_sleep = false; max7219_set_shutdown(false); }
+                fader_set_target(&fader, 0x0Fu, 12000u, false, now_ms);
+            }
+        } else {
+            sunrise_active = false;
+        }
+
         // Periodic MAX7219 register refresh (10s, skip during active show breathing or AUTO drag)
         if (screen != VIEW_PLAY_SHOW && !brt_dirty &&
             (int32_t)(now_ms - next_emi_ms) >= 0) {
             uint8_t brt = st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS;
-            if (st.usb_present && !disp_sleep && !fader.pending_shutdown && fader.cur == fader.target) {
+            if (st.usb_present && !disp_sleep && !sunrise_active && !fader.pending_shutdown && fader.cur == fader.target) {
                 fader_set_target(&fader, brt, 1500u, false, now_ms);
             }
             max7219_refresh_registers_per_mod(active_mod_brt, disp_sleep);
@@ -1317,13 +1374,19 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     }
                 }
 
-                if (st.usb_present && (int32_t)(now_ms - next_anim_ms) >= 0) {
-                    next_anim_ms = now_ms + 180u;
-                    wave_frame = (uint8_t)((wave_frame + 1u) & 3u);
+                if (st.usb_present) {
+                    if (is_night_window(st.hour, st.min)) {
+                        wave_frame = 0; // Nighttime zero-motion mode
+                    } else if ((int32_t)(now_ms - next_anim_ms) >= 0) {
+                        next_anim_ms = now_ms + 180u;
+                        wave_frame = (uint8_t)((wave_frame + 1u) & 3u);
+                    }
                 }
 
                 if (pwr_stopping) {
                     render_power_stop_bar(now_ms - pwr_stop_start_ms);
+                } else if (cancel_hud_until_ms != 0 && (int32_t)(cancel_hud_until_ms - now_ms) > 0) {
+                    max7219_draw_text(STR_CANCEL);
                 } else if (lock_hud_until_ms != 0 && (int32_t)(lock_hud_until_ms - now_ms) > 0) {
                     draw_or_scroll(lock_hud_str, now_ms);
                 } else if (snz_off_until_ms != 0 && (int32_t)(snz_off_until_ms - now_ms) > 0) {
