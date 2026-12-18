@@ -15,6 +15,7 @@ pico_sdk_init()
 add_executable(tank_clock
     src/main.c
     src/max7219.c
+    src/font_5x7.c
     src/ds3231.c
     src/keypad_adc.c
     src/power_mgr.c
@@ -144,3 +145,26 @@ target_link_libraries(ip5306_test
 pico_enable_stdio_usb(ip5306_test 1)
 pico_enable_stdio_uart(ip5306_test 0)
 pico_add_extra_outputs(ip5306_test)
+
+# Factory Hardware Self-Test (reusable for Settings -> Hardware Test in Phase 2)
+add_executable(hw_selftest
+    src/selftest_main.c
+    src/hw_selftest.c
+    src/max7219.c
+    src/font_5x7.c
+    src/ds3231.c
+    src/keypad_adc.c
+    src/power_mgr.c
+)
+target_include_directories(hw_selftest PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/include
+)
+target_link_libraries(hw_selftest
+    pico_stdlib
+    hardware_spi
+    hardware_i2c
+    hardware_adc
+)
+pico_enable_stdio_usb(hw_selftest 1)
+pico_enable_stdio_uart(hw_selftest 0)
+pico_add_extra_outputs(hw_selftest)

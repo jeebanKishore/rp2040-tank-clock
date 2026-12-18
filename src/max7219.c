@@ -1,6 +1,8 @@
 #include "max7219.h"
+#include "font_5x7.h"
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
+#include <string.h>
 
 // MAX7219 Register Addresses
 #define REG_NOOP        0x00
@@ -91,7 +93,7 @@ void max7219_flush(const uint8_t fb[MAX7219_NUM_MODULES][8]) {
             uint8_t pkt[2] = {(uint8_t)(REG_DIGIT0 + row), row_bits};
             spi_write_blocking(MAX7219_SPI_PORT, pkt, 2);
         }
-        cs_high();
+        cs_deselect();
     }
 }
 
@@ -112,5 +114,53 @@ void max7219_show_walking_pixel(uint8_t step) {
     // Light one diagonal-ish pixel per step across rows 0..7
     uint8_t row = step % 8;
     fb[mod][row] = (uint8_t)(0x80u >> col);
+    max7219_flush(fb);
+}
+
+void max7219_draw_text(const char *text) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    if (!text) {
+        max7219_flush(fb);
+        return;
+    }
+    int x = 1; // 1 px left margin on 40x8
+    for (int i = 0; text[i] != '\0' && x < (MAX7219_NUM_MODULES * 8); i++) {
+        const uint8_t *cols = font5x7_get_cols(text[i]);
+        for (int c = 0; c < 5 && x < (MAX7219_NUM_MODULES * 8); c++, x++) {
+            int mod = x / 8;
+            int bit = 7 - (x % 8);
+            for (int y = 0; y < 7; y++) {
+                if (cols[c] & (1u << y)) {
+                    fb[mod][y] |= (uint8_t)(1u << bit);
+                }
+            }
+        }
+        x++; // 1 px inter-character gap
+    }
+    max7219_flush(fb);
+}
+
+void max7219_scroll_text_step(const char *text, int x_off) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    if (!text || text[0] == '\0') {
+        max7219_flush(fb);
+        return;
+    }
+    const int width = MAX7219_NUM_MODULES * 8;
+    const int total_cols = (int)strlen(text) * 6;
+    for (int sx = 0; sx < width; sx++) {
+        int mx = (x_off + sx) % total_cols;
+        if (mx < 0) mx += total_cols;
+        int ci = mx / 6;
+        int col = mx % 6;
+        uint8_t col_bits = (col < 5) ? font5x7_get_cols(text[ci])[col] : 0x00;
+        int mod = sx / 8;
+        int bit = 7 - (sx % 8);
+        for (int y = 0; y < 7; y++) {
+            if (col_bits & (1u << y)) {
+                fb[mod][y] |= (uint8_t)(1u << bit);
+            }
+        }
+    }
     max7219_flush(fb);
 }
