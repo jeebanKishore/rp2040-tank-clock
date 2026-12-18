@@ -136,9 +136,9 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat) {
         }
     } else {
         cnt = 0;
-        if ((stable == BTN_UP || stable == BTN_DOWN) &&
+        if ((stable == BTN_UP || stable == BTN_DOWN || stable == BTN_AUTO) &&
             (int32_t)(now_ms - next_rep_ms) >= 0) {
-            next_rep_ms = now_ms + 110u;
+            next_rep_ms = now_ms + ((stable == BTN_AUTO) ? 150u : 110u);
             *is_repeat = true;
             return stable;
         }
@@ -259,6 +259,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
     bool prev_usb = true, disp_sleep = false, user_sleep = false, first_frame = true;
     uint32_t bat_start_ms = 0, bat_wake_until_ms = 0, last_input_ms = 0;
+    uint32_t brt_hud_until_ms = 0, brt_save_at_ms = 0;
+    bool brt_dirty = false;
     uint32_t next_anim_ms = 0, next_slide_ms = 0, next_emi_ms = 0;
     uint8_t wave_frame = 0;
 
@@ -395,12 +397,22 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (btn == BTN_MENU) { screen = VIEW_TOP_MENU; top_idx = 0; }
                     else if (btn == BTN_UP || btn == BTN_DOWN || btn == BTN_INPUT) { screen = VIEW_INFO; }
                     else if (btn == BTN_AUTO) {
+                        uint8_t b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
+                        if (b < 1 || b > 15) {
+                            b = 1;
+                        } else if (is_rep) {
+                            b = (uint8_t)(((b - 1u + 3u) % 15u) + 1u);
+                        } else {
+                            b = (uint8_t)((b >= 15u) ? 1u : (b + 1u));
+                        }
                         ed_cfg = st.settings;
-                        if (ed_cfg.brightness == 0) ed_cfg.brightness = 2;
-                        else if (ed_cfg.brightness < 6) ed_cfg.brightness = 6;
-                        else if (ed_cfg.brightness < 12) ed_cfg.brightness = 12;
-                        else ed_cfg.brightness = 0;
-                        send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
+                        ed_cfg.brightness = b;
+                        brt_dirty = true;
+                        brt_hud_until_ms = now_ms + 900u;
+                        brt_save_at_ms   = now_ms + 600u;
+                        if (st.usb_present) {
+                            max7219_set_intensity(b);
+                        }
                     } else if (btn == BTN_POWER && st.usb_present) {
                         user_sleep = !user_sleep;
                         disp_sleep = user_sleep;
@@ -599,6 +611,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             }
         }
 
+        // Deferred EEPROM save after AUTO brightness adjustment settles
+        if (brt_dirty && (int32_t)(now_ms - brt_save_at_ms) >= 0) {
+            brt_dirty = false;
+            send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
+        }
+
         // Periodic MAX7219 register refresh (10s, skip during active show breathing)
         if (screen != VIEW_PLAY_SHOW && (int32_t)(now_ms - next_emi_ms) >= 0) {
             uint8_t brt = st.usb_present ? compute_usb_brightness(&st) : 0x00;
@@ -662,8 +680,14 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     wave_frame = (uint8_t)((wave_frame + 1u) & 3u);
                 }
 
-                render_clock_screen(&st, old_d, cur_d, slide_step,
-                                    wave_frame, now_ms, ((now_ms / 250u) & 1u) == 0);
+                if (brt_hud_until_ms != 0 && (int32_t)(brt_hud_until_ms - now_ms) > 0) {
+                    uint8_t show_b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
+                    snprintf(line, sizeof(line), "B: %02u", show_b);
+                    max7219_draw_text(line);
+                } else {
+                    render_clock_screen(&st, old_d, cur_d, slide_step,
+                                        wave_frame, now_ms, ((now_ms / 250u) & 1u) == 0);
+                }
             } else if (screen == VIEW_PLAY_GAME) {
                 uint16_t sc = 0;
                 bool eat = false;
