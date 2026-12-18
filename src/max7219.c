@@ -22,6 +22,13 @@ static const uint8_t DIGIT_0_TO_4[5][8] = {
     {0x0C, 0x1C, 0x3C, 0x6C, 0x7E, 0x0C, 0x0C, 0x00}, // 4
 };
 
+static uint8_t s_last_fb[MAX7219_NUM_MODULES][8];
+static bool    s_fb_valid = false;
+
+void max7219_invalidate_cache(void) {
+    s_fb_valid = false;
+}
+
 static inline void cs_select(void) {
     gpio_put(PIN_MAX7219_CS, 0);
 }
@@ -57,6 +64,7 @@ void max7219_init(uint8_t intensity) {
     write_all(REG_INTENSITY,   intensity & 0x0F);
     write_all(REG_SHUTDOWN,    0x01); // Normal operation
 
+    max7219_invalidate_cache();
     max7219_clear();
 }
 
@@ -74,6 +82,7 @@ void max7219_refresh_registers(uint8_t intensity, bool sleep) {
     write_all(REG_SCAN_LIMIT,  0x07);
     write_all(REG_INTENSITY,   intensity & 0x0F);
     write_all(REG_SHUTDOWN,    sleep ? 0x00 : 0x01);
+    max7219_invalidate_cache();
 }
 
 void max7219_clear(void) {
@@ -89,6 +98,12 @@ static uint8_t bit_reverse8(uint8_t b) {
 }
 
 void max7219_flush(const uint8_t fb[MAX7219_NUM_MODULES][8]) {
+    if (s_fb_valid && memcmp(s_last_fb, fb, sizeof(s_last_fb)) == 0) {
+        return; // Zero unnecessary SPI traffic at 120 Hz
+    }
+    memcpy(s_last_fb, fb, sizeof(s_last_fb));
+    s_fb_valid = true;
+
     for (uint8_t row = 0; row < 8; row++) {
 #if MAX7219_FLIP_Y
         uint8_t src_row = (uint8_t)(7u - row);

@@ -136,7 +136,7 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held) 
     ui_btn_t evt = BTN_NONE;
     if (raw_btn != stable) {
         if (raw_btn == cand) {
-            if (++cnt >= 3) {
+            if (++cnt >= APP_KEY_DEBOUNCE_SAMPLES) {
                 stable = raw_btn;
                 cnt = 0;
                 next_rep_ms = now_ms + APP_KEY_REPEAT_DELAY_MS;
@@ -205,6 +205,7 @@ static void run_selftest_with_yield(shared_state_t *shared, spin_lock_t *lock) {
     }
 
     (void)hw_selftest_run();
+    max7219_invalidate_cache();
 
     irq = spin_lock_blocking(lock);
     shared->core1_req_bus_yield = false;
@@ -575,11 +576,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     bool brt_dirty = false;
     int8_t b_cur_t = -1, b_old_t = -1, b_cur_o = 1, b_old_o = 1;
     uint8_t b_step_t = 0, b_step_o = 0;
-    uint32_t next_b_slide_ms = 0;
+    uint32_t b_slide_start_t_ms = 0, b_slide_start_o_ms = 0;
     const char *menu_old_str = NULL, *menu_new_str = NULL;
     uint8_t menu_slide_step = 0;
     int8_t menu_slide_dir = 1;
-    uint32_t next_menu_slide_ms = 0;
+    uint32_t menu_slide_start_ms = 0;
     uint32_t next_anim_ms = 0, next_emi_ms = 0;
     uint32_t info_enter_ms = 0;
     uint8_t  info_page = 0;
@@ -602,7 +603,6 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SET_TIME, STR_SET_DATE, STR_SET_FORMAT,
         STR_SET_BRIGHTNESS, STR_SET_SOUND, STR_SET_HWTEST
     };
-    static const uint8_t SLIDE_STEP_MS[8]  = {0, 95, 70, 45, 35, 45, 70, 105};
 
     while (true) {
         uint32_t now_ms = to_ms_since_boot(get_absolute_time());
@@ -773,9 +773,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                                 b_cur_t = (prev_b >= 10 && prev_b <= 15) ? (int8_t)(prev_b / 10) : -1;
                                 b_cur_o = (prev_b >= 1 && prev_b <= 15) ? (int8_t)(prev_b % 10) : 1;
                             }
-                            if (nt != b_cur_t) { b_old_t = b_cur_t; b_cur_t = nt; b_step_t = 1; }
-                            if (no != b_cur_o) { b_old_o = b_cur_o; b_cur_o = no; b_step_o = 1; }
-                            next_b_slide_ms = now_ms + SLIDE_STEP_MS[1];
+                            if (nt != b_cur_t) { b_old_t = b_cur_t; b_cur_t = nt; b_step_t = 1; b_slide_start_t_ms = now_ms; }
+                            if (no != b_cur_o) { b_old_o = b_cur_o; b_cur_o = no; b_step_o = 1; b_slide_start_o_ms = now_ms; }
                         } else {
                             b_step_t = 0;
                             b_step_o = 0;
@@ -826,12 +825,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         menu_old_str = TOP_MENU[top_idx];
                         top_idx = (uint8_t)((top_idx + 1u) % 7u);
                         menu_new_str = TOP_MENU[top_idx];
-                        menu_slide_step = 1; menu_slide_dir = 1; next_menu_slide_ms = now_ms + 28u;
+                        menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_UP) {
                         menu_old_str = TOP_MENU[top_idx];
                         top_idx = (uint8_t)((top_idx + 6u) % 7u);
                         menu_new_str = TOP_MENU[top_idx];
-                        menu_slide_step = 1; menu_slide_dir = -1; next_menu_slide_ms = now_ms + 28u;
+                        menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_INPUT) {
                         sub_idx = 0; menu_slide_step = 0;
                         if (top_idx == 0) screen = VIEW_SUB_ALRMS;
@@ -850,12 +849,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         menu_old_str = SUB_ALRMS[sub_idx];
                         sub_idx = (uint8_t)((sub_idx + 1u) % 3u);
                         menu_new_str = SUB_ALRMS[sub_idx];
-                        menu_slide_step = 1; menu_slide_dir = 1; next_menu_slide_ms = now_ms + 28u;
+                        menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_UP) {
                         menu_old_str = SUB_ALRMS[sub_idx];
                         sub_idx = (uint8_t)((sub_idx + 2u) % 3u);
                         menu_new_str = SUB_ALRMS[sub_idx];
-                        menu_slide_step = 1; menu_slide_dir = -1; next_menu_slide_ms = now_ms + 28u;
+                        menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_INPUT) {
                         edit_field = 0; ed_cfg = st.settings; menu_slide_step = 0;
                         if (sub_idx == 0) screen = VIEW_EDIT_AL1;
@@ -870,12 +869,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         menu_old_str = SUB_GAMES[sub_idx];
                         sub_idx = (uint8_t)((sub_idx + 1u) % 3u);
                         menu_new_str = SUB_GAMES[sub_idx];
-                        menu_slide_step = 1; menu_slide_dir = 1; next_menu_slide_ms = now_ms + 28u;
+                        menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_UP) {
                         menu_old_str = SUB_GAMES[sub_idx];
                         sub_idx = (uint8_t)((sub_idx + 2u) % 3u);
                         menu_new_str = SUB_GAMES[sub_idx];
-                        menu_slide_step = 1; menu_slide_dir = -1; next_menu_slide_ms = now_ms + 28u;
+                        menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_INPUT) {
                         active_game = (game_id_t)sub_idx; menu_slide_step = 0;
                         mini_games_start(active_game, now_ms);
@@ -889,12 +888,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         menu_old_str = SUB_SHOW[sub_idx];
                         sub_idx = (uint8_t)((sub_idx + 1u) % SHOW_COUNT);
                         menu_new_str = SUB_SHOW[sub_idx];
-                        menu_slide_step = 1; menu_slide_dir = 1; next_menu_slide_ms = now_ms + 28u;
+                        menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_UP) {
                         menu_old_str = SUB_SHOW[sub_idx];
                         sub_idx = (uint8_t)((sub_idx + SHOW_COUNT - 1u) % SHOW_COUNT);
                         menu_new_str = SUB_SHOW[sub_idx];
-                        menu_slide_step = 1; menu_slide_dir = -1; next_menu_slide_ms = now_ms + 28u;
+                        menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_INPUT) {
                         active_show = (show_id_t)sub_idx; menu_slide_step = 0;
                         ambient_shows_start(active_show, now_ms);
@@ -908,12 +907,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         menu_old_str = SUB_SETUP[sub_idx];
                         sub_idx = (uint8_t)((sub_idx + 1u) % 6u);
                         menu_new_str = SUB_SETUP[sub_idx];
-                        menu_slide_step = 1; menu_slide_dir = 1; next_menu_slide_ms = now_ms + 28u;
+                        menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_UP) {
                         menu_old_str = SUB_SETUP[sub_idx];
                         sub_idx = (uint8_t)((sub_idx + 5u) % 6u);
                         menu_new_str = SUB_SETUP[sub_idx];
-                        menu_slide_step = 1; menu_slide_dir = -1; next_menu_slide_ms = now_ms + 28u;
+                        menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_INPUT) {
                         edit_field = 0; ed_cfg = st.settings; menu_slide_step = 0;
                         if (sub_idx == 0) { ed_h = st.hour; ed_m = st.min; screen = VIEW_EDIT_TIME; }
@@ -1189,17 +1188,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 } else if (al_eta_until_ms != 0 && (int32_t)(al_eta_until_ms - now_ms) > 0) {
                     draw_or_scroll(al_eta_buf, now_ms);
                 } else if (brt_hud_until_ms != 0 && (int32_t)(brt_hud_until_ms - now_ms) > 0) {
-                    if ((int32_t)(now_ms - next_b_slide_ms) >= 0) {
-                        uint8_t dly = 45;
-                        if (b_step_t > 0) {
-                            if (++b_step_t >= 8) { b_step_t = 0; b_old_t = b_cur_t; }
-                            else dly = SLIDE_STEP_MS[b_step_t];
-                        }
-                        if (b_step_o > 0) {
-                            if (++b_step_o >= 8) { b_step_o = 0; b_old_o = b_cur_o; }
-                            else dly = SLIDE_STEP_MS[b_step_o];
-                        }
-                        next_b_slide_ms = now_ms + dly;
+                    if (b_step_t > 0) {
+                        uint8_t px = ease_out_px(now_ms - b_slide_start_t_ms, 180u, 8u);
+                        if (px >= 8u) { b_step_t = 0; b_old_t = b_cur_t; }
+                        else b_step_t = px;
+                    }
+                    if (b_step_o > 0) {
+                        uint8_t px = ease_out_px(now_ms - b_slide_start_o_ms, 180u, 8u);
+                        if (px >= 8u) { b_step_o = 0; b_old_o = b_cur_o; }
+                        else b_step_o = px;
                     }
                     uint8_t show_b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
                     render_brt_hud(b_old_t, b_cur_t, b_step_t,
@@ -1291,13 +1288,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                        (screen == VIEW_TOP_MENU || screen == VIEW_SUB_ALRMS ||
                         screen == VIEW_SUB_GAMES || screen == VIEW_SUB_SHOW ||
                         screen == VIEW_SUB_SETUP)) {
-                render_menu_transition(menu_old_str, menu_new_str, menu_slide_step, menu_slide_dir);
-                if ((int32_t)(now_ms - next_menu_slide_ms) >= 0) {
-                    if (++menu_slide_step >= 8) {
-                        menu_slide_step = 0;
-                    } else {
-                        next_menu_slide_ms = now_ms + SLIDE_STEP_MS[menu_slide_step];
-                    }
+                uint8_t step = ease_out_px(now_ms - menu_slide_start_ms, 150u, 8u);
+                if (step >= 8u) {
+                    menu_slide_step = 0;
+                    render_menu_transition(menu_old_str, menu_new_str, 8u, menu_slide_dir);
+                } else {
+                    menu_slide_step = (step == 0u) ? 1u : step;
+                    render_menu_transition(menu_old_str, menu_new_str, menu_slide_step, menu_slide_dir);
                 }
             } else if (screen == VIEW_TOP_MENU) {
                 if (font5x7_measure_text(TOP_MENU[top_idx]) <= 38) {
@@ -1372,7 +1369,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             }
         }
 
-        // M3.1: Fixed-timestep 60.0 Hz pacer (20.0 Hz while display is in shutdown)
+        // Fixed-timestep 120.0 Hz pacer (20.0 Hz while display is in shutdown)
         uint32_t frame_us = disp_sleep ? APP_SLEEP_FRAME_US : APP_UI_FRAME_US;
         next_frame = delayed_by_us(next_frame, frame_us);
         absolute_time_t now_abs = get_absolute_time();
