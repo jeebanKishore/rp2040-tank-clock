@@ -65,12 +65,14 @@ static const uint8_t AC_WAVE_FRAMES[4][4] = {
 // Static full-battery icon (4x5, cols 0..3, rows 0..4)
 static const uint8_t BAT_FULL_ICON[4] = {0x1E, 0x1F, 0x1F, 0x1E};
 
+// Sets a single pixel (col 0..7, row 0..7) in one 8x8 module framebuffer
 static void set_px(uint8_t mod_fb[8], int col, int row) {
     if (col >= 0 && col < 8 && row >= 0 && row < 8) {
         mod_fb[row] |= (uint8_t)(0x80u >> col);
     }
 }
 
+// Renders a 7x8 thick clock digit sliding vertically upward (step 0 = settled, 1..7 = moving)
 static void draw_digit_slide(uint8_t mod_fb[8], int start_col,
                              int8_t old_d, int8_t new_d, uint8_t step) {
     const uint8_t *old_cols = (old_d >= 0) ? font_bold7x8_digit((uint8_t)old_d) : NULL;
@@ -96,16 +98,19 @@ static void draw_digit_slide(uint8_t mod_fb[8], int start_col,
     }
 }
 
-static uint8_t compute_usb_brightness(const shared_state_t *st) {
-    if (st->settings.brightness > 0) {
-        return st->settings.brightness;
+static uint8_t compute_usb_brightness(const shared_state_t *state) {
+    // Fixed brightness override from user settings (1..15)
+    if (state->settings.brightness > 0) {
+        return state->settings.brightness;
     }
-    if (st->hour >= 23 || st->hour < 6 || (st->hour == 6 && st->min < 30)) {
-        return 0x01;
-    }
-    return 0x06;
+    // AUTO mode: dim during configured night window, brighter during daytime
+    bool is_night = (state->hour >= APP_NIGHT_START_HOUR) ||
+                    (state->hour < APP_NIGHT_END_HOUR) ||
+                    (state->hour == APP_NIGHT_END_HOUR && state->min < APP_NIGHT_END_MIN);
+    return is_night ? APP_AUTO_BRT_NIGHT : APP_AUTO_BRT_DAY;
 }
 
+// Polls ADC0/ADC2 with 3-sample debounce, deadband hold, and hold-to-repeat on UP/DOWN/AUTO
 static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held) {
     static ui_btn_t stable = BTN_NONE, cand = BTN_NONE;
     static uint8_t cnt = 0;
@@ -134,7 +139,7 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held) 
             if (++cnt >= 3) {
                 stable = raw_btn;
                 cnt = 0;
-                next_rep_ms = now_ms + 450u;
+                next_rep_ms = now_ms + APP_KEY_REPEAT_DELAY_MS;
                 evt = stable;
             }
         } else {
@@ -145,7 +150,7 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held) 
         cnt = 0;
         if ((stable == BTN_UP || stable == BTN_DOWN || stable == BTN_AUTO) &&
             (int32_t)(now_ms - next_rep_ms) >= 0) {
-            next_rep_ms = now_ms + ((stable == BTN_AUTO) ? 150u : 110u);
+            next_rep_ms = now_ms + ((stable == BTN_AUTO) ? APP_AUTO_REPEAT_RATE_MS : APP_KEY_REPEAT_RATE_MS);
             *is_repeat = true;
             evt = stable;
         }
@@ -154,6 +159,7 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held) 
     return evt;
 }
 
+// Sends a spinlock-protected command from Core 1 (UI) to Core 0 (supervisor/I2C/buzzer)
 static void send_cmd(shared_state_t *shared, spin_lock_t *lock,
                      core_cmd_type_t cmd, uint8_t p1, uint8_t p2, uint8_t p3,
                      const clock_settings_t *cfg) {
@@ -333,30 +339,30 @@ static void draw_or_scroll(const char *str, uint32_t now_ms) {
         return;
     }
 
-    // Brief lead-in pause (450 ms) -> smooth scroll (55 ms/px) -> end pause (700 ms)
-    uint32_t elapsed = now_ms - s_start_ms;
-    uint32_t scroll_ms = (uint32_t)max_off * 55u;
-    uint32_t cycle_ms = 450u + scroll_ms + 700u;
-    uint32_t t = elapsed % cycle_ms;
-    int x_off = 0;
-    if (t >= 450u && t < 450u + scroll_ms) {
-        x_off = (int)((t - 450u) / 55u);
-    } else if (t >= 450u + scroll_ms) {
-        x_off = max_off;
+    // Brief lead-in pause -> smooth scroll -> end pause
+    uint32_t elapsed_ms = now_ms - s_start_ms;
+    uint32_t scroll_duration_ms = (uint32_t)max_off * APP_SCROLL_PX_MS;
+    uint32_t cycle_duration_ms = APP_SCROLL_LEAD_MS + scroll_duration_ms + APP_SCROLL_TAIL_MS;
+    uint32_t phase_ms = elapsed_ms % cycle_duration_ms;
+    int pixel_offset_x = 0;
+    if (phase_ms >= APP_SCROLL_LEAD_MS && phase_ms < APP_SCROLL_LEAD_MS + scroll_duration_ms) {
+        pixel_offset_x = (int)((phase_ms - APP_SCROLL_LEAD_MS) / APP_SCROLL_PX_MS);
+    } else if (phase_ms >= APP_SCROLL_LEAD_MS + scroll_duration_ms) {
+        pixel_offset_x = max_off;
     }
 
-    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
-    for (int sx = 0; sx < 40; sx++) {
-        int mx = x_off + sx;
-        if (mx < 0 || mx >= len * 6) continue;
-        int ci = mx / 6;
-        int col = mx % 6;
-        uint8_t col_bits = (col < 5) ? font5x7_get_cols(str[ci])[col] : 0x00;
-        for (int y = 0; y < 7; y++) {
-            if (col_bits & (1u << y)) set_px(fb[sx / 8], sx % 8, y);
+    uint8_t framebuffer[MAX7219_NUM_MODULES][8] = {0};
+    for (int screen_x = 0; screen_x < 40; screen_x++) {
+        int text_x = pixel_offset_x + screen_x;
+        if (text_x < 0 || text_x >= len * 6) continue;
+        int char_index = text_x / 6;
+        int col_index = text_x % 6;
+        uint8_t col_bits = (col_index < 5) ? font5x7_get_cols(str[char_index])[col_index] : 0x00;
+        for (int row = 0; row < 7; row++) {
+            if (col_bits & (1u << row)) set_px(framebuffer[screen_x / 8], screen_x % 8, row);
         }
     }
-    max7219_flush(fb);
+    max7219_flush(framebuffer);
 }
 
 static game_btn_t map_game_btn(ui_btn_t b) {
@@ -522,9 +528,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     pwr_stop_start_ms = now_ms;
                 }
                 if ((uint32_t)(now_ms - pwr_stop_start_ms) >= ALARM_STOP_HOLD_MS) {
-                    send_cmd(shared, lock, CORE_CMD_STOP_ALARM, 0, 0, 0, NULL);
+                send_cmd(shared, lock, CORE_CMD_STOP_ALARM, 0, 0, 0, NULL);
                     pwr_stopping = false;
-                    off_hud_until_ms = now_ms + 2200u;
+                    off_hud_until_ms = now_ms + APP_ALARM_OFF_HUD_MS;
                 }
                 btn = BTN_NONE;
             } else {
@@ -591,8 +597,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         ed_cfg.brightness = b;
                         brt_dirty = true;
                         saved_hud_until_ms = 0;
-                        brt_hud_until_ms = now_ms + 900u;
-                        brt_save_at_ms   = now_ms + 800u;
+                        brt_hud_until_ms = now_ms + APP_BRT_HUD_MS;
+                        brt_save_at_ms   = now_ms + APP_BRT_SAVE_DELAY_MS;
                         max7219_set_intensity(b);
                     } else if (btn == BTN_POWER && st.usb_present) {
                         user_sleep = !user_sleep;
@@ -867,11 +873,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 if (pwr_stopping) {
                     render_power_stop_bar(now_ms - pwr_stop_start_ms);
                 } else if (off_hud_until_ms != 0 && (int32_t)(off_hud_until_ms - now_ms) > 0) {
-                    draw_or_scroll("ALARM OFF", now_ms);
+                    draw_or_scroll(STR_ALARM_OFF, now_ms);
                 } else if (snooze_hud_until_ms != 0 && (int32_t)(snooze_hud_until_ms - now_ms) > 0) {
                     render_snooze_anim(now_ms);
                 } else if (saved_hud_until_ms != 0 && (int32_t)(saved_hud_until_ms - now_ms) > 0) {
-                    max7219_draw_text("SAVED");
+                    max7219_draw_text(STR_SAVED);
                 } else if (brt_hud_until_ms != 0 && (int32_t)(brt_hud_until_ms - now_ms) > 0) {
                     if ((int32_t)(now_ms - next_b_slide_ms) >= 0) {
                         uint8_t dly = 45;
@@ -911,7 +917,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 uint32_t s = (tmr_rem_ms + 999u) / 1000u;
                 snprintf(line, sizeof(line), "%02lu:%02lu",
                          (unsigned long)(s / 60u), (unsigned long)(s % 60u));
-                max7219_draw_text(tmr_done ? "DONE!!" : line);
+                max7219_draw_text(tmr_done ? STR_TIMER_DONE : line);
             } else if (screen == VIEW_STOPWATCH) {
                 uint32_t s = sw_elap_ms / 1000u;
                 snprintf(line, sizeof(line), "%02lu:%02lu",
@@ -921,7 +927,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 uint32_t phase = (now_ms / 2200u) % 4u;
                 if (phase == 0) { snprintf(line, sizeof(line), "%02u/%02u/20%02u", st.date, st.month, st.year); draw_or_scroll(line, now_ms); }
                 else if (phase == 1) { snprintf(line, sizeof(line), "TEMP %02dC", (int)st.temp_c); draw_or_scroll(line, now_ms); }
-                else if (phase == 2) draw_or_scroll(st.usb_present ? "USB POWER" : "BATTERY", now_ms);
+                else if (phase == 2) draw_or_scroll(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
                 else { snprintf(line, sizeof(line), "HIGH %03u", st.settings.snake_hi); draw_or_scroll(line, now_ms); }
             } else if (screen == VIEW_TOP_MENU) {
                 draw_or_scroll(TOP_MENU[top_idx], now_ms);
@@ -945,17 +951,17 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 uint8_t en = (screen == VIEW_EDIT_AL1) ? ed_cfg.al1_en : ed_cfg.al2_en;
                 uint8_t ah = (screen == VIEW_EDIT_AL1) ? ed_cfg.al1_hour : ed_cfg.al2_hour;
                 uint8_t am = (screen == VIEW_EDIT_AL1) ? ed_cfg.al1_min : ed_cfg.al2_min;
-                if (edit_field == 0) draw_or_scroll(en ? "ALARM ON" : "ALARM OFF", now_ms);
+                if (edit_field == 0) draw_or_scroll(en ? STR_ALARM_ON : STR_ALARM_OFF, now_ms);
                 else { snprintf(line, sizeof(line), "AT %02u:%02u", ah, am); draw_or_scroll(line, now_ms); }
             } else if (screen == VIEW_EDIT_CHIME) {
-                draw_or_scroll(ed_cfg.chime_en ? "CHIME ON" : "CHIME OFF", now_ms);
+                draw_or_scroll(ed_cfg.chime_en ? STR_CHIME_ON : STR_CHIME_OFF, now_ms);
             } else if (screen == VIEW_EDIT_FMT) {
-                draw_or_scroll(ed_cfg.fmt_24h ? "24 HOUR" : "12 HOUR", now_ms);
+                draw_or_scroll(ed_cfg.fmt_24h ? STR_FMT_24H : STR_FMT_12H, now_ms);
             } else if (screen == VIEW_EDIT_BRT) {
-                if (ed_cfg.brightness == 0) draw_or_scroll("AUTO BRIGHT", now_ms);
+                if (ed_cfg.brightness == 0) draw_or_scroll(STR_AUTO_BRIGHT, now_ms);
                 else { snprintf(line, sizeof(line), "BRIGHT %02u", ed_cfg.brightness); draw_or_scroll(line, now_ms); }
             } else if (screen == VIEW_EDIT_SND) {
-                draw_or_scroll(ed_cfg.sound_en ? "SOUND ON" : "SOUND OFF", now_ms);
+                draw_or_scroll(ed_cfg.sound_en ? STR_SOUND_ON : STR_SOUND_OFF, now_ms);
             }
         }
 
