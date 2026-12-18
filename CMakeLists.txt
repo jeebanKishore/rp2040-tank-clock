@@ -71,3 +71,18 @@ target_link_libraries(max_display_test
 pico_enable_stdio_usb(max_display_test 1)
 pico_enable_stdio_uart(max_display_test 0)
 pico_add_extra_outputs(max_display_test)
+
+# Standalone DS3231 + AT24C32 EEPROM from-scratch test
+add_executable(rtc_eeprom_test
+    src/rtc_eeprom_test.c
+)
+target_include_directories(rtc_eeprom_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/include
+)
+target_link_libraries(rtc_eeprom_test
+    pico_stdlib
+    hardware_i2c
+)
+pico_enable_stdio_usb(rtc_eeprom_test 1)
+pico_enable_stdio_uart(rtc_eeprom_test 0)
+pico_add_extra_outputs(rtc_eeprom_test)
