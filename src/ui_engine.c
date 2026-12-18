@@ -1020,7 +1020,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                              dow_str, st.date, mon_str, st.year);
                     draw_or_scroll(line, now_ms);
                 } else if (cycle < 13500u) {
-                    snprintf(line, sizeof(line), "TEMP %02dC", (int)st.temp_c);
+                    int temp_whole = (int)st.temp_c;
+                    int temp_tenth = (int)((st.temp_c - (float)temp_whole) * 10.0f);
+                    if (temp_tenth < 0) temp_tenth = -temp_tenth;
+                    snprintf(line, sizeof(line), "TEMP %02d.%dC", temp_whole, temp_tenth);
                     draw_or_scroll(line, now_ms);
                 } else if (cycle < 17000u) {
                     draw_or_scroll(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
