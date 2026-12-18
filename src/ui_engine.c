@@ -511,8 +511,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     break;
 
                 case VIEW_PLAY_SHOW:
-                    if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_SUB_SHOW;
-                    else if (btn == BTN_DOWN) {
+                    if (btn == BTN_POWER || btn == BTN_MENU) {
+                        max7219_set_intensity(compute_usb_brightness(&st));
+                        screen = VIEW_SUB_SHOW;
+                    } else if (btn == BTN_DOWN) {
                         active_show = (show_id_t)((active_show + 1) % SHOW_COUNT);
                         ambient_shows_start(active_show, now_ms);
                     } else if (btn == BTN_UP) {
@@ -597,8 +599,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             }
         }
 
-        // Periodic MAX7219 register refresh (10s)
-        if ((int32_t)(now_ms - next_emi_ms) >= 0) {
+        // Periodic MAX7219 register refresh (10s, skip during active show breathing)
+        if (screen != VIEW_PLAY_SHOW && (int32_t)(now_ms - next_emi_ms) >= 0) {
             uint8_t brt = st.usb_present ? compute_usb_brightness(&st) : 0x00;
             max7219_refresh_registers(brt, disp_sleep);
             next_emi_ms = now_ms + EMI_REFRESH_MS;
@@ -731,6 +733,6 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             }
         }
 
-        sleep_ms(disp_sleep ? 60 : 20);
+        sleep_ms(disp_sleep ? 60 : ((screen == VIEW_PLAY_SHOW || screen == VIEW_PLAY_GAME) ? 14 : 20));
     }
 }
