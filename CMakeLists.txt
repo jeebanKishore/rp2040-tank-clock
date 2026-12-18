@@ -169,3 +169,24 @@ target_link_libraries(hw_selftest
 pico_enable_stdio_usb(hw_selftest 1)
 pico_enable_stdio_uart(hw_selftest 0)
 pico_add_extra_outputs(hw_selftest)
+
+# Silent 7x8 thick-font live clock layout preview
+add_executable(clock_preview_test
+    src/clock_preview_test.c
+    src/font_bold7x8.c
+    src/font_5x7.c
+    src/max7219.c
+    src/ds3231.c
+    src/power_mgr.c
+)
+target_include_directories(clock_preview_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/include
+)
+target_link_libraries(clock_preview_test
+    pico_stdlib
+    hardware_spi
+    hardware_i2c
+)
+pico_enable_stdio_usb(clock_preview_test 1)
+pico_enable_stdio_uart(clock_preview_test 0)
+pico_add_extra_outputs(clock_preview_test)
