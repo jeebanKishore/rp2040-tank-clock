@@ -257,16 +257,31 @@ int main(void) {
                 break;
         }
 
-        // Active alarm buzzer pattern (double-beep every 1s, 3-min auto-stop)
+        // Progressive 4-stage alarm ramp (gentle -> moderate -> firm -> urgent, 3-min max)
         if (al_ring != 0) {
-            if ((uint32_t)(now_ms - alarm_start_ms) >= ALARM_MAX_DUR_MS) {
+            uint32_t elapsed = (uint32_t)(now_ms - alarm_start_ms);
+            if (elapsed >= ALARM_MAX_DUR_MS) {
                 irq = spin_lock_blocking(g_lock);
                 g_shared.alarm_ringing = 0;
                 spin_unlock(g_lock, irq);
                 gpio_put(PIN_BUZZER, 0);
             } else {
-                uint32_t phase = (now_ms - alarm_start_ms) % 1000u;
-                bool buzz_on = (phase < 100u) || (phase >= 200u && phase < 300u);
+                bool buzz_on = false;
+                if (elapsed < 20000u) {
+                    // Stage 1: gentle short blip every 2.0 s
+                    buzz_on = (elapsed % 2000u) < 40u;
+                } else if (elapsed < 45000u) {
+                    // Stage 2: moderate double-beep every 1.2 s
+                    uint32_t p = elapsed % 1200u;
+                    buzz_on = (p < 75u) || (p >= 165u && p < 240u);
+                } else if (elapsed < 90000u) {
+                    // Stage 3: firm triple-beep every 0.9 s
+                    uint32_t p = elapsed % 900u;
+                    buzz_on = (p < 100u) || (p >= 180u && p < 280u) || (p >= 360u && p < 460u);
+                } else {
+                    // Stage 4: urgent rapid pulsing
+                    buzz_on = (elapsed % 200u) < 120u;
+                }
                 gpio_put(PIN_BUZZER, buzz_on ? 1 : 0);
             }
         }
