@@ -20,7 +20,7 @@
 #define PIN_MAX7219_MOSI        3
 #define PIN_MAX7219_CS          5
 #define MAX7219_SPI_PORT        spi0
-#define MAX7219_SPI_BAUD_HZ     (1000 * 1000)   // Conservative 1 MHz for bring-up
+#define MAX7219_SPI_BAUD_HZ     (5000 * 1000)   // 5 MHz SPI clock for MAX7219 chain
 #define MAX7219_NUM_MODULES     5
 #define MAX7219_BRINGUP_INTENS  0x01            // Low brightness (0x00..0x0F) safe for USB-C
 #define MAX7219_ROTATION        0               // 0=0, 1=90, 2=180, 3=270 deg CW
