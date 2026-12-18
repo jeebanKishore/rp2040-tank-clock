@@ -453,13 +453,21 @@ static void draw_or_scroll(const char *str, uint32_t now_ms) {
     int max_off = total_w - 40;
     uint32_t elapsed_ms = now_ms - s_start_ms;
     uint32_t scroll_duration_ms = (uint32_t)max_off * APP_SCROLL_PX_MS;
-    uint32_t cycle_duration_ms = APP_SCROLL_LEAD_MS + scroll_duration_ms + APP_SCROLL_TAIL_MS;
+    // Ping-pong (classic Nokia): pause -> scroll left -> pause -> scroll right
+    uint32_t cycle_duration_ms = APP_SCROLL_LEAD_MS + scroll_duration_ms +
+                                 APP_SCROLL_TAIL_MS + scroll_duration_ms;
     uint32_t phase_ms = elapsed_ms % cycle_duration_ms;
     int pixel_offset_x = 0;
-    if (phase_ms >= APP_SCROLL_LEAD_MS && phase_ms < APP_SCROLL_LEAD_MS + scroll_duration_ms) {
+    if (phase_ms < APP_SCROLL_LEAD_MS) {
+        pixel_offset_x = 0;
+    } else if (phase_ms < APP_SCROLL_LEAD_MS + scroll_duration_ms) {
         pixel_offset_x = (int)((phase_ms - APP_SCROLL_LEAD_MS) / APP_SCROLL_PX_MS);
-    } else if (phase_ms >= APP_SCROLL_LEAD_MS + scroll_duration_ms) {
+    } else if (phase_ms < APP_SCROLL_LEAD_MS + scroll_duration_ms + APP_SCROLL_TAIL_MS) {
         pixel_offset_x = max_off;
+    } else {
+        uint32_t back_ms = phase_ms - (APP_SCROLL_LEAD_MS + scroll_duration_ms + APP_SCROLL_TAIL_MS);
+        int back_px = (int)(back_ms / APP_SCROLL_PX_MS);
+        pixel_offset_x = (back_px >= max_off) ? 0 : (max_off - back_px);
     }
 
     uint8_t framebuffer[MAX7219_NUM_MODULES][8] = {0};
