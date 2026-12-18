@@ -44,9 +44,9 @@
 #define PIN_USB_SENSE           22              // Inverted: 0 = USB_PRESENT, 1 = USB_ABSENT
 #define PIN_RTC_SQW_INT         23              // Active-LOW open-drain DS3231 SQW/INT
 
-// Keypad ADC (Samsung 6-key resistor ladder)
-#define PIN_KEY1_ADC            26              // ADC0: MENU / DOWN / UP
-#define PIN_KEY2_ADC            28              // ADC2: POWER / AUTO / ENTER (v2)
+// Keypad ADC (Samsung 6-key resistor ladder — verified v2 mapping)
+#define PIN_KEY1_ADC            26              // ADC0: MENU / AUTO / DOWN
+#define PIN_KEY2_ADC            28              // ADC2: POWER / UP / INPUT
 #define KEY1_ADC_CH             0
 #define KEY2_ADC_CH             2
 

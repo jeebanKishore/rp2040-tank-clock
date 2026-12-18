@@ -33,6 +33,15 @@ static bool alarm_day_matches(uint8_t mode, uint8_t dow) {
     return true;                                  // DAILY or ONCE
 }
 
+static uint8_t calc_dow_ds3231(uint16_t y, uint8_t m, uint8_t d) {
+    // Sakamoto algorithm -> DS3231 DOW: 1=Sun, 2=Mon .. 7=Sat
+    static const uint8_t t[12] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+    if (m < 1 || m > 12) return 1;
+    if (m < 3) y--;
+    uint8_t dow0 = (uint8_t)((y + y / 4u - y / 100u + y / 400u + t[m - 1] + d) % 7u);
+    return (uint8_t)(dow0 + 1u);
+}
+
 static void add_minutes(uint8_t h, uint8_t m, uint8_t add, uint8_t *oh, uint8_t *om) {
     uint16_t tot = (uint16_t)h * 60u + (uint16_t)m + add;
     tot %= (24u * 60u);
@@ -57,16 +66,16 @@ int main(void) {
         rtc_i2c_recover();
         (void)ds3231_read_state(&rtc);
     }
-    g_shared.sec    = rtc.sec;
-    g_shared.min    = rtc.min;
-    g_shared.hour   = rtc.hour;
-    g_shared.day    = rtc.day;
-    g_shared.date   = rtc.date;
-    g_shared.month  = rtc.month;
-    g_shared.year   = rtc.year;
-    g_shared.temp_c = rtc.temp_c;
-    g_shared.rtc_osf = rtc.osf;
-    g_shared.rtc_ok  = (rtc.month >= 1 && rtc.month <= 12);
+    g_shared.sec       = rtc.sec;
+    g_shared.min       = rtc.min;
+    g_shared.hour      = rtc.hour;
+    g_shared.day       = rtc.day;
+    g_shared.date      = rtc.date;
+    g_shared.month     = rtc.month;
+    g_shared.year      = rtc.year;
+    g_shared.temp_c_q2 = rtc.temp_c_q2;
+    g_shared.rtc_osf   = rtc.osf;
+    g_shared.rtc_ok    = (rtc.month >= 1 && rtc.month <= 12);
 
     printf("[POST] WD=%u | RTC=%u OSF=%u | USB=%u | ENG=%u\n",
            watchdog_caused_reboot() ? 1u : 0u,
@@ -80,7 +89,7 @@ int main(void) {
     g_lock = spin_lock_init((uint)lock_num);
     multicore_launch_core1(core1_entry);
 
-    // 4. Enable hardware watchdog (fed only when Core 1 heartbeat advances)
+    // 4. Enable hardware watchdog (fed only when Core 1 heartbeat advances or bus yielded)
     watchdog_enable(WATCHDOG_TIMEOUT_MS, true);
 
     uint32_t last_c1_hb = 0;
@@ -98,10 +107,41 @@ int main(void) {
     uint8_t last_chime_hr = 0xFF;
     bool snooze_active = false;
     uint8_t snooze_h = 0, snooze_m = 0;
+    uint8_t snooze_alarm_id = 0;
     uint32_t alarm_start_ms = 0;
+
+    // M1.1: Arm IP5306 keep-alive immediately if booting or WD-resetting on battery
+    uint32_t boot_ms = to_ms_since_boot(get_absolute_time());
+    if (!stable_usb) {
+        gpio_put(PIN_IP5306_KEY, 1);
+        gp7_off_ms = boot_ms + IP5306_KEY_PULSE_MS;
+        next_keepalive_ms = boot_ms + IP5306_KEEPALIVE_MS;
+    }
 
     while (true) {
         uint32_t now_ms = to_ms_since_boot(get_absolute_time());
+
+        // M1.2: Core 0 bus-yield handshake during Core 1's hw_selftest_run()
+        uint32_t irq = spin_lock_blocking(g_lock);
+        bool req_yield = g_shared.core1_req_bus_yield;
+        spin_unlock(g_lock, irq);
+
+        if (req_yield) {
+            gpio_put(PIN_IP5306_KEY, 0);
+            gpio_put(PIN_BUZZER, 0);
+            gp7_off_ms = 0;
+            buz_off_ms = 0;
+            irq = spin_lock_blocking(g_lock);
+            g_shared.core0_bus_yielded = true;
+            spin_unlock(g_lock, irq);
+            watchdog_update();
+            sleep_ms(20);
+            continue;
+        } else {
+            irq = spin_lock_blocking(g_lock);
+            g_shared.core0_bus_yielded = false;
+            spin_unlock(g_lock, irq);
+        }
 
         // Non-blocking pulse off timers (GP7 & GP8)
         if (gp7_off_ms != 0 && (int32_t)(now_ms - gp7_off_ms) >= 0) {
@@ -119,12 +159,11 @@ int main(void) {
             if (cur_usb == cand_usb && ++usb_cnt >= 3) {
                 stable_usb = cur_usb;
                 usb_cnt = 0;
-                uint32_t irq = spin_lock_blocking(g_lock);
+                irq = spin_lock_blocking(g_lock);
                 g_shared.usb_present = stable_usb;
                 spin_unlock(g_lock, irq);
 
                 if (!stable_usb) {
-                    // Transitioned to battery: fire 100 ms IP5306 wake/keep-alive pulse
                     gpio_put(PIN_IP5306_KEY, 1);
                     gp7_off_ms = now_ms + IP5306_KEY_PULSE_MS;
                     next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
@@ -152,21 +191,32 @@ int main(void) {
             next_rtc_ms = now_ms + 200u;
             if (ds3231_read_state(&rtc)) {
                 i2c_err_cnt = 0;
-                uint32_t irq = spin_lock_blocking(g_lock);
-                g_shared.sec     = rtc.sec;
-                g_shared.min     = rtc.min;
-                g_shared.hour    = rtc.hour;
-                g_shared.day     = rtc.day;
-                g_shared.date    = rtc.date;
-                g_shared.month   = rtc.month;
-                g_shared.year    = rtc.year;
-                g_shared.temp_c  = rtc.temp_c;
-                g_shared.rtc_osf = rtc.osf;
-                g_shared.rtc_ok  = true;
-
-                // Check Alarms & Snooze on minute boundary
                 bool save_once_disable = false;
                 clock_settings_t once_cfg;
+
+                irq = spin_lock_blocking(g_lock);
+                g_shared.sec       = rtc.sec;
+                g_shared.min       = rtc.min;
+                g_shared.hour      = rtc.hour;
+                g_shared.day       = rtc.day;
+                g_shared.date      = rtc.date;
+                g_shared.month     = rtc.month;
+                g_shared.year      = rtc.year;
+                g_shared.temp_c_q2 = rtc.temp_c_q2;
+                g_shared.rtc_osf   = rtc.osf;
+                g_shared.rtc_ok    = true;
+
+                // Update snooze remaining minutes
+                if (snooze_active) {
+                    int32_t cur_m = (int32_t)rtc.hour * 60 + rtc.min;
+                    int32_t snz_m = (int32_t)snooze_h * 60 + snooze_m;
+                    int32_t diff  = (snz_m - cur_m + 1440) % 1440;
+                    g_shared.snooze_rem_min = (uint8_t)((diff > 60) ? 0 : diff);
+                } else {
+                    g_shared.snooze_rem_min = 0;
+                }
+
+                // Check Alarms & Snooze on minute boundary
                 if (rtc.min != last_trig_min && rtc.sec < 2) {
                     last_trig_min = rtc.min;
                     if (g_shared.settings.al1_en &&
@@ -176,6 +226,9 @@ int main(void) {
                         g_shared.alarm_ringing = 1;
                         alarm_start_ms = now_ms;
                         snooze_active = false;
+                        snooze_alarm_id = 0;
+                        g_shared.snooze_alarm_id = 0;
+                        g_shared.snooze_rem_min = 0;
                         if (g_shared.settings.al1_mode == 3) {
                             g_shared.settings.al1_en = 0;
                             once_cfg = g_shared.settings;
@@ -188,6 +241,9 @@ int main(void) {
                         g_shared.alarm_ringing = 2;
                         alarm_start_ms = now_ms;
                         snooze_active = false;
+                        snooze_alarm_id = 0;
+                        g_shared.snooze_alarm_id = 0;
+                        g_shared.snooze_rem_min = 0;
                         if (g_shared.settings.al2_mode == 3) {
                             g_shared.settings.al2_en = 0;
                             once_cfg = g_shared.settings;
@@ -195,13 +251,16 @@ int main(void) {
                         }
                     } else if (snooze_active &&
                                rtc.hour == snooze_h && rtc.min == snooze_m) {
-                        g_shared.alarm_ringing = 1;
+                        g_shared.alarm_ringing = snooze_alarm_id ? snooze_alarm_id : 1u;
                         alarm_start_ms = now_ms;
                         snooze_active = false;
+                        snooze_alarm_id = 0;
+                        g_shared.snooze_alarm_id = 0;
+                        g_shared.snooze_rem_min = 0;
                     }
                 }
 
-                // Daytime hourly chime (07:00..22:00, USB present, chime enabled)
+                // Daytime hourly chime
                 if (g_shared.settings.chime_en && stable_usb &&
                     rtc.min == 0 && rtc.sec < 2 && rtc.hour != last_chime_hr &&
                     rtc.hour >= APP_CHIME_START_HOUR && rtc.hour <= APP_CHIME_END_HOUR &&
@@ -211,6 +270,7 @@ int main(void) {
                     buz_off_ms = now_ms + APP_CHIME_CHIRP_MS;
                 }
                 spin_unlock(g_lock, irq);
+
                 if (save_once_disable) {
                     (void)settings_save_eeprom(&once_cfg);
                 }
@@ -222,57 +282,77 @@ int main(void) {
             }
         }
 
-        // Process Core 1 commands & check heartbeat
-        uint32_t irq = spin_lock_blocking(g_lock);
-        core_cmd_type_t cmd = g_shared.cmd;
-        uint8_t p1 = g_shared.cmd_p1;
-        uint8_t p2 = g_shared.cmd_p2;
-        uint8_t p3 = g_shared.cmd_p3;
-        clock_settings_t cmd_cfg = g_shared.cmd_settings;
-        g_shared.cmd = CORE_CMD_NONE;
+        // M1.4: Drain all queued commands from Core 1 ring buffer
+        while (true) {
+            core_cmd_msg_t msg = {0};
+            bool has_cmd = false;
+            irq = spin_lock_blocking(g_lock);
+            if (g_shared.cmd_head != g_shared.cmd_tail) {
+                msg = g_shared.cmd_q[g_shared.cmd_tail];
+                g_shared.cmd_tail = (uint8_t)((g_shared.cmd_tail + 1u) % CORE_CMD_QUEUE_SIZE);
+                has_cmd = true;
+            }
+            spin_unlock(g_lock, irq);
+            if (!has_cmd) break;
+
+            switch (msg.cmd) {
+                case CORE_CMD_SET_TIME:
+                    (void)ds3231_set_time(msg.p1, msg.p2, 0);
+                    break;
+                case CORE_CMD_SET_DATE: {
+                    uint8_t dow = calc_dow_ds3231((uint16_t)(2000u + msg.p1), msg.p2, msg.p3);
+                    (void)ds3231_set_date(msg.p1, msg.p2, msg.p3, dow);
+                    break;
+                }
+                case CORE_CMD_SAVE_SETTINGS:
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.settings = msg.settings;
+                    spin_unlock(g_lock, irq);
+                    (void)settings_save_eeprom(&msg.settings);
+                    break;
+                case CORE_CMD_STOP_ALARM:
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.alarm_ringing = 0;
+                    g_shared.snooze_alarm_id = 0;
+                    g_shared.snooze_rem_min = 0;
+                    spin_unlock(g_lock, irq);
+                    snooze_active = false;
+                    snooze_alarm_id = 0;
+                    gpio_put(PIN_BUZZER, 0);
+                    buz_off_ms = 0;
+                    break;
+                case CORE_CMD_SNOOZE_ALARM:
+                    irq = spin_lock_blocking(g_lock);
+                    snooze_alarm_id = g_shared.alarm_ringing ? g_shared.alarm_ringing : 1u;
+                    g_shared.alarm_ringing = 0;
+                    g_shared.snooze_alarm_id = snooze_alarm_id;
+                    g_shared.snooze_rem_min = SNOOZE_MIN;
+                    add_minutes(g_shared.hour, g_shared.min, SNOOZE_MIN, &snooze_h, &snooze_m);
+                    spin_unlock(g_lock, irq);
+                    snooze_active = true;
+                    gpio_put(PIN_BUZZER, 0);
+                    buz_off_ms = 0;
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        // Consume dedicated audio cue slot (M1.4)
+        irq = spin_lock_blocking(g_lock);
+        audio_cue_t cue = g_shared.pending_cue;
+        g_shared.pending_cue = AUDIO_CUE_NONE;
         uint32_t c1_hb = g_shared.core1_heartbeat;
-        bool pause_wd = g_shared.core1_pause_wd;
         uint8_t al_ring = g_shared.alarm_ringing;
         spin_unlock(g_lock, irq);
 
-        switch (cmd) {
-            case CORE_CMD_SET_TIME:
-                (void)ds3231_set_time(p1, p2, 0);
-                break;
-            case CORE_CMD_SET_DATE:
-                (void)ds3231_set_date(p1, p2, p3, 1);
-                break;
-            case CORE_CMD_SAVE_SETTINGS:
-                irq = spin_lock_blocking(g_lock);
-                g_shared.settings = cmd_cfg;
-                spin_unlock(g_lock, irq);
-                (void)settings_save_eeprom(&cmd_cfg);
-                break;
-            case CORE_CMD_STOP_ALARM:
-                irq = spin_lock_blocking(g_lock);
-                g_shared.alarm_ringing = 0;
-                spin_unlock(g_lock, irq);
-                snooze_active = false;
-                gpio_put(PIN_BUZZER, 0);
-                buz_off_ms = 0;
-                break;
-            case CORE_CMD_SNOOZE_ALARM:
-                irq = spin_lock_blocking(g_lock);
-                g_shared.alarm_ringing = 0;
-                add_minutes(g_shared.hour, g_shared.min, SNOOZE_MIN, &snooze_h, &snooze_m);
-                spin_unlock(g_lock, irq);
-                snooze_active = true;
-                gpio_put(PIN_BUZZER, 0);
-                buz_off_ms = 0;
-                break;
-            case CORE_CMD_KEY_CHIRP:
-                if (al_ring == 0 && buz_off_ms == 0) {
-                    gpio_put(PIN_BUZZER, 1);
-                    buz_off_ms = now_ms + APP_KEY_CHIRP_MS;
-                }
-                break;
-            default:
-                break;
+        if (cue != AUDIO_CUE_NONE && al_ring == 0 && buz_off_ms == 0) {
+            uint32_t dur = (cue == AUDIO_CUE_BACK) ? 16u :
+                           (cue == AUDIO_CUE_CONFIRM) ? 25u :
+                           (cue == AUDIO_CUE_CHIME) ? APP_CHIME_CHIRP_MS :
+                           (cue == AUDIO_CUE_TIMER_DONE) ? 60u : APP_KEY_CHIRP_MS;
+            gpio_put(PIN_BUZZER, 1);
+            buz_off_ms = now_ms + dur;
         }
 
         // Progressive 4-stage alarm ramp (gentle -> moderate -> firm -> urgent, 3-min max)
@@ -286,26 +366,22 @@ int main(void) {
             } else {
                 bool buzz_on = false;
                 if (elapsed < APP_ALARM_STAGE1_END_MS) {
-                    // Stage 1: gentle short blip every 2.0 s
                     buzz_on = (elapsed % 2000u) < 40u;
                 } else if (elapsed < APP_ALARM_STAGE2_END_MS) {
-                    // Stage 2: moderate double-beep every 1.2 s
                     uint32_t p = elapsed % 1200u;
                     buzz_on = (p < 75u) || (p >= 165u && p < 240u);
                 } else if (elapsed < APP_ALARM_STAGE3_END_MS) {
-                    // Stage 3: firm triple-beep every 0.9 s
                     uint32_t p = elapsed % 900u;
                     buzz_on = (p < 100u) || (p >= 180u && p < 280u) || (p >= 360u && p < 460u);
                 } else {
-                    // Stage 4: urgent rapid pulsing
                     buzz_on = (elapsed % 200u) < 120u;
                 }
                 gpio_put(PIN_BUZZER, buzz_on ? 1 : 0);
             }
         }
 
-        // Feed hardware watchdog only if Core 1 is alive (or paused in HW selftest)
-        if (pause_wd || c1_hb != last_c1_hb) {
+        // Feed hardware watchdog only if Core 1 is alive
+        if (c1_hb != last_c1_hb) {
             last_c1_hb = c1_hb;
             watchdog_update();
         }

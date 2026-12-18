@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define CORE_CMD_QUEUE_SIZE 8u
+
 typedef struct {
     uint8_t fmt_24h;        // 0 = 12H AM/PM (default), 1 = 24H
     uint8_t brightness;     // 0 = AUTO (night dim), 1..15 = fixed
@@ -26,35 +28,57 @@ typedef enum {
     CORE_CMD_SET_DATE,
     CORE_CMD_SAVE_SETTINGS,
     CORE_CMD_STOP_ALARM,
-    CORE_CMD_SNOOZE_ALARM,
-    CORE_CMD_KEY_CHIRP
+    CORE_CMD_SNOOZE_ALARM
 } core_cmd_type_t;
+
+typedef enum {
+    AUDIO_CUE_NONE = 0,
+    AUDIO_CUE_TICK,       // 8 ms detent click
+    AUDIO_CUE_CONFIRM,    // Double-tap save confirm
+    AUDIO_CUE_BACK,       // 16 ms soft back tap
+    AUDIO_CUE_CHIME,      // Twin-pip hourly chime
+    AUDIO_CUE_TIMER_DONE  // 1 Hz double-beep
+} audio_cue_t;
+
+typedef struct {
+    core_cmd_type_t  cmd;
+    uint8_t          p1;
+    uint8_t          p2;
+    uint8_t          p3;
+    clock_settings_t settings;
+} core_cmd_msg_t;
 
 typedef struct {
     // Core 0 -> Core 1
-    uint8_t sec;
-    uint8_t min;
-    uint8_t hour;           // 0..23
-    uint8_t day;            // 1..7
-    uint8_t date;           // 1..31
-    uint8_t month;          // 1..12
-    uint8_t year;           // 0..99
-    float   temp_c;
-    bool    rtc_ok;
-    bool    rtc_osf;
-    bool    usb_present;
-    uint8_t alarm_ringing;  // 0 = none, 1 = AL1, 2 = AL2
-    bool    boot_eng_mode;  // GP20 LOW at boot
+    uint8_t  sec;
+    uint8_t  min;
+    uint8_t  hour;              // 0..23
+    uint8_t  day;               // 1=Sun .. 7=Sat
+    uint8_t  date;              // 1..31
+    uint8_t  month;             // 1..12
+    uint8_t  year;              // 0..99
+    int16_t  temp_c_q2;         // Signed quarter-degrees C (value * 4)
+    bool     rtc_ok;
+    bool     rtc_osf;
+    bool     usb_present;
+    uint8_t  alarm_ringing;     // 0 = none, 1 = AL1, 2 = AL2
+    uint8_t  snooze_alarm_id;   // 0 = none, 1 = AL1, 2 = AL2
+    uint8_t  snooze_rem_min;    // Remaining snooze minutes
+    bool     boot_eng_mode;     // GP20 LOW at boot or remote TEST
+    uint32_t sqw_edge_ms;       // Timestamp of last GP23 1 Hz falling edge
+    bool     sqw_locked;        // True when locked to DS3231 1 Hz SQW
     clock_settings_t settings;
+
+    // Core 0 <-> Core 1 bus-yield handshake for hw_selftest_run()
+    volatile bool     core1_req_bus_yield; // Core 1 requests exclusive I2C0/GP7/GP8
+    volatile bool     core0_bus_yielded;   // Core 0 acknowledges bus is idle
 
     // Core 1 -> Core 0
     volatile uint32_t core1_heartbeat;
-    volatile bool     core1_pause_wd; // True during blocking HW self-test
-    core_cmd_type_t   cmd;
-    uint8_t           cmd_p1;
-    uint8_t           cmd_p2;
-    uint8_t           cmd_p3;
-    clock_settings_t  cmd_settings;
+    audio_cue_t       pending_cue;
+    core_cmd_msg_t    cmd_q[CORE_CMD_QUEUE_SIZE];
+    uint8_t           cmd_head;
+    uint8_t           cmd_tail;
 } shared_state_t;
 
 #endif // SHARED_STATE_H

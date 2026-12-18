@@ -131,7 +131,7 @@ bool ds3231_read_state(ds3231_state_t *out) {
     }
     int8_t msb = (int8_t)temp_buf[0];
     uint8_t frac = (temp_buf[1] >> 6) & 0x03u;
-    out->temp_c = (float)msb + ((float)frac * 0.25f);
+    out->temp_c_q2 = (int16_t)((int16_t)msb * 4 + (int16_t)frac);
 
     return true;
 }

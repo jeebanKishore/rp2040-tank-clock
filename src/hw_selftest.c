@@ -110,15 +110,17 @@ hw_selftest_report_t hw_selftest_run(void) {
             snprintf(buf, sizeof(buf), "%02u:%02u", rtc.min, rtc.sec);
             show_step(buf, 1000);
         }
-        int t_whole = (int)rtc.temp_c;
-        int t_frac = (int)((rtc.temp_c - (float)t_whole) * 10.0f);
-        if (t_frac < 0) t_frac = -t_frac;
-        snprintf(buf, sizeof(buf), "T:%02d.%d", t_whole, t_frac);
+        int16_t q2 = rtc.temp_c_q2;
+        bool neg = (q2 < 0);
+        int16_t abs_q2 = neg ? (int16_t)(-q2) : q2;
+        int t_whole = abs_q2 / 4;
+        int t_frac  = ((abs_q2 % 4) * 25 + 5) / 10;
+        snprintf(buf, sizeof(buf), "T:%s%02d.%d", neg ? "-" : "", t_whole, t_frac);
         show_step(buf, 1200);
         show_step(rtc.osf ? "OSF: 1" : "OSF: 0", 1200);
-        printf("[PASS] DS3231: 20%02u-%02u-%02u %02u:%02u:%02u | %.2fC | OSF=%u\n",
+        printf("[PASS] DS3231: 20%02u-%02u-%02u %02u:%02u:%02u | %s%d.%02dC | OSF=%u\n",
                rtc.year, rtc.month, rtc.date, rtc.hour, rtc.min, rtc.sec,
-               rtc.temp_c, rtc.osf ? 1u : 0u);
+               neg ? "-" : "", t_whole, (abs_q2 % 4) * 25, rtc.osf ? 1u : 0u);
     } else {
         printf("[FAIL] DS3231: No ACK\n");
         show_step("RTC ER", 1500);

@@ -31,6 +31,7 @@ static uint32_t g_next_tick_ms = 0;
 static int8_t sn_x[SNAKE_MAX], sn_y[SNAKE_MAX];
 static uint8_t sn_len;
 static int8_t sn_dx, sn_dy;
+static int8_t sn_last_dx, sn_last_dy;
 static int8_t food_x, food_y;
 
 // Jump state
@@ -67,6 +68,7 @@ void mini_games_start(game_id_t id, uint32_t seed) {
             sn_y[i] = 4;
         }
         sn_dx = 1; sn_dy = 0;
+        sn_last_dx = 1; sn_last_dy = 0;
         spawn_food();
     } else if (id == GAME_JUMP) {
         jmp_y = 6; jmp_vy = 0;
@@ -93,12 +95,12 @@ bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool 
         return true;
     }
 
-    // Immediate input handling
+    // Immediate input handling (guard against 180-deg reversal between ticks)
     if (g_game == GAME_SNAKE) {
-        if (btn == GB_UP && sn_dy != 1)         { sn_dx = 0;  sn_dy = -1; }
-        else if (btn == GB_DOWN && sn_dy != -1) { sn_dx = 0;  sn_dy = 1;  }
-        else if (btn == GB_LEFT && sn_dx != 1)  { sn_dx = -1; sn_dy = 0;  }
-        else if (btn == GB_RIGHT && sn_dx != -1){ sn_dx = 1;  sn_dy = 0;  }
+        if (btn == GB_UP && sn_last_dy != 1)         { sn_dx = 0;  sn_dy = -1; }
+        else if (btn == GB_DOWN && sn_last_dy != -1) { sn_dx = 0;  sn_dy = 1;  }
+        else if (btn == GB_LEFT && sn_last_dx != 1)  { sn_dx = -1; sn_dy = 0;  }
+        else if (btn == GB_RIGHT && sn_last_dx != -1){ sn_dx = 1;  sn_dy = 0;  }
     } else if (g_game == GAME_JUMP) {
         if ((btn == GB_UP || btn == GB_OK) && jmp_y == 6) {
             jmp_vy = -2;
@@ -121,6 +123,8 @@ bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool 
 
         int8_t nx = (int8_t)((sn_x[0] + sn_dx + ARENA_W) % ARENA_W);
         int8_t ny = (int8_t)((sn_y[0] + sn_dy + ARENA_H) % ARENA_H);
+        sn_last_dx = sn_dx;
+        sn_last_dy = sn_dy;
 
         for (uint8_t i = 0; i < sn_len; i++) {
             if (sn_x[i] == nx && sn_y[i] == ny) {

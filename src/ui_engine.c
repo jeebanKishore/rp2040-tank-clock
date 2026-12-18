@@ -159,16 +159,55 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held) 
     return evt;
 }
 
-// Sends a spinlock-protected command from Core 1 (UI) to Core 0 (supervisor/I2C/buzzer)
+static uint8_t days_in_month(uint16_t y, uint8_t m) {
+    static const uint8_t dm[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (m < 1 || m > 12) return 31;
+    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0))) return 29;
+    return dm[m - 1];
+}
+
+// Sends a spinlock-protected command into the 8-slot ring buffer (Core 1 -> Core 0)
 static void send_cmd(shared_state_t *shared, spin_lock_t *lock,
                      core_cmd_type_t cmd, uint8_t p1, uint8_t p2, uint8_t p3,
                      const clock_settings_t *cfg) {
     uint32_t irq = spin_lock_blocking(lock);
-    shared->cmd = cmd;
-    shared->cmd_p1 = p1;
-    shared->cmd_p2 = p2;
-    shared->cmd_p3 = p3;
-    if (cfg) shared->cmd_settings = *cfg;
+    uint8_t next = (uint8_t)((shared->cmd_head + 1u) % CORE_CMD_QUEUE_SIZE);
+    if (next != shared->cmd_tail) {
+        shared->cmd_q[shared->cmd_head].cmd = cmd;
+        shared->cmd_q[shared->cmd_head].p1  = p1;
+        shared->cmd_q[shared->cmd_head].p2  = p2;
+        shared->cmd_q[shared->cmd_head].p3  = p3;
+        if (cfg) shared->cmd_q[shared->cmd_head].settings = *cfg;
+        shared->cmd_head = next;
+    }
+    spin_unlock(lock, irq);
+}
+
+// Sends a non-blocking audio cue in its own dedicated slot (never drops commands)
+static void send_audio_cue(shared_state_t *shared, spin_lock_t *lock, audio_cue_t cue) {
+    uint32_t irq = spin_lock_blocking(lock);
+    shared->pending_cue = cue;
+    spin_unlock(lock, irq);
+}
+
+// Handshakes exclusive ownership of I2C0/GP7/GP8 from Core 0 during hw_selftest_run()
+static void run_selftest_with_yield(shared_state_t *shared, spin_lock_t *lock) {
+    uint32_t irq = spin_lock_blocking(lock);
+    shared->core1_req_bus_yield = true;
+    spin_unlock(lock, irq);
+
+    while (true) {
+        irq = spin_lock_blocking(lock);
+        bool yielded = shared->core0_bus_yielded;
+        spin_unlock(lock, irq);
+        if (yielded) break;
+        sleep_ms(5);
+    }
+
+    (void)hw_selftest_run();
+
+    irq = spin_lock_blocking(lock);
+    shared->core1_req_bus_yield = false;
     spin_unlock(lock, irq);
 }
 
@@ -195,8 +234,8 @@ static void render_clock_screen(const shared_state_t *st,
         }
     }
 
-    bool al1_vis = st->settings.al1_en && (st->alarm_ringing != 1 || blink_on);
-    bool al2_vis = st->settings.al2_en && (st->alarm_ringing != 2 || blink_on);
+    bool al1_vis = (st->alarm_ringing == 1) ? blink_on : (st->settings.al1_en != 0);
+    bool al2_vis = (st->alarm_ringing == 2) ? blink_on : (st->settings.al2_en != 0);
     if (al1_vis) {
         set_px(fb[0], 0, 6); set_px(fb[0], 1, 6); set_px(fb[0], 2, 6);
         set_px(fb[0], 0, 7); set_px(fb[0], 1, 7); set_px(fb[0], 2, 7);
@@ -316,21 +355,29 @@ static void render_snooze_anim(uint32_t now_ms) {
     max7219_flush(fb);
 }
 
+static uint32_t fnv1a_hash(const char *s) {
+    uint32_t h = 2166136261u;
+    while (*s) {
+        h ^= (uint8_t)(*s++);
+        h *= 16777619u;
+    }
+    return h;
+}
+
 static void draw_or_scroll(const char *str, uint32_t now_ms) {
-    static const char *s_last_ptr = NULL;
+    static uint32_t s_last_hash = 0;
     static uint32_t s_start_ms = 0;
 
     if (!str) { max7219_clear(); return; }
     int len = (int)strlen(str);
+    uint32_t hash = fnv1a_hash(str);
+    if (hash != s_last_hash) {
+        s_last_hash = hash;
+        s_start_ms = now_ms;
+    }
     if (len <= 6) {
-        s_last_ptr = str;
         max7219_draw_text(str);
         return;
-    }
-
-    if (str != s_last_ptr) {
-        s_last_ptr = str;
-        s_start_ms = now_ms;
     }
 
     int max_off = len * 6 - 38;
@@ -478,13 +525,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
         if (st.boot_eng_mode) {
             uint32_t irq2 = spin_lock_blocking(lock);
-            shared->core1_pause_wd = true;
             shared->boot_eng_mode = false;
             spin_unlock(lock, irq2);
-            (void)hw_selftest_run();
-            irq2 = spin_lock_blocking(lock);
-            shared->core1_pause_wd = false;
-            spin_unlock(lock, irq2);
+            run_selftest_with_yield(shared, lock);
             first_frame = true;
             continue;
         }
@@ -522,7 +565,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             }
         }
         if (tmr_done && ((now_ms / 400u) & 1u) == 0) {
-            send_cmd(shared, lock, CORE_CMD_KEY_CHIRP, 0, 0, 0, NULL);
+            send_audio_cue(shared, lock, AUDIO_CUE_TIMER_DONE);
         }
 
         // Background Stopwatch tick
@@ -541,7 +584,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 btn = BTN_NONE;
             } else if (!is_rep && st.settings.sound_en &&
                        screen != VIEW_PLAY_GAME) {
-                send_cmd(shared, lock, CORE_CMD_KEY_CHIRP, 0, 0, 0, NULL);
+                send_audio_cue(shared, lock, AUDIO_CUE_TICK);
             }
             if (!st.usb_present) {
                 bat_wake_until_ms = now_ms + BAT_KEY_WAKE_MS;
@@ -556,6 +599,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
         // Alarm preemption: any non-POWER key snoozes; hold POWER 3s stops alarm
         if (st.alarm_ringing != 0) {
+            if (screen == VIEW_PLAY_SHOW && st.usb_present) {
+                max7219_set_intensity(compute_usb_brightness(&st));
+            }
             screen = VIEW_CLOCK;
             if (disp_sleep) { disp_sleep = false; max7219_set_shutdown(false); }
             if (power_held) {
@@ -749,13 +795,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         else if (sub_idx == 3) screen = VIEW_EDIT_BRT;
                         else if (sub_idx == 4) screen = VIEW_EDIT_SND;
                         else {
-                            uint32_t irq2 = spin_lock_blocking(lock);
-                            shared->core1_pause_wd = true;
-                            spin_unlock(lock, irq2);
-                            (void)hw_selftest_run();
-                            irq2 = spin_lock_blocking(lock);
-                            shared->core1_pause_wd = false;
-                            spin_unlock(lock, irq2);
+                            run_selftest_with_yield(shared, lock);
                             screen = VIEW_CLOCK;
                             first_frame = true;
                         }
@@ -819,9 +859,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_SETUP;
                     else if (btn == BTN_UP || btn == BTN_DOWN) {
                         int delta = (btn == BTN_UP) ? 1 : -1;
-                        if (edit_field == 0) ed_d = (uint8_t)(((ed_d - 1 + delta + 31) % 31) + 1);
-                        else if (edit_field == 1) ed_mo = (uint8_t)(((ed_mo - 1 + delta + 12) % 12) + 1);
-                        else ed_y = (uint8_t)((ed_y + delta + 100) % 100);
+                        if (edit_field == 0) {
+                            uint8_t max_d = days_in_month((uint16_t)(2000u + ed_y), ed_mo);
+                            ed_d = (uint8_t)(((ed_d - 1 + delta + max_d) % max_d) + 1);
+                        } else if (edit_field == 1) {
+                            ed_mo = (uint8_t)(((ed_mo - 1 + delta + 12) % 12) + 1);
+                        } else {
+                            ed_y = (uint8_t)((ed_y + delta + 100) % 100);
+                        }
+                        uint8_t max_d = days_in_month((uint16_t)(2000u + ed_y), ed_mo);
+                        if (ed_d > max_d) ed_d = max_d;
                     } else if (btn == BTN_INPUT) {
                         if (edit_field < 2) edit_field++;
                         else { send_cmd(shared, lock, CORE_CMD_SET_DATE, ed_y, ed_mo, ed_d, NULL); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
@@ -861,11 +908,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     break;
 
                 case VIEW_EDIT_BRT:
-                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_SUB_SETUP;
-                    else if (btn == BTN_UP) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 1u) % 16u);
+                    if (btn == BTN_MENU || btn == BTN_POWER) {
+                        if (st.usb_present) max7219_set_intensity(compute_usb_brightness(&st));
+                        screen = VIEW_SUB_SETUP;
+                    } else if (btn == BTN_UP) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 1u) % 16u);
                     else if (btn == BTN_DOWN) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 15u) % 16u);
                     else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
-                    if (st.usb_present) max7219_set_intensity(ed_cfg.brightness ? ed_cfg.brightness : 6);
+                    if (btn != BTN_MENU && btn != BTN_POWER && st.usb_present) {
+                        max7219_set_intensity(ed_cfg.brightness ? ed_cfg.brightness : APP_AUTO_BRT_DAY);
+                    }
                     break;
 
                 case VIEW_EDIT_SND:
@@ -987,7 +1038,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     }
                     screen = VIEW_SUB_GAMES;
                 } else if (eat && st.settings.sound_en) {
-                    send_cmd(shared, lock, CORE_CMD_KEY_CHIRP, 0, 0, 0, NULL);
+                    send_audio_cue(shared, lock, AUDIO_CUE_TICK);
                 }
             } else if (screen == VIEW_PLAY_SHOW) {
                 ambient_shows_step(active_show, now_ms);
@@ -1020,10 +1071,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                              dow_str, st.date, mon_str, st.year);
                     draw_or_scroll(line, now_ms);
                 } else if (cycle < 13500u) {
-                    int temp_whole = (int)st.temp_c;
-                    int temp_tenth = (int)((st.temp_c - (float)temp_whole) * 10.0f);
-                    if (temp_tenth < 0) temp_tenth = -temp_tenth;
-                    snprintf(line, sizeof(line), "TEMP %02d.%dC", temp_whole, temp_tenth);
+                    int16_t q2 = st.temp_c_q2;
+                    bool neg = (q2 < 0);
+                    int16_t abs_q2 = neg ? (int16_t)(-q2) : q2;
+                    int whole = abs_q2 / 4;
+                    int tenth = ((abs_q2 % 4) * 25 + 5) / 10;
+                    snprintf(line, sizeof(line), "TEMP %s%d.%dC", neg ? "-" : "", whole, tenth);
                     draw_or_scroll(line, now_ms);
                 } else {
                     draw_or_scroll(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
