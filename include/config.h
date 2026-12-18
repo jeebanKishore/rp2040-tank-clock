@@ -23,6 +23,10 @@
 #define MAX7219_SPI_BAUD_HZ     (1000 * 1000)   // Conservative 1 MHz for bring-up
 #define MAX7219_NUM_MODULES     5
 #define MAX7219_BRINGUP_INTENS  0x01            // Low brightness (0x00..0x0F) safe for USB-C
+#define MAX7219_ROTATION        0               // 0=0, 1=90, 2=180, 3=270 deg CW
+#define MAX7219_MIRROR_X        1               // 1 = horizontal mirror (confirmed on v2 HW)
+#define MAX7219_FLIP_Y          1               // 1 = vertical flip (confirmed on v2 HW)
+#define MAX7219_REVERSE_CHAIN   0               // 0 = module 0 leftmost .. module 4 rightmost
 
 // I2C0 -> DS3231 (0x68) & AT24C32 (0x57)
 #define PIN_I2C0_SDA            16

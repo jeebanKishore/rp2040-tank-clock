@@ -45,3 +45,29 @@ pico_enable_stdio_uart(tank_clock 0)
 
 # Generate .uf2, .bin, .hex, .dis alongside .elf
 pico_add_extra_outputs(tank_clock)
+
+# Standalone GPIO 17 blink test for verifying hands-free USB auto-upload
+add_executable(blink_test
+    src/blink_test.c
+)
+target_link_libraries(blink_test
+    pico_stdlib
+)
+pico_enable_stdio_usb(blink_test 1)
+pico_enable_stdio_uart(blink_test 0)
+pico_add_extra_outputs(blink_test)
+
+# Standalone 5-module MAX7219 display orientation & chain test
+add_executable(max_display_test
+    src/max_display_test.c
+)
+target_include_directories(max_display_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/include
+)
+target_link_libraries(max_display_test
+    pico_stdlib
+    hardware_spi
+)
+pico_enable_stdio_usb(max_display_test 1)
+pico_enable_stdio_uart(max_display_test 0)
+pico_add_extra_outputs(max_display_test)

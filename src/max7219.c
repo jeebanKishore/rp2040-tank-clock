@@ -67,15 +67,31 @@ void max7219_clear(void) {
     max7219_flush(empty);
 }
 
+static uint8_t bit_reverse8(uint8_t b) {
+    b = (uint8_t)(((b & 0xF0u) >> 4) | ((b & 0x0Fu) << 4));
+    b = (uint8_t)(((b & 0xCCu) >> 2) | ((b & 0x33u) << 2));
+    b = (uint8_t)(((b & 0xAAu) >> 1) | ((b & 0x55u) << 1));
+    return b;
+}
+
 void max7219_flush(const uint8_t fb[MAX7219_NUM_MODULES][8]) {
     for (uint8_t row = 0; row < 8; row++) {
+#if MAX7219_FLIP_Y
+        uint8_t src_row = (uint8_t)(7u - row);
+#else
+        uint8_t src_row = row;
+#endif
         cs_select();
         // Shift module N-1..0 so module 0 ends up closest to DIN after all shifts
         for (int mod = MAX7219_NUM_MODULES - 1; mod >= 0; mod--) {
-            uint8_t pkt[2] = {(uint8_t)(REG_DIGIT0 + row), fb[mod][row]};
+            uint8_t row_bits = fb[mod][src_row];
+#if MAX7219_MIRROR_X
+            row_bits = bit_reverse8(row_bits);
+#endif
+            uint8_t pkt[2] = {(uint8_t)(REG_DIGIT0 + row), row_bits};
             spi_write_blocking(MAX7219_SPI_PORT, pkt, 2);
         }
-        cs_deselect();
+        cs_high();
     }
 }
 
