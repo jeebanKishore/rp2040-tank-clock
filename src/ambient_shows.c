@@ -41,46 +41,46 @@ static const uint8_t NEKO_SPRITE[2][7] = {
     {0x42, 0xE7, 0xFF, 0xFF, 0x7E, 0x3C, 0x18}, // frame 1: blink + legs together
 };
 
-// 8x8 Swastik (centered, with 4 bindu dots)
+// 8x8 Swastik (2-px bold arms, exact 4-way symmetry across all 8x8 LEDs)
 static const uint8_t SPRITE_SWASTIK[8] = {
-    0x78, // .####...
-    0x4A, // .#..#.#.
-    0x08, // ....#...
-    0x7F, // .#######
-    0x08, // ....#...
-    0x52, // .#.#..#.
-    0x0F, // ....####
-    0x00
+    0xDF, // ##.#####
+    0xDF, // ##.#####
+    0xD8, // ##.##...
+    0xFF, // ########
+    0xFF, // ########
+    0x1B, // ...##.##
+    0xFB, // #####.##
+    0xFB  // #####.##
 };
 
-// 8x8 Om (ॐ) symbol
+// 8x8 Om symbol (full 8 rows)
 static const uint8_t SPRITE_OM[8] = {
     0x0C, // ....##..
-    0x32, // ..##..#.
-    0x70, // .###....
     0x1E, // ...####.
-    0x79, // .####..#
-    0x4B, // .#..#.##
-    0x36, // ..##.##.
-    0x00
-};
-
-// 8x8 Trishul (trident)
-static const uint8_t SPRITE_TRISHUL[8] = {
-    0x49, // .#..#..#
-    0x49, // .#..#..#
+    0x60, // .##.....
+    0x3C, // ..####..
     0x7F, // .#######
-    0x08, // ....#...
-    0x1C, // ...###..
-    0x08, // ....#...
-    0x08, // ....#...
-    0x08  // ....#...
+    0xC3, // ##....##
+    0x67, // .##..###
+    0x3C  // ..####..
 };
 
-// Diya (oil lamp) base + 2 flame frames
+// 8x8 Trishul (trident, full 8 rows)
+static const uint8_t SPRITE_TRISHUL[8] = {
+    0x99, // #..##..#
+    0x99, // #..##..#
+    0xFF, // ########
+    0x18, // ...##...
+    0x3C, // ..####..
+    0x18, // ...##...
+    0x18, // ...##...
+    0x18  // ...##...
+};
+
+// Diya (oil lamp, full 8 rows) base + 2 flame frames
 static const uint8_t SPRITE_DIYA[2][8] = {
-    {0x08, 0x1C, 0x1C, 0x08, 0x7E, 0x3C, 0x18, 0x00}, // flame center
-    {0x10, 0x18, 0x1C, 0x08, 0x7E, 0x3C, 0x18, 0x00}  // flame sway
+    {0x08, 0x1C, 0x1C, 0x08, 0x00, 0xFF, 0x7E, 0x3C}, // flame center
+    {0x10, 0x18, 0x1C, 0x08, 0x00, 0xFF, 0x7E, 0x3C}  // flame sway
 };
 
 static uint8_t sacred_tick = 0;
