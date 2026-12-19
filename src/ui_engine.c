@@ -68,22 +68,24 @@ typedef enum {
     VIEW_CONFIRM_RESET
 } ui_screen_t;
 
-// 4-frame compact AC sine wave (4x2, cols 0..3, rows 0..1)
-static const uint8_t AC_WAVE_TOP[4][4] = {
-    {0x01, 0x02, 0x01, 0x02},
-    {0x02, 0x01, 0x02, 0x01},
-    {0x01, 0x01, 0x02, 0x02},
-    {0x02, 0x02, 0x01, 0x01},
+// 4x4 crisp A / P glyphs for Module [0] when rows 4..7 are used by alarm badge
+static const uint8_t AMPM_4X4[2][4] = {
+    {0x06, 0x09, 0x0F, 0x09}, // A: .##. / #..# / #### / #..#
+    {0x0E, 0x09, 0x0E, 0x08}, // P: ###. / #..# / ###. / #...
 };
 
-// Compact 3x5 digits for alarm numbers '1', '2', '3' (3 bytes = rows? 5 rows of 3 bits)
+// Compact 3x3 plug (USB) and battery (bat) icons (rows 0..2, cols 0..2)
+static const uint8_t PLUG_3X3[3] = {0x05, 0x07, 0x02}; // #.# / ### / .#.
+static const uint8_t BAT_3X3[3]  = {0x02, 0x07, 0x07}; // .#. / ### / ###
+
+// Compact 3x5 digits for alarm numbers '1', '2', '3' (5 rows of 3 bits)
 static const uint8_t ALARM_DIGIT_3X5[3][5] = {
     {0x02, 0x06, 0x02, 0x02, 0x07}, // 1
     {0x07, 0x01, 0x07, 0x04, 0x07}, // 2
     {0x07, 0x01, 0x03, 0x01, 0x07}, // 3
 };
 
-// Half-height 3x4 digits (0..9) for compact SS on Face 1
+// Half-height 3x4 digits (0..9) for compact SS on Face 1 & alarm badge on 12H Module [0]
 static const uint8_t MINI_DIGIT_3X4[10][4] = {
     {0x07, 0x05, 0x05, 0x07}, // 0
     {0x02, 0x06, 0x02, 0x07}, // 1
@@ -176,6 +178,28 @@ static void draw_mini_digit_3x4(uint8_t fb[MAX7219_NUM_MODULES][8], int x0, int 
 }
 
 typedef struct { uint8_t (*fb)[8]; int x0; } fx_ctx_t;
+// Draws 4x4 bell icon + 3x4 alarm digit ('1'/'2'/'3') at (x0, y0)
+static void draw_bell_alarm_badge_4h(uint8_t fb[MAX7219_NUM_MODULES][8], int x0, int y0,
+                                     const shared_state_t *st, uint32_t now_ms, bool blink_on) {
+    uint8_t aid = get_display_alarm_id(st, now_ms);
+    if (aid == 0u) return;
+
+    bool any_ring = (st->alarm_ringing >= 1u && st->alarm_ringing <= 3u);
+    bool show_bell = any_ring ? blink_on : is_alarm_vis(st, aid, now_ms, blink_on);
+    if (show_bell) {
+        fb_put(fb, x0 + 1, y0 + 0); fb_put(fb, x0 + 2, y0 + 0);
+        for (int r = 1; r <= 2; r++) {
+            for (int c = 0; c < 4; c++) fb_put(fb, x0 + c, y0 + r);
+        }
+        int clapper_x = any_ring ? ((((now_ms / 150u) & 1u) == 0) ? 1 : 2) : 1;
+        fb_put(fb, x0 + clapper_x, y0 + 3);
+    }
+
+    if (is_alarm_vis(st, aid, now_ms, blink_on)) {
+        draw_mini_digit_3x4(fb, x0 + 5, y0, aid);
+    }
+}
+
 static void fx_put_clock(int x, int y, void *ctx) {
     fx_ctx_t *k = (fx_ctx_t *)ctx;
     int gx = k->x0 + x;
@@ -554,41 +578,65 @@ static void render_clock_screen(const shared_state_t *st,
                                 bool snap,
                                 uint8_t fx_cur[4], const uint32_t fx_t0[4],
                                 const uint16_t fx_dur[4], uint32_t fx_seed) {
+    (void)wave_frame;
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
 
-    // Module [0]: Rows 0..1 = AC wave / Battery (left) + PM mark (right, 12H)
+    // Module [0]: Top-left = tiny 3x3 plug (USB) / battery (bat, blinks 0.5 Hz if >= 180 min)
     bool show_pwr = st->usb_present || (st->cum_bat_min < 180u) || (((now_ms / 1000u) & 1u) == 0);
     if (show_pwr) {
-        if (st->usb_present) {
-            const uint8_t *w = AC_WAVE_TOP[wave_frame & 3u];
-            for (int c = 0; c < 4; c++) {
-                if (w[c] & 0x01u) set_px(fb[0], c, 0);
-                if (w[c] & 0x02u) set_px(fb[0], c, 1);
+        const uint8_t *icon = st->usb_present ? PLUG_3X3 : BAT_3X3;
+        for (int r = 0; r < 3; r++) {
+            for (int c = 0; c < 3; c++) {
+                if (icon[r] & (1u << (2 - c))) set_px(fb[0], c, r);
             }
-        } else {
-            // Compact horizontal battery bar on rows 0..1
-            set_px(fb[0], 0, 0); set_px(fb[0], 1, 0); set_px(fb[0], 2, 0);
-            set_px(fb[0], 0, 1); set_px(fb[0], 1, 1); set_px(fb[0], 2, 1);
-            set_px(fb[0], 3, 0);
         }
     }
 
-    // 12H PM marker in top-right (rows 0..1, cols 6..7); blank for AM
-    if (!st->settings.fmt_24h && st->hour >= 12) {
-        set_px(fb[0], 6, 0); set_px(fb[0], 7, 0);
-        set_px(fb[0], 6, 1);
+    bool any_alarm = is_alarm_active(st, 1u) || is_alarm_active(st, 2u) || is_alarm_active(st, 3u);
+    bool show_tmr_bar = tmr_run && tmr_set_sec > 0;
+    if (!st->settings.fmt_24h) {
+        if (!any_alarm) {
+            // Reclaim bottom half: larger 4x5 A/P glyph + optional timer bar on row 6
+            const uint8_t *ap = font_bold7x8_ampm((st->hour >= 12) ? 'P' : 'A');
+            for (int c = 0; c < 4; c++) {
+                for (int r = 0; r < 5; r++) {
+                    if (ap[c] & (1u << r)) set_px(fb[0], 4 + c, r);
+                }
+            }
+            if (show_tmr_bar) {
+                uint32_t total_ms = tmr_set_sec * 1000u;
+                int lit = (int)((tmr_rem_ms * 8u + total_ms - 1u) / total_ms);
+                if (lit > 8) lit = 8;
+                for (int c = 0; c < lit; c++) set_px(fb[0], c, 6);
+            }
+        } else {
+            // Crisp 4x4 A/P on rows 0..3 (cols 4..7) + 4x4 Bell & '1'/'2'/'3' on rows 4..7
+            const uint8_t *ap4 = AMPM_4X4[(st->hour >= 12) ? 1u : 0u];
+            for (int r = 0; r < 4; r++) {
+                for (int c = 0; c < 4; c++) {
+                    if (ap4[r] & (1u << (3 - c))) set_px(fb[0], 4 + c, r);
+                }
+            }
+            // If timer is also running, alternate rows 4..7 every 2s so nothing clips
+            if (show_tmr_bar && (((now_ms / 2000u) & 1u) != 0) && st->alarm_ringing == 0) {
+                uint32_t total_ms = tmr_set_sec * 1000u;
+                int lit = (int)((tmr_rem_ms * 8u + total_ms - 1u) / total_ms);
+                if (lit > 8) lit = 8;
+                for (int c = 0; c < lit; c++) set_px(fb[0], c, 6);
+            } else {
+                draw_bell_alarm_badge_4h(fb, 0, 4, st, now_ms, blink_on);
+            }
+        }
+    } else {
+        // 24H mode: full 4x5 bell + 3x5 digit on rows 3..7; timer bar on row 2 when active
+        if (show_tmr_bar) {
+            uint32_t total_ms = tmr_set_sec * 1000u;
+            int lit = (int)((tmr_rem_ms * 8u + total_ms - 1u) / total_ms);
+            if (lit > 8) lit = 8;
+            for (int c = 0; c < lit; c++) set_px(fb[0], c, 2);
+        }
+        draw_bell_alarm_badge(fb, 0, 3, st, now_ms, blink_on);
     }
-
-    // Row 2: Subtle background timer progress bar across Module [0]
-    if (tmr_run && tmr_set_sec > 0) {
-        uint32_t total_ms = tmr_set_sec * 1000u;
-        int lit = (int)((tmr_rem_ms * 8u + total_ms - 1u) / total_ms);
-        if (lit > 8) lit = 8;
-        for (int c = 0; c < lit; c++) set_px(fb[0], c, 2);
-    }
-
-    // Rows 3..7: Bell icon (cols 0..3) + alternating 3x5 alarm digit '1'/'2'/'3' (cols 5..7)
-    draw_bell_alarm_badge(fb, 0, 3, st, now_ms, blink_on);
 
     // Modules [1..4]: Dynamic width-scaling 7x8 thick digits with lub-dub heartbeat colon
     uint8_t raw_dfx = (uint8_t)EXT_GET_DIGIT_FX(st->ext);
@@ -1884,12 +1932,23 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         screen = VIEW_SUB_ALRMS;
                     } else if (btn == BTN_UP || btn == BTN_DOWN) {
                         int delta = (btn == BTN_UP) ? 1 : -1;
+                        uint8_t ampm_f = st.settings.fmt_24h ? 0xFFu : 3u;
+                        uint8_t mode_f = st.settings.fmt_24h ? 3u : 4u;
                         if (edit_field == 0) *en = (uint8_t)(!*en);
-                        else if (edit_field == 1) *ah = (uint8_t)((*ah + delta + 24) % 24);
-                        else if (edit_field == 2) *am = (uint8_t)((*am + delta * (int)key_step + 60) % 60);
-                        else *md = (uint8_t)((*md + delta + 4) % 4);
+                        else if (edit_field == 1) {
+                            if (!st.settings.fmt_24h) {
+                                uint8_t pm = (*ah >= 12u) ? 12u : 0u;
+                                uint8_t h12 = (uint8_t)(((*ah % 12u) + delta + 12) % 12);
+                                *ah = (uint8_t)(pm + h12);
+                            } else {
+                                *ah = (uint8_t)((*ah + delta + 24) % 24);
+                            }
+                        } else if (edit_field == 2) *am = (uint8_t)((*am + delta * (int)key_step + 60) % 60);
+                        else if (edit_field == ampm_f) *ah = (uint8_t)((*ah + 12u) % 24u);
+                        else if (edit_field == mode_f) *md = (uint8_t)((*md + delta + 4) % 4);
                     } else if (btn == BTN_INPUT) {
-                        if (edit_field < 3) edit_field++;
+                        uint8_t last_f = st.settings.fmt_24h ? 3u : 4u;
+                        if (edit_field < last_f) edit_field++;
                         else {
                             clock_settings_t out = st.settings;
                             if (screen == VIEW_EDIT_AL1) {
@@ -1925,13 +1984,24 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         screen = VIEW_SUB_ALRMS;
                     } else if (btn == BTN_UP || btn == BTN_DOWN) {
                         int delta = (btn == BTN_UP) ? 1 : -1;
+                        uint8_t ampm_f = st.settings.fmt_24h ? 0xFFu : 3u;
+                        uint8_t mode_f = st.settings.fmt_24h ? 3u : 4u;
                         if (edit_field == 0) ed_ext.al3_en = (uint8_t)!ed_ext.al3_en;
-                        else if (edit_field == 1) ed_ext.al3_hour = (uint8_t)((ed_ext.al3_hour + delta + 24) % 24);
-                        else if (edit_field == 2) ed_ext.al3_min = (uint8_t)((ed_ext.al3_min + delta * (int)key_step + 60) % 60);
-                        else if (edit_field == 3) ed_ext.al3_mode = (uint8_t)((ed_ext.al3_mode + delta + 4) % 4);
+                        else if (edit_field == 1) {
+                            if (!st.settings.fmt_24h) {
+                                uint8_t pm = (ed_ext.al3_hour >= 12u) ? 12u : 0u;
+                                uint8_t h12 = (uint8_t)(((ed_ext.al3_hour % 12u) + delta + 12) % 12);
+                                ed_ext.al3_hour = (uint8_t)(pm + h12);
+                            } else {
+                                ed_ext.al3_hour = (uint8_t)((ed_ext.al3_hour + delta + 24) % 24);
+                            }
+                        } else if (edit_field == 2) ed_ext.al3_min = (uint8_t)((ed_ext.al3_min + delta * (int)key_step + 60) % 60);
+                        else if (edit_field == ampm_f) ed_ext.al3_hour = (uint8_t)((ed_ext.al3_hour + 12u) % 24u);
+                        else if (edit_field == mode_f) ed_ext.al3_mode = (uint8_t)((ed_ext.al3_mode + delta + 4) % 4);
                         else ed_ext.al3_gentle = (uint8_t)!ed_ext.al3_gentle;
                     } else if (btn == BTN_INPUT) {
-                        if (edit_field < 4) edit_field++;
+                        uint8_t last_f = st.settings.fmt_24h ? 4u : 5u;
+                        if (edit_field < last_f) edit_field++;
                         else {
                             if (ed_ext.al3_en) {
                                 uint16_t today = days_since_2000(st.year, st.month, st.date);
@@ -2589,8 +2659,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 static const char *const AL_MODES[4] = {
                     STR_MODE_DAILY, STR_MODE_WEEKDAYS, STR_MODE_WEEKENDS, STR_MODE_ONCE
                 };
+                uint8_t time_max_f = st.settings.fmt_24h ? 2u : 3u;
                 if (edit_field == 0) draw_or_scroll(en ? STR_ALARM_ON : STR_ALARM_OFF, now_ms);
-                else if (edit_field <= 2) {
+                else if (edit_field <= time_max_f) {
                     bool blk = ((now_ms / 250u) & 1u) != 0 && (uint32_t)(now_ms - last_input_ms) > 600u && !odo_row_busy(&edit_odo, now_ms);
                     if (!st.settings.fmt_24h) {
                         uint8_t h12 = (ah % 12u) ? (ah % 12u) : 12u;
@@ -2598,8 +2669,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     } else {
                         snprintf(line, sizeof(line), "%02u:%02u", ah, am);
                     }
-                    int8_t bf = blk ? ((edit_field == 1) ? 0 : 3) : -1;
-                    int8_t bt = blk ? ((edit_field == 1) ? 1 : 4) : -1;
+                    int8_t bf = blk ? ((edit_field == 1) ? 0 : (edit_field == 2) ? 3 : 5) : -1;
+                    int8_t bt = blk ? ((edit_field == 1) ? 1 : (edit_field == 2) ? 4 : 5) : -1;
                     draw_odo_text(&edit_odo, line, edit_dir, now_ms, edit_roll_dur(&st, now_ms, last_rep_ms), !edit_odo_init, bf, bt);
                     edit_odo_init = true;
                 } else draw_or_scroll(AL_MODES[md & 3u], now_ms);
@@ -2607,8 +2678,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 static const char *const AL3_MODES[4] = {
                     STR_AL3_ALT_DAY, STR_AL3_WEEKLY, STR_AL3_ALT_WEEK, STR_AL3_MONTHLY
                 };
+                uint8_t time_max_f = st.settings.fmt_24h ? 2u : 3u;
+                uint8_t mode_f     = st.settings.fmt_24h ? 3u : 4u;
                 if (edit_field == 0) draw_or_scroll(ed_ext.al3_en ? STR_ALARM_ON : STR_ALARM_OFF, now_ms);
-                else if (edit_field <= 2) {
+                else if (edit_field <= time_max_f) {
                     bool blk = ((now_ms / 250u) & 1u) != 0 && (uint32_t)(now_ms - last_input_ms) > 600u && !odo_row_busy(&edit_odo, now_ms);
                     if (!st.settings.fmt_24h) {
                         uint8_t h12 = (ed_ext.al3_hour % 12u) ? (ed_ext.al3_hour % 12u) : 12u;
@@ -2616,11 +2689,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     } else {
                         snprintf(line, sizeof(line), "%02u:%02u", ed_ext.al3_hour, ed_ext.al3_min);
                     }
-                    int8_t bf = blk ? ((edit_field == 1) ? 0 : 3) : -1;
-                    int8_t bt = blk ? ((edit_field == 1) ? 1 : 4) : -1;
+                    int8_t bf = blk ? ((edit_field == 1) ? 0 : (edit_field == 2) ? 3 : 5) : -1;
+                    int8_t bt = blk ? ((edit_field == 1) ? 1 : (edit_field == 2) ? 4 : 5) : -1;
                     draw_odo_text(&edit_odo, line, edit_dir, now_ms, edit_roll_dur(&st, now_ms, last_rep_ms), !edit_odo_init, bf, bt);
                     edit_odo_init = true;
-                } else if (edit_field == 3) {
+                } else if (edit_field == mode_f) {
                     draw_or_scroll(AL3_MODES[ed_ext.al3_mode & 3u], now_ms);
                 } else {
                     draw_or_scroll(ed_ext.al3_gentle ? STR_AL3_GENTLE : STR_AL3_LOUD, now_ms);

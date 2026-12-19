@@ -196,9 +196,9 @@ static uint32_t epoch_from_ymdhms(uint8_t y00, uint8_t mo, uint8_t dy,
     return d * 86400u + (uint32_t)hh * 3600u + (uint32_t)mm * 60u + (uint32_t)ss;
 }
 
-// Non-blocking USB CDC Serial CLI (SYNC, STAT, TEST, EVENT ADD/LIST/DEL)
+// Non-blocking USB CDC Serial CLI (SYNC, STAT, TEST, AL, EVENT ADD/LIST/DEL)
 static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
-                         const clock_settings_t *cfg, telemetry_store_t *tel) {
+                         clock_settings_t *cfg, telemetry_store_t *tel) {
     static char line[64];
     static uint8_t pos = 0;
 
@@ -265,6 +265,31 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                            cfg->al1_en, cfg->al1_hour, cfg->al1_min,
                            cfg->al2_en, cfg->al2_hour, cfg->al2_min,
                            watchdog_caused_reboot() ? 1u : 0u);
+                } else if (strncmp(line, "AL ", 3) == 0) {
+                    int id = 0, hh = 0, mm = 0, en = 1;
+                    int n = sscanf(line + 3, "%d %d:%d %d", &id, &hh, &mm, &en);
+                    if ((n == 3 || n == 4) && (id == 1 || id == 2) &&
+                        hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && (en == 0 || en == 1)) {
+                        uint32_t irq = spin_lock_blocking(g_lock);
+                        if (id == 1) {
+                            cfg->al1_en = (uint8_t)en;
+                            cfg->al1_hour = (uint8_t)hh;
+                            cfg->al1_min = (uint8_t)mm;
+                            cfg->al1_mode = 0; // DAILY
+                        } else {
+                            cfg->al2_en = (uint8_t)en;
+                            cfg->al2_hour = (uint8_t)hh;
+                            cfg->al2_min = (uint8_t)mm;
+                            cfg->al2_mode = 0; // DAILY
+                        }
+                        clock_settings_t copy = *cfg;
+                        spin_unlock(g_lock, irq);
+                        bool ok = settings_save_eeprom(&copy);
+                        if (!stable_usb) sync_ds3231_irq_mode(false, &copy, false, 0, 0);
+                        printf("%s AL%d=%d(%02d:%02d)\n", ok ? "OK" : "ERR I2C", id, en, hh, mm);
+                    } else {
+                        printf("ERR FMT (AL 1|2 HH:MM [0|1])\n");
+                    }
                 } else if (strcmp(line, "TEST") == 0) {
                     uint32_t irq = spin_lock_blocking(g_lock);
                     g_shared.boot_eng_mode = true;
@@ -310,7 +335,7 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                         printf("ERR FMT\n");
                     }
                 } else {
-                    printf("ERR CMD (SYNC/STAT/TEST/EVENT)\n");
+                    printf("ERR CMD (SYNC/STAT/TEST/AL/EVENT)\n");
                 }
                 pos = 0;
             }
