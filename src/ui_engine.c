@@ -115,6 +115,22 @@ static void odo_g_5x7(char ch, int x, int y, int clip_y0, int clip_y1, void *ctx
     }
 }
 
+static void text_to_fb(uint8_t fb[MAX7219_NUM_MODULES][8], const char *s) {
+    if (!s) return;
+    int total_w = font5x7_measure_text(s);
+    int x = (total_w < 40) ? ((40 - total_w) / 2) : 0;
+    for (int i = 0; s[i] != '\0' && x < 40; i++) {
+        const uint8_t *cols = NULL;
+        uint8_t gw = font5x7_get_glyph(s[i], &cols);
+        for (int c = 0; c < (int)gw && x < 40; c++, x++) {
+            for (int r = 0; r < 7; r++) {
+                if (cols[c] & (1u << r)) set_px(fb[x / 8], x % 8, r);
+            }
+        }
+        x++;
+    }
+}
+
 static void draw_odo_text(odo_row_t *r, const char *s, int8_t dir,
                           uint32_t now_ms, uint16_t dur, bool snap) {
     if (snap || dur == 0u) odo_row_init(r, s);
@@ -1793,7 +1809,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     } else {
                         snprintf(line, sizeof(line), "%02u:%02u", disp_hr, st.min);
                     }
-                    max7219_draw_text(line);
+                    uint8_t nfb[MAX7219_NUM_MODULES][8] = {0};
+                    text_to_fb(nfb, line);
+                    if (st.settings.al1_en || st.settings.al2_en || st.ext.al3_en) set_px(nfb[4], 7, 7);
+                    max7219_flush(nfb);
                 } else {
                     render_clock_screen(&st, old_d, cur_d, slide_step,
                                         wave_frame, now_ms, ((now_ms / 250u) & 1u) == 0,
