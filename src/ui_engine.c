@@ -395,7 +395,8 @@ static void render_clock_screen(const shared_state_t *st,
                                 const int8_t old_d[4], const int8_t new_d[4],
                                 const uint8_t slide_step[4],
                                 uint8_t wave_frame, uint32_t now_ms, bool blink_on,
-                                bool tmr_run, uint32_t tmr_rem_ms, uint32_t tmr_set_sec) {
+                                bool tmr_run, uint32_t tmr_rem_ms, uint32_t tmr_set_sec,
+                                bool snap) {
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
 
     // Module [0]: Top-left = USB AC wave / Battery (blink 0.5 Hz if cum_bat_min >= 180)
@@ -452,7 +453,7 @@ static void render_clock_screen(const shared_state_t *st,
         }
         cs[4] = '\0';
         uint16_t dur = st->usb_present ? anim_scale_dur(ODO_DUR_MS) : 0u;
-        if (!clk_odo_init || clk_odo_face != st->ext.clock_face || !st->usb_present) {
+        if (snap || !clk_odo_init || clk_odo_face != st->ext.clock_face || !st->usb_present) {
             odo_row_init(&clk_odo, cs);
             clk_odo_init = true;
             clk_odo_face = st->ext.clock_face;
@@ -870,6 +871,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
     bool swallow = false;
     ui_screen_t press_origin = VIEW_CLOCK;
+    ui_screen_t prev_screen = VIEW_CLOCK;
+    uint32_t clock_left_ms = 0;
+    bool clock_resnap = false;
+    odo_row_t edit_odo = {0}, tmr_odo = {0};
+    bool edit_odo_init = false, tmr_odo_init = false;
     while (true) {
         uint32_t now_ms = to_ms_since_boot(get_absolute_time());
 
@@ -1645,6 +1651,14 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             }
         }
 
+        if (screen != prev_screen) {
+            menu_slide_step = 0;
+            edit_odo_init = false;
+            tmr_odo_init = false;
+            if (prev_screen == VIEW_CLOCK) clock_left_ms = now_ms;
+            if (screen == VIEW_CLOCK && (uint32_t)(now_ms - clock_left_ms) > 2000u) clock_resnap = true;
+            prev_screen = screen;
+        }
         // Render active screen
         if (!disp_sleep) {
             char line[48];
@@ -1778,7 +1792,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 } else {
                     render_clock_screen(&st, old_d, cur_d, slide_step,
                                         wave_frame, now_ms, ((now_ms / 250u) & 1u) == 0,
-                                        tmr_run, tmr_rem_ms, tmr_set_sec);
+                                        tmr_run, tmr_rem_ms, tmr_set_sec, clock_resnap);
+                    clock_resnap = false;
                 }
             } else if (screen == VIEW_PLAY_GAME) {
                 uint16_t sc = 0;
@@ -1818,8 +1833,6 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     ambient_shows_step(active_show, now_ms);
                 }
             } else if (screen == VIEW_TIMER) {
-                static odo_row_t tmr_odo;
-                static bool tmr_odo_init = false;
                 uint32_t s = (tmr_rem_ms + 999u) / 1000u;
                 snprintf(line, sizeof(line), "%02lu:%02lu",
                          (unsigned long)(s / 60u), (unsigned long)(s % 60u));
@@ -1940,8 +1953,6 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 // One-shot micro-hint after 6 s idle in any editor
                 draw_or_scroll(STR_EDIT_HINT, now_ms);
             } else if (screen == VIEW_EDIT_TIME) {
-                static odo_row_t edit_odo;
-                static bool edit_odo_init = false;
                 uint16_t edur = st.usb_present ? anim_scale_dur(ODO_EDIT_DUR_MS) : 0u;
                 bool busy = odo_row_busy(&edit_odo, now_ms);
                 bool blk = !busy && ((now_ms / 250u) & 1u) != 0 && (uint32_t)(now_ms - last_input_ms) > 500u;
