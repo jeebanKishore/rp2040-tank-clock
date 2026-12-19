@@ -2102,6 +2102,23 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         if (absolute_time_diff_us(now_abs, next_frame) < 0) {
             next_frame = delayed_by_us(now_abs, frame_us);
         }
-        sleep_until(next_frame);
+        bool ud = (APP_ULTRADIM_DUTY_Q4 > 0u) && !disp_sleep && fader.cur == 0u &&
+                  screen != VIEW_PLAY_SHOW && screen != VIEW_PLAY_GAME &&
+                  st.alarm_ringing == 0 && !pwr_stopping &&
+                  (!st.usb_present || (st.settings.brightness == 0u && st.ext.smart_mode && is_night_window(st.hour, st.min)));
+        if (ud) {
+            int64_t rem = absolute_time_diff_us(get_absolute_time(), next_frame);
+            if (rem > 1200) {
+                uint32_t slot = (uint32_t)rem / 4u;
+                for (uint32_t q = 0; q < 4u; q++) {
+                    max7219_set_shutdown(q >= APP_ULTRADIM_DUTY_Q4);
+                    sleep_us(slot);
+                }
+                max7219_set_shutdown(false);
+            }
+            sleep_until(next_frame);
+        } else {
+            sleep_until(next_frame);
+        }
     }
 }

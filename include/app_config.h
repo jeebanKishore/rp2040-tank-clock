@@ -55,6 +55,7 @@
 #define APP_AUTO_REPEAT_RATE_MS     150u
 #define APP_SHOW_CAP_MIN            0x03u
 #define APP_SHOW_CAP_SPAN           0x02u
+#define APP_ULTRADIM_DUTY_Q4        2u
 
 // --- Odometer Roll Engine ---
 #define ODO_DUR_MS          300   /* clock digit roll */
