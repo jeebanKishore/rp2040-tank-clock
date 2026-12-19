@@ -1436,7 +1436,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     } else if (btn == BTN_INPUT) {
                         if (edit_field < 3) edit_field++;
                         else {
-                            send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
+                            clock_settings_t out = st.settings;
+                            if (screen == VIEW_EDIT_AL1) {
+                                out.al1_en = ed_cfg.al1_en; out.al1_hour = ed_cfg.al1_hour;
+                                out.al1_min = ed_cfg.al1_min; out.al1_mode = ed_cfg.al1_mode;
+                            } else {
+                                out.al2_en = ed_cfg.al2_en; out.al2_hour = ed_cfg.al2_hour;
+                                out.al2_min = ed_cfg.al2_min; out.al2_mode = ed_cfg.al2_mode;
+                            }
+                            st.settings = out;
+                            send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &out);
                             send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
                             saved_hud_until_ms = now_ms + SAVED_HUD_MS;
                             if (*en) {
@@ -1570,13 +1579,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 case VIEW_EDIT_CHIME:
                     if (btn == BTN_MENU || btn == BTN_POWER) { send_audio_cue(shared, lock, AUDIO_CUE_BACK); cancel_hud_until_ms = now_ms + 500u; screen = VIEW_SUB_ALRMS; }
                     else if (btn == BTN_UP || btn == BTN_DOWN) ed_cfg.chime_en = (uint8_t)!ed_cfg.chime_en;
-                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
+                    else if (btn == BTN_INPUT) { clock_settings_t out = st.settings; out.chime_en = ed_cfg.chime_en; st.settings.chime_en = out.chime_en; send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &out); send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
                     break;
 
                 case VIEW_EDIT_FMT:
                     if (btn == BTN_MENU || btn == BTN_POWER) { send_audio_cue(shared, lock, AUDIO_CUE_BACK); cancel_hud_until_ms = now_ms + 500u; screen = VIEW_SUB_SETUP; }
                     else if (btn == BTN_UP || btn == BTN_DOWN) ed_cfg.fmt_24h = (uint8_t)!ed_cfg.fmt_24h;
-                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
+                    else if (btn == BTN_INPUT) { clock_settings_t out = st.settings; out.fmt_24h = ed_cfg.fmt_24h; st.settings.fmt_24h = out.fmt_24h; send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &out); send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
                     break;
 
                 case VIEW_EDIT_BRT:
@@ -1587,9 +1596,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     } else if (btn == BTN_UP) { if (ed_cfg.brightness < 16u) ed_cfg.brightness++; }
                     else if (btn == BTN_DOWN) { if (ed_cfg.brightness > 0u) ed_cfg.brightness--; }
                     else if (btn == BTN_INPUT) {
-                        send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
+                        clock_settings_t out = st.settings;
+                        out.brightness = ed_cfg.brightness;
+                        send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &out);
                         send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
-                        st.settings.brightness = ed_cfg.brightness;
+                        st.settings.brightness = out.brightness;
                         saved_hud_until_ms = now_ms + SAVED_HUD_MS;
                         screen = VIEW_CLOCK;
                     }
@@ -1604,7 +1615,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 case VIEW_EDIT_SND:
                     if (btn == BTN_MENU || btn == BTN_POWER) { send_audio_cue(shared, lock, AUDIO_CUE_BACK); cancel_hud_until_ms = now_ms + 500u; screen = VIEW_SUB_SETUP; }
                     else if (btn == BTN_UP || btn == BTN_DOWN) ed_cfg.sound_en = (uint8_t)!ed_cfg.sound_en;
-                    else if (btn == BTN_INPUT) { send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg); send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
+                    else if (btn == BTN_INPUT) { clock_settings_t out = st.settings; out.sound_en = ed_cfg.sound_en; st.settings.sound_en = out.sound_en; send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &out); send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
                     break;
             }
         }
@@ -1614,9 +1625,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             brt_dirty = false;
             brt_hud_until_ms = 0;
             saved_hud_until_ms = now_ms + SAVED_HUD_MS;
-            send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
+            clock_settings_t out = st.settings;
+            out.brightness = ed_cfg.brightness;
+            send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &out);
             send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
-            st.settings.brightness = ed_cfg.brightness; // Prevent EMI_REFRESH_MS reverting before Core 0 ticks
+            st.settings.brightness = out.brightness; // Prevent EMI_REFRESH_MS reverting before Core 0 ticks
         }
 
         // Pre-alarm visual sunrise (USB, 1..3 min before AL1/AL2)
@@ -1847,9 +1860,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 bool eat = false;
                 if (!mini_games_step(map_game_btn(btn), now_ms, &sc, &eat)) {
                     if (active_game == GAME_SNAKE && sc > st.settings.snake_hi) {
-                        ed_cfg = st.settings;
-                        ed_cfg.snake_hi = sc;
-                        send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
+                        clock_settings_t out = st.settings;
+                        out.snake_hi = sc;
+                        st.settings.snake_hi = sc;
+                        send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &out);
                     } else {
                         game_scores_t ns = st.scores;
                         bool dirty = false;
