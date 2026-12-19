@@ -14,6 +14,7 @@
 #include "odo_engine.h"
 #include "settings_store.h"
 #include "pico/stdlib.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -998,7 +999,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         uint32_t now_ms = to_ms_since_boot(get_absolute_time());
 
         uint32_t irq = spin_lock_blocking(lock);
-        st = *shared;
+        // Copy only Core 0 -> Core 1 snapshot (skips cmd_q[8] ring buffer)
+        memcpy(&st, shared, offsetof(shared_state_t, core1_heartbeat));
         shared->core1_heartbeat++;
         spin_unlock(lock, irq);
 
@@ -2387,23 +2389,6 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         if (absolute_time_diff_us(now_abs, next_frame) < 0) {
             next_frame = delayed_by_us(now_abs, frame_us);
         }
-#if APP_ULTRADIM_DUTY_Q4 > 0u
-        bool ud = !disp_sleep && fader.cur == 0u &&
-                  screen != VIEW_PLAY_SHOW && screen != VIEW_PLAY_GAME &&
-                  st.alarm_ringing == 0 && !pwr_stopping &&
-                  (!st.usb_present || (st.settings.brightness == 0u && st.ext.smart_mode && is_night_window(st.hour, st.min)));
-        if (ud) {
-            int64_t rem = absolute_time_diff_us(get_absolute_time(), next_frame);
-            if (rem > 1200) {
-                uint32_t slot = (uint32_t)rem / 4u;
-                for (uint32_t q = 0; q < 4u; q++) {
-                    max7219_set_shutdown(q >= APP_ULTRADIM_DUTY_Q4);
-                    sleep_us(slot);
-                }
-                max7219_set_shutdown(false);
-            }
-        }
-#endif
         sleep_until(next_frame);
     }
 }

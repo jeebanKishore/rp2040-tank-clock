@@ -144,6 +144,9 @@ static int32_t ob_x[3], ob_y[3], ob_vx[3], ob_vy[3];
 // Plucked string (40 nodes)
 static int16_t st_y[W], st_v[W];
 
+// Precomputed (v * 5) / 7 lookup for v in 0..7 (avoids Cortex-M0+ division)
+static const uint8_t SCALE_7_TO_5[8] = {0, 0, 1, 2, 2, 3, 4, 5};
+
 // Smooth 32-step sine wave (0..7)
 static const uint8_t SINE_32[32] = {
     3, 4, 5, 5, 6, 6, 7, 7, 7, 7, 6, 6, 5, 5, 4, 3,
@@ -353,7 +356,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         s_next_ms = now_ms + 8u; // 120 FPS Q8 fluid rain
         uint8_t z[MAX7219_NUM_MODULES];
         for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
-            z[m] = (uint8_t)(2 + ((SINE_32[((s_tick >> 3) + m * 5u) & 31u] * 5u) / 7u));
+            z[m] = (uint8_t)(2 + SCALE_7_TO_5[SINE_32[((s_tick >> 3) + m * 5u) & 31u]]);
         }
         max7219_set_module_intensities(z);
         for (int x = 0; x < W; x++) {
@@ -372,7 +375,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         uint8_t ph = (uint8_t)(s_tick >> 2);
         uint8_t z[MAX7219_NUM_MODULES];
         for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
-            z[m] = (uint8_t)(2 + ((SINE_32[(ph + m * 6u) & 31u] * 5u) / 7u));
+            z[m] = (uint8_t)(2 + SCALE_7_TO_5[SINE_32[(ph + m * 6u) & 31u]]);
         }
         max7219_set_module_intensities(z);
         for (int x = 0; x < W; x++) {

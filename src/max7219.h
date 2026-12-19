@@ -14,8 +14,6 @@ void max7219_refresh_registers_per_mod(const uint8_t levels[MAX7219_NUM_MODULES]
 void max7219_invalidate_cache(void);
 void max7219_clear(void);
 void max7219_flush(const uint8_t fb[MAX7219_NUM_MODULES][8]);
-void max7219_show_module_indices(void);
-void max7219_show_walking_pixel(uint8_t step);
 void max7219_draw_text(const char *text);
 void max7219_scroll_text_step(const char *text, int x_off);
 

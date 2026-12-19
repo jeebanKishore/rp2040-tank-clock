@@ -45,7 +45,7 @@
 #define APP_BRT_HUD_MS              1200u   // Keep B:xx HUD visible until save triggers
 #define APP_BRT_SAVE_DELAY_MS       1200u   // Save cleanly right as HUD closes
 #define APP_UI_FRAME_US             8333u   // 120.0 Hz fixed-timestep UI loop
-#define APP_SLEEP_FRAME_US          50000u  // 20.0 Hz polling when display is off
+#define APP_SLEEP_FRAME_US          100000u // 10.0 Hz polling when display is off (battery savings)
 #define APP_KEY_DEBOUNCE_SAMPLES    6u      // 6 x 8.33 ms = 50 ms RC-glitch immunity
 #define APP_SCROLL_LEAD_MS          600u
 #define APP_SCROLL_PX_MS            33u     // Exact 4 frames at 120 Hz (silky scroll)
@@ -55,7 +55,6 @@
 #define APP_AUTO_REPEAT_RATE_MS     150u
 #define APP_SHOW_CAP_MIN            0x03u
 #define APP_SHOW_CAP_SPAN           0x02u
-#define APP_ULTRADIM_DUTY_Q4        0u
 #define APP_FX_IN_MENUS             0
 
 // --- Odometer Roll Engine ---

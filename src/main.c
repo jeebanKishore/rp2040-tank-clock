@@ -2,12 +2,13 @@
 #include "app_config.h"
 #include "ds3231.h"
 #include "keypad_adc.h"
-#include "max7219.h"
 #include "power_mgr.h"
 #include "settings_store.h"
 #include "shared_state.h"
 #include "ui_engine.h"
+#include "hardware/clocks.h"
 #include "hardware/gpio.h"
+#include "hardware/i2c.h"
 #include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "pico/multicore.h"
@@ -101,7 +102,7 @@ static void cue_start(audio_cue_t cue) {
 static volatile uint32_t g_gp23_edge_ms = 0;
 static volatile uint32_t g_gp23_edges   = 0;
 
-static void gp23_irq_cb(uint gpio, uint32_t events) {
+static void __not_in_flash_func(gp23_irq_cb)(uint gpio, uint32_t events) {
     if (gpio == PIN_RTC_SQW_INT && (events & GPIO_IRQ_EDGE_FALL)) {
         g_gp23_edge_ms = to_ms_since_boot(get_absolute_time());
         g_gp23_edges++;
@@ -460,12 +461,16 @@ int main(void) {
                 spin_unlock(g_lock, irq);
 
                 if (!stable_usb) {
+                    (void)set_sys_clock_khz(48000, false); // Lower sysclk on battery backup
+                    (void)i2c_set_baudrate(RTC_I2C_PORT, RTC_I2C_BAUD_HZ);
                     outage_start_ms = now_ms;
                     next_tel_commit_ms = now_ms + (30u * 60000u);
                     gpio_put(PIN_IP5306_KEY, 1);
                     gp7_off_ms = now_ms + IP5306_KEY_PULSE_MS;
                     next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
                 } else {
+                    (void)set_sys_clock_khz(125000, false); // Restore full 125 MHz on USB
+                    (void)i2c_set_baudrate(RTC_I2C_PORT, RTC_I2C_BAUD_HZ);
                     if (outage_start_ms != 0) {
                         uint16_t mins = (uint16_t)((now_ms - outage_start_ms) / 60000u);
                         tel.last_outage_min = mins;
