@@ -1,5 +1,6 @@
 #include "ui_engine.h"
 #include "ambient_shows.h"
+#include "anim_engine.h"
 #include "app_config.h"
 #include "config.h"
 #include "strings.h"
@@ -56,7 +57,9 @@ typedef enum {
     VIEW_EDIT_SND,
     VIEW_EDIT_LOCK,
     VIEW_EDIT_TEMP_CAL,
-    VIEW_EDIT_SMART
+    VIEW_EDIT_SMART,
+    VIEW_EDIT_ANIM_SPEED,
+    VIEW_EDIT_DIGIT_FX
 } ui_screen_t;
 
 // 4-frame AC sine wave (4x5, cols 0..3, rows 0..4)
@@ -718,10 +721,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SHOW_WARP, STR_SHOW_PENDULUM, STR_SHOW_HELIX,
         STR_SHOW_RIPPLES, STR_SHOW_FIREFLIES
     };
-    static const char *const SUB_SETUP[9]  = {
+    static const char *const SUB_SETUP[11]  = {
         STR_SET_TIME, STR_SET_DATE, STR_SET_FORMAT,
         STR_SET_BRIGHTNESS, STR_SET_SOUND, STR_SET_DESK_LOCK,
-        STR_SET_TEMP_CAL, STR_SET_SMART_MODE, STR_SET_HWTEST
+        STR_SET_TEMP_CAL, STR_SET_SMART_MODE,
+        STR_SET_ANIM_SPEED, STR_SET_DIGIT_FX, STR_SET_HWTEST
     };
 
     while (true) {
@@ -1143,12 +1147,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_TOP_MENU;
                     else if (btn == BTN_DOWN) {
                         menu_old_str = SUB_SETUP[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 1u) % 9u);
+                        sub_idx = (uint8_t)((sub_idx + 1u) % 11u);
                         menu_new_str = SUB_SETUP[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_UP) {
                         menu_old_str = SUB_SETUP[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 8u) % 9u);
+                        sub_idx = (uint8_t)((sub_idx + 10u) % 11u);
                         menu_new_str = SUB_SETUP[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_INPUT || input_long_fired) {
@@ -1166,6 +1170,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                             else if (sub_idx == 5) screen = VIEW_EDIT_LOCK;
                             else if (sub_idx == 6) screen = VIEW_EDIT_TEMP_CAL;
                             else if (sub_idx == 7) screen = VIEW_EDIT_SMART;
+                            else if (sub_idx == 8) screen = VIEW_EDIT_ANIM_SPEED;
+                            else if (sub_idx == 9) screen = VIEW_EDIT_DIGIT_FX;
                             else {
                                 run_selftest_with_yield(shared, lock);
                                 screen = VIEW_CLOCK;
@@ -1367,6 +1373,43 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         send_ext_cmd(shared, lock, &ed_ext);
                         send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
                         st.ext.smart_mode = ed_ext.smart_mode;
+                        saved_hud_until_ms = now_ms + SAVED_HUD_MS;
+                        screen = VIEW_CLOCK;
+                    }
+                    break;
+
+                case VIEW_EDIT_ANIM_SPEED:
+                    if (btn == BTN_MENU || btn == BTN_POWER) {
+                        send_audio_cue(shared, lock, AUDIO_CUE_BACK);
+                        cancel_hud_until_ms = now_ms + 500u;
+                        screen = VIEW_SUB_SETUP;
+                    } else if (btn == BTN_UP || btn == BTN_DOWN) {
+                        int d = (btn == BTN_UP) ? 1 : 3;
+                        uint8_t s = (uint8_t)((EXT_GET_ANIM_SPEED(ed_ext) + d) & 0x03u);
+                        EXT_SET_ANIM_SPEED(ed_ext, s);
+                    } else if (btn == BTN_INPUT) {
+                        anim_set_global_speed((anim_speed_t)EXT_GET_ANIM_SPEED(ed_ext));
+                        send_ext_cmd(shared, lock, &ed_ext);
+                        send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
+                        st.ext.anim_cfg = ed_ext.anim_cfg;
+                        saved_hud_until_ms = now_ms + SAVED_HUD_MS;
+                        screen = VIEW_CLOCK;
+                    }
+                    break;
+
+                case VIEW_EDIT_DIGIT_FX:
+                    if (btn == BTN_MENU || btn == BTN_POWER) {
+                        send_audio_cue(shared, lock, AUDIO_CUE_BACK);
+                        cancel_hud_until_ms = now_ms + 500u;
+                        screen = VIEW_SUB_SETUP;
+                    } else if (btn == BTN_UP || btn == BTN_DOWN) {
+                        int d = (btn == BTN_UP) ? 1 : 3;
+                        uint8_t f = (uint8_t)((EXT_GET_DIGIT_FX(ed_ext) + d) & 0x03u);
+                        EXT_SET_DIGIT_FX(ed_ext, f);
+                    } else if (btn == BTN_INPUT) {
+                        send_ext_cmd(shared, lock, &ed_ext);
+                        send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
+                        st.ext.anim_cfg = ed_ext.anim_cfg;
                         saved_hud_until_ms = now_ms + SAVED_HUD_MS;
                         screen = VIEW_CLOCK;
                     }
@@ -1840,6 +1883,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 draw_or_scroll(line, now_ms);
             } else if (screen == VIEW_EDIT_SMART) {
                 draw_or_scroll(ed_ext.smart_mode ? STR_SMART_ON : STR_SMART_OFF, now_ms);
+            } else if (screen == VIEW_EDIT_ANIM_SPEED) {
+                static const char *const SPD_NAMES[4] = {
+                    STR_SPD_SMOOTH, STR_SPD_ZEN, STR_SPD_CLASSIC, STR_SPD_TURBO
+                };
+                draw_or_scroll(SPD_NAMES[EXT_GET_ANIM_SPEED(ed_ext)], now_ms);
+            } else if (screen == VIEW_EDIT_DIGIT_FX) {
+                static const char *const FX_NAMES[4] = {
+                    STR_FX_ROLL, STR_FX_DROP, STR_FX_RAIN, STR_FX_WIPE
+                };
+                draw_or_scroll(FX_NAMES[EXT_GET_DIGIT_FX(ed_ext) & 3u], now_ms);
             } else if (screen == VIEW_EDIT_CHIME) {
                 draw_or_scroll(ed_cfg.chime_en ? STR_CHIME_ON : STR_CHIME_OFF, now_ms);
             } else if (screen == VIEW_EDIT_FMT) {

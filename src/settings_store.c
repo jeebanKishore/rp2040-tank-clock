@@ -197,6 +197,7 @@ void settings_load_ext_defaults(ext_settings_t *out) {
     out->desk_lock      = 0;
     out->clock_face     = 0;
     out->smart_mode     = 1; // Default ON
+    out->anim_cfg       = 0; // Default SMOOTH + ROLL
 }
 
 bool settings_load_ext(ext_settings_t *out) {

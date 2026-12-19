@@ -40,8 +40,13 @@ typedef struct {
     uint8_t  desk_lock;       // 1 = guard SET TIME/DATE/ALARMS behind 2 s INPUT hold
     uint8_t  clock_face;      // 0 = Bold 7x8, 1 = HH:MM:SS, 2 = HH:MM + Temp
     uint8_t  smart_mode;      // 1 = Smart Clock (night zero-motion + circadian dim + sunrise), 0 = OFF
-    uint8_t  reserved;
+    uint8_t  anim_cfg;        // Bits 0..1: anim_speed (0=SMOOTH,1=ZEN,2=CLASSIC,3=TURBO); Bits 2..4: digit_fx (0=ROLL,1=DROP,2=RAIN,3=WIPE)
 } ext_settings_t;
+
+#define EXT_GET_ANIM_SPEED(e) ((e).anim_cfg & 0x03u)
+#define EXT_GET_DIGIT_FX(e)   (((e).anim_cfg >> 2) & 0x07u)
+#define EXT_SET_ANIM_SPEED(e, s) ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x03u) | ((s) & 0x03u)))
+#define EXT_SET_DIGIT_FX(e, f)   ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x1Cu) | (((f) & 0x07u) << 2)))
 
 typedef struct {
     uint16_t breakout_hi;

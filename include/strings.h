@@ -63,6 +63,8 @@
 #define STR_SET_DESK_LOCK    "DESK LOCK"
 #define STR_SET_TEMP_CAL     "TEMP CAL"
 #define STR_SET_SMART_MODE   "SMART CLOCK"
+#define STR_SET_ANIM_SPEED   "ANIM SPEED"
+#define STR_SET_DIGIT_FX     "DIGIT FX"
 #define STR_SET_HWTEST       "HARDWARE TEST"
 
 // Status / Feedback banners
@@ -89,6 +91,14 @@
 #define STR_SMART_OFF        "SMART OFF"
 #define STR_SHUFFLE_ON       "SHUFFLE ON"
 #define STR_SHUFFLE_OFF      "SHUFFLE OFF"
+#define STR_SPD_SMOOTH       "SMOOTH"
+#define STR_SPD_ZEN          "ZEN"
+#define STR_SPD_CLASSIC      "CLASSIC"
+#define STR_SPD_TURBO        "TURBO"
+#define STR_FX_ROLL          "ROLL"
+#define STR_FX_DROP          "DROP"
+#define STR_FX_RAIN          "RAIN"
+#define STR_FX_WIPE          "WIPE"
 #define STR_LOCKED           "LOCKED"
 #define STR_UNLOCKED         "UNLOCKED"
 #define STR_HOLD_INPUT       "HOLD INP"
