@@ -363,6 +363,7 @@ static void send_audio_cue(shared_state_t *shared, spin_lock_t *lock, audio_cue_
 
 // Handshakes exclusive ownership of I2C0/GP7/GP8 from Core 0 during hw_selftest_run()
 static void run_selftest_with_yield(shared_state_t *shared, spin_lock_t *lock) {
+    max7219_set_intensity_cap(0x0Fu);
     uint32_t irq = spin_lock_blocking(lock);
     shared->core1_req_bus_yield = true;
     spin_unlock(lock, irq);
@@ -885,6 +886,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     bool sw_run = false;
 
     game_id_t active_game = GAME_SNAKE;
+    uint16_t  game_session_best = 0;
     show_id_t active_show = SHOW_RAIN;
 
     int8_t cur_d[4] = {-1, -1, -1, -1};
@@ -1337,6 +1339,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_INPUT) {
                         active_game = (game_id_t)sub_idx; menu_slide_step = 0;
+                        game_session_best = 0;
                         mini_games_start(active_game, now_ms);
                         screen = VIEW_PLAY_GAME;
                     }
@@ -1951,6 +1954,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 uint16_t sc = 0;
                 bool eat = false;
                 if (!mini_games_step(map_game_btn(btn), now_ms, &sc, &eat)) {
+                    if (game_session_best > sc) sc = game_session_best;
                     if (active_game == GAME_SNAKE && sc > st.settings.snake_hi) {
                         clock_settings_t out = st.settings;
                         out.snake_hi = sc;
@@ -1971,8 +1975,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     }
                     fader_set_target(&fader, (st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS), 0, false, now_ms);
                     screen = VIEW_SUB_GAMES;
-                } else if (eat && st.settings.sound_en) {
-                    send_audio_cue(shared, lock, AUDIO_CUE_TICK);
+                } else {
+                    if (sc > game_session_best) game_session_best = sc;
+                    if (eat && st.settings.sound_en) {
+                        send_audio_cue(shared, lock, AUDIO_CUE_TICK);
+                    }
                 }
             } else if (screen == VIEW_PLAY_SHOW) {
                 if (shuffle_hud_until_ms != 0 && (int32_t)(shuffle_hud_until_ms - now_ms) > 0) {
@@ -2237,7 +2244,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         if (absolute_time_diff_us(now_abs, next_frame) < 0) {
             next_frame = delayed_by_us(now_abs, frame_us);
         }
-        bool ud = (APP_ULTRADIM_DUTY_Q4 > 0u) && !disp_sleep && fader.cur == 0u &&
+#if APP_ULTRADIM_DUTY_Q4 > 0u
+        bool ud = !disp_sleep && fader.cur == 0u &&
                   screen != VIEW_PLAY_SHOW && screen != VIEW_PLAY_GAME &&
                   st.alarm_ringing == 0 && !pwr_stopping &&
                   (!st.usb_present || (st.settings.brightness == 0u && st.ext.smart_mode && is_night_window(st.hour, st.min)));
@@ -2251,9 +2259,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 }
                 max7219_set_shutdown(false);
             }
-            sleep_until(next_frame);
-        } else {
-            sleep_until(next_frame);
         }
+#endif
+        sleep_until(next_frame);
     }
 }

@@ -171,6 +171,7 @@ static void clamp_ext(ext_settings_t *e) {
     if ((e->clock_face & 0x07u) > 2u) e->clock_face &= 0xF8u;
     if (((e->clock_face >> 3) & 0x1Fu) > 17u) e->clock_face &= 0x07u;
     if (e->smart_mode > 1)  e->smart_mode = 1;
+    if (EXT_GET_DIGIT_FX(*e) > 4u) EXT_SET_DIGIT_FX(*e, 4u);
 }
 
 static bool read_ext_slot(uint16_t mem_addr, ext_record_t *rec) {

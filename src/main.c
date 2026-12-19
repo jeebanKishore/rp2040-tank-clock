@@ -269,7 +269,7 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                     int mo = 0, dy = 0, sh = 0;
                     char lbl[16] = {0};
                     if (sscanf(line + 10, "%d-%d %d %15[^\r\n]", &mo, &dy, &sh, lbl) == 4 &&
-                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh <= 15) {
+                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh < 35) {
                         uint8_t slot = MAX_SPECIAL_EVENTS;
                         for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
                             special_event_t tmp = {0};
@@ -318,7 +318,6 @@ int main(void) {
     (void)telemetry_load(&tel);
     g_shared.last_outage_min = tel.last_outage_min;
     g_shared.cum_bat_min     = tel.cum_bat_min;
-    (void)settings_load_ext(&g_shared.ext);
 
     ds3231_state_t rtc = {0};
     if (!ds3231_read_state(&rtc)) {
@@ -635,10 +634,12 @@ int main(void) {
             switch (msg.cmd) {
                 case CORE_CMD_SET_TIME:
                     (void)ds3231_set_time(msg.p1, msg.p2, 0);
+                    next_rtc_ms = now_ms;
                     break;
                 case CORE_CMD_SET_DATE: {
                     uint8_t dow = calc_dow_ds3231((uint16_t)(2000u + msg.p1), msg.p2, msg.p3);
                     (void)ds3231_set_date(msg.p1, msg.p2, msg.p3, dow);
+                    next_rtc_ms = now_ms;
                     break;
                 }
                 case CORE_CMD_SAVE_SETTINGS:
