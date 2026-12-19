@@ -224,7 +224,7 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         max7219_set_intensity(BNC_SHADES[0]);
     } else if (id == SHOW_BREAKOUT) {
         sb_bx_q8 = 6 * 256; sb_by_q8 = 4 * 256;
-        sb_dx_q8 = 108; sb_dy_q8 = 72;
+        sb_dx_q8 = 54; sb_dy_q8 = 36;
         sb_py = 3; sb_stage = 0; sb_charge_cnt = 0;
         sb_blaster = false; sb_bolt_x = -1;
         sb_load_stage(0);
@@ -572,11 +572,11 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         if (sb_by_q8 <= 0) {
             sb_by_q8 = 0;
             sb_dy_q8 = (sb_dy_q8 < 0) ? -sb_dy_q8 : sb_dy_q8;
-            if (sb_dy_q8 < 38) sb_dy_q8 = 38;
+            if (sb_dy_q8 < 18) sb_dy_q8 = 18;
         } else if (sb_by_q8 >= 7 * 256) {
             sb_by_q8 = 7 * 256;
             sb_dy_q8 = (sb_dy_q8 > 0) ? -sb_dy_q8 : sb_dy_q8;
-            if (sb_dy_q8 > -38) sb_dy_q8 = -38;
+            if (sb_dy_q8 > -18) sb_dy_q8 = -18;
         }
         if (sb_bx_q8 >= 39 * 256) {
             sb_bx_q8 = 39 * 256;
@@ -601,13 +601,13 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         // Paddle bounce with realistic variable deflection angles
         if (bx <= 1) {
             sb_bx_q8 = 2 * 256;
-            sb_dx_q8 = 96 + (int32_t)(next_rng() % 32u);
+            sb_dx_q8 = 46 + (int32_t)(next_rng() % 16u);
             if (by <= sb_py) {
-                sb_dy_q8 = -(115 + (int32_t)(next_rng() % 50u));
+                sb_dy_q8 = -(56 + (int32_t)(next_rng() % 26u));
             } else if (by >= sb_py + 2) {
-                sb_dy_q8 = (115 + (int32_t)(next_rng() % 50u));
+                sb_dy_q8 = (56 + (int32_t)(next_rng() % 26u));
             } else {
-                int32_t mag = 45 + (int32_t)(next_rng() % 50u);
+                int32_t mag = 22 + (int32_t)(next_rng() % 26u);
                 sb_dy_q8 = (next_rng() & 1u) ? mag : -mag;
             }
             sb_flash[0] = 12u;
@@ -618,11 +618,11 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             sb_bricks[bx - 24] &= (uint8_t)~(1u << by);
             if (prev_bx != bx) sb_dx_q8 = -sb_dx_q8;
             else               sb_dy_q8 = -sb_dy_q8;
-            sb_dy_q8 += (int32_t)((int)(next_rng() % 21u) - 10);
-            if (sb_dy_q8 > 175) sb_dy_q8 = 175;
-            if (sb_dy_q8 < -175) sb_dy_q8 = -175;
-            if (sb_dy_q8 >= 0 && sb_dy_q8 < 35) sb_dy_q8 = 35;
-            if (sb_dy_q8 < 0 && sb_dy_q8 > -35) sb_dy_q8 = -35;
+            sb_dy_q8 += (int32_t)((int)(next_rng() % 11u) - 5);
+            if (sb_dy_q8 > 85) sb_dy_q8 = 85;
+            if (sb_dy_q8 < -85) sb_dy_q8 = -85;
+            if (sb_dy_q8 >= 0 && sb_dy_q8 < 18) sb_dy_q8 = 18;
+            if (sb_dy_q8 < 0 && sb_dy_q8 > -18) sb_dy_q8 = -18;
             sb_flash[bx / 8] = 0x0Fu;
             if (++sb_charge_cnt >= 5u) {
                 sb_charge_cnt = 0;
@@ -645,7 +645,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             }
         }
         if (sb_bolt_x >= 0) {
-            sb_bolt_x += 1; // Check every column 24..38 (no odd-column skip)
+            if ((s_tick & 1u) == 0) sb_bolt_x += 1; // Smooth readable bolt, every col 24..38
             if (sb_bolt_x >= 24 && sb_bolt_x <= 38) {
                 int bi = sb_bolt_x - 24;
                 if (sb_bricks[bi] & (1u << sb_bolt_y)) {
@@ -665,8 +665,8 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             sb_load_stage(sb_stage);
             sb_bx_q8 = 6 * 256;
             sb_by_q8 = (int32_t)((1 + (next_rng() % 6u)) * 256);
-            sb_dx_q8 = 108;
-            sb_dy_q8 = (next_rng() & 1u) ? 78 : -78;
+            sb_dx_q8 = 54;
+            sb_dy_q8 = (next_rng() & 1u) ? 38 : -38;
             sb_bolt_x = -1;
             for (int m = 0; m < MAX7219_NUM_MODULES; m++) sb_flash[m] = 14u;
         }
