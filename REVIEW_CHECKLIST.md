@@ -12,7 +12,7 @@ Use this document alongside [ARCHITECTURE.md](ARCHITECTURE.md) when asking an ex
 
 ## 1. Dual-Core Concurrency & Watchdog Safety
 - [ ] Verify every read/write to `shared_state_t` (`src/main.c`, `src/ui_engine.c`) is properly protected by `g_lock` (`spin_lock_blocking` / `spin_unlock`).
-- [ ] Check whether `CORE_CMD_*` single-slot command passing can drop a command if Core 1 emits two commands within Core 0's `20 ms` tick (e.g., `KEY_CHIRP` followed immediately by `SAVE_SETTINGS`).
+- [x] resolved — Check whether `CORE_CMD_*` single-slot command passing can drop a command if Core 1 emits two commands within Core 0's `20 ms` tick (e.g., `KEY_CHIRP` followed immediately by `SAVE_SETTINGS`).
 - [ ] Check `core1_pause_wd` behavior during `hw_selftest_run()` — could Core 1 hang indefinitely while `core1_pause_wd == true`, defeating the hardware watchdog?
 - [ ] Confirm `I2C0` is touched **only** on Core 0 and `SPI0` + `ADC0`/`ADC2` are touched **only** on Core 1 (check `hw_selftest_run()` called from Core 1! **Known audit point:** `hw_selftest_run()` calls `ds3231_read_state()` and `i2c_write_timeout_us()` on Core 1 while Core 0 may also poll `I2C0`!).
 
@@ -24,7 +24,7 @@ Use this document alongside [ARCHITECTURE.md](ARCHITECTURE.md) when asking an ex
 
 ## 3. Logic, Edge Cases & Timekeeping
 - [ ] Check `uint32_t` millisecond wraparound safety (`(int32_t)(a - b) >= 0`) across `main.c`, `ui_engine.c`, `mini_games.c`, and `ambient_shows.c`.
-- [ ] Check `VIEW_EDIT_DATE`: days per month (e.g., Feb 28/29, Apr 30) and day-of-week (`dow`) calculation — currently `ds3231_set_date(p1, p2, p3, 1)` hardcodes `dow = 1` (Sunday)!
+- [x] resolved — Check `VIEW_EDIT_DATE`: days per month (e.g., Feb 28/29, Apr 30) and day-of-week (`dow`) calculation — currently `ds3231_set_date(p1, p2, p3, 1)` hardcodes `dow = 1` (Sunday)!
 - [ ] Check `ONCE` alarm + `SNOOZE` interaction in `src/main.c` (auto-disable happens when alarm triggers; snooze still fires once and clears cleanly).
 - [ ] Check `settings_store.c`: `AT24C32` 32-byte page write boundary safety (verify `sizeof(eeprom_record_t) <= 32` at compile time with `_Static_assert`!).
 - [ ] Check `VIEW_INFO` scroll reset when cycling between full date, temperature, and power status strings.

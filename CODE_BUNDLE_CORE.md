@@ -1,3 +1,5 @@
+> STALE — source of truth is src/.
+
 # RP2040 Desktop Tank Clock - Code Bundle (Core)
 
 ## `CMakeLists.txt`
