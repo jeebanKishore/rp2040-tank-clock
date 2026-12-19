@@ -267,7 +267,8 @@ static void run_selftest_with_yield(shared_state_t *shared, spin_lock_t *lock) {
 static void render_clock_screen(const shared_state_t *st,
                                 const int8_t old_d[4], const int8_t new_d[4],
                                 const uint8_t slide_step[4],
-                                uint8_t wave_frame, uint32_t now_ms, bool blink_on) {
+                                uint8_t wave_frame, uint32_t now_ms, bool blink_on,
+                                bool tmr_run, uint32_t tmr_rem_ms, uint32_t tmr_set_sec) {
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
 
     // Module [0]: Top-left = USB AC wave / Battery (blink 0.5 Hz if cum_bat_min >= 180)
@@ -303,6 +304,13 @@ static void render_clock_screen(const shared_state_t *st,
     if (al2_vis) {
         set_px(fb[0], 5, 6); set_px(fb[0], 6, 6); set_px(fb[0], 7, 6);
         set_px(fb[0], 5, 7); set_px(fb[0], 6, 7); set_px(fb[0], 7, 7);
+    }
+    // Subtle background timer progress bar across row 5 of Module [0]
+    if (tmr_run && tmr_set_sec > 0) {
+        uint32_t total_ms = tmr_set_sec * 1000u;
+        int lit = (int)((tmr_rem_ms * 8u + total_ms - 1u) / total_ms);
+        if (lit > 8) lit = 8;
+        for (int c = 0; c < lit; c++) set_px(fb[0], c, 5);
     }
 
     // Modules [1..4]: 7x8 thick digits with lub-dub heartbeat colon across [2|3]
@@ -626,6 +634,14 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t peek_until_ms = 0;
     uint32_t shimmer_start_ms = 0;
     uint8_t  last_shimmer_hr = 0xFF;
+    // 1-touch Quick Timer (long-press INPUT on VIEW_CLOCK)
+    static const uint16_t QT_PRESETS_SEC[5] = {300u, 600u, 900u, 1500u, 2700u};
+    bool     qt_active = false;
+    uint8_t  qt_idx = 0;
+    uint32_t qt_commit_ms = 0;
+    uint32_t qt_hold_start_ms = 0;
+    bool     qt_hold_fired = false;
+    char     qt_buf[12] = {0};
 
     // Timer & Stopwatch state
     uint32_t tmr_set_sec = 300u, tmr_rem_ms = 300000u, tmr_last_ms = 0;
@@ -877,6 +893,38 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         } else {
             menu_hold_start_ms = 0;
             menu_hold_fired = false;
+        }
+
+        // 1-touch Quick Timer: long-press INPUT (1 s) on VIEW_CLOCK cycles presets
+        if (screen == VIEW_CLOCK && input_held && !st.alarm_ringing) {
+            if (qt_hold_start_ms == 0) {
+                qt_hold_start_ms = now_ms;
+                qt_hold_fired = false;
+            } else if (!qt_hold_fired && (uint32_t)(now_ms - qt_hold_start_ms) >= 1000u) {
+                qt_hold_fired = true;
+                if (!qt_active) {
+                    qt_active = true;
+                    qt_idx = 0;
+                } else {
+                    qt_idx = (uint8_t)((qt_idx + 1u) % 5u);
+                }
+                tmr_set_sec = QT_PRESETS_SEC[qt_idx];
+                tmr_rem_ms = tmr_set_sec * 1000u;
+                snprintf(qt_buf, sizeof(qt_buf), "QT %02uM", (unsigned)(tmr_set_sec / 60u));
+                qt_commit_ms = now_ms + 1500u;
+                send_audio_cue(shared, lock, AUDIO_CUE_TICK);
+                btn = BTN_NONE;
+            }
+        } else {
+            qt_hold_start_ms = 0;
+            qt_hold_fired = false;
+        }
+        if (qt_active && (int32_t)(now_ms - qt_commit_ms) >= 0) {
+            qt_active = false;
+            tmr_run = true;
+            tmr_done = false;
+            tmr_last_ms = now_ms;
+            send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
         }
 
         // Desk Lock 2 s INPUT hold detector for guarded submenus
@@ -1486,6 +1534,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
                 if (pwr_stopping) {
                     render_power_stop_bar(now_ms - pwr_stop_start_ms);
+                } else if (qt_active) {
+                    max7219_draw_text(qt_buf);
                 } else if (cancel_hud_until_ms != 0 && (int32_t)(cancel_hud_until_ms - now_ms) > 0) {
                     max7219_draw_text(STR_CANCEL);
                 } else if (lock_hud_until_ms != 0 && (int32_t)(lock_hud_until_ms - now_ms) > 0) {
@@ -1523,7 +1573,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     max7219_draw_text(line);
                 } else {
                     render_clock_screen(&st, old_d, cur_d, slide_step,
-                                        wave_frame, now_ms, ((now_ms / 250u) & 1u) == 0);
+                                        wave_frame, now_ms, ((now_ms / 250u) & 1u) == 0,
+                                        tmr_run, tmr_rem_ms, tmr_set_sec);
                 }
             } else if (screen == VIEW_PLAY_GAME) {
                 uint16_t sc = 0;
@@ -1644,6 +1695,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 }
             } else if (screen == VIEW_SUB_SETUP) {
                 draw_or_scroll(SUB_SETUP[sub_idx], now_ms);
+            } else if ((screen >= VIEW_EDIT_TIME && screen <= VIEW_EDIT_SMART) &&
+                       (uint32_t)(now_ms - last_input_ms) >= 6000u &&
+                       (uint32_t)(now_ms - last_input_ms) < 12000u) {
+                // One-shot micro-hint after 6 s idle in any editor
+                draw_or_scroll(STR_EDIT_HINT, now_ms);
             } else if (screen == VIEW_EDIT_TIME) {
                 bool blk = ((now_ms / 250u) & 1u) != 0;
                 char hbuf[4], mbuf[4];
