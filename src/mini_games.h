@@ -31,4 +31,8 @@ void mini_games_start(game_id_t id, uint32_t seed);
 bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
                      uint16_t *out_score, bool *eat_chirp);
 
+// Advances the active game using an onboard AI controller (for ambient shows).
+// Auto-restarts silently on game over; does not emit audio or save high scores.
+void mini_games_ai_step(uint32_t now_ms);
+
 #endif // MINI_GAMES_H

@@ -479,3 +479,99 @@ bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
     *out_score = g_score;
     return true;
 }
+
+static uint32_t g_ai_restart_ms = 0;
+
+static bool snake_ai_safe(int8_t dx, int8_t dy) {
+    // Reject 180-deg reversal
+    if (dx == -sn_last_dx && dy == -sn_last_dy) return false;
+    int8_t nx = (int8_t)((sn_x[0] + dx + ARENA_W) % ARENA_W);
+    int8_t ny = (int8_t)((sn_y[0] + dy + ARENA_H) % ARENA_H);
+    for (uint8_t i = 0; i < sn_len; i++) {
+        if (sn_x[i] == nx && sn_y[i] == ny) return false;
+    }
+    return true;
+}
+
+void mini_games_ai_step(uint32_t now_ms) {
+    if (g_game_over) {
+        if (g_ai_restart_ms == 0) {
+            g_ai_restart_ms = now_ms + 800u;
+        } else if ((int32_t)(now_ms - g_ai_restart_ms) >= 0) {
+            g_ai_restart_ms = 0;
+            mini_games_start(g_game, now_ms ^ 0xA53Cu);
+        }
+        return;
+    }
+    g_ai_restart_ms = 0;
+
+    game_btn_t btn = GB_NONE;
+    bool down_held = false;
+
+    if (g_game == GAME_SNAKE) {
+        static const int8_t DIRS[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+        static const game_btn_t DBTN[4] = {GB_UP, GB_DOWN, GB_LEFT, GB_RIGHT};
+        int best_dist = 9999;
+        int best_i = -1;
+        for (int i = 0; i < 4; i++) {
+            if (!snake_ai_safe(DIRS[i][0], DIRS[i][1])) continue;
+            int nx = (sn_x[0] + DIRS[i][0] + ARENA_W) % ARENA_W;
+            int ny = (sn_y[0] + DIRS[i][1] + ARENA_H) % ARENA_H;
+            int dx = nx - food_x; if (dx < 0) dx = -dx;
+            int dy = ny - food_y; if (dy < 0) dy = -dy;
+            if (dx > ARENA_W / 2) dx = ARENA_W - dx;
+            if (dy > ARENA_H / 2) dy = ARENA_H - dy;
+            int dist = dx + dy;
+            if (dist < best_dist) { best_dist = dist; best_i = i; }
+        }
+        if (best_i >= 0) btn = DBTN[best_i];
+    } else if (g_game == GAME_JUMP) {
+        if (obs_x >= 7 && obs_x <= 9 && jmp_y == 6) {
+            btn = GB_UP;
+        }
+    } else if (g_game == GAME_PONG) {
+        static uint32_t next_p_ms = 0;
+        if ((int32_t)(now_ms - next_p_ms) >= 0) {
+            next_p_ms = now_ms + 45u;
+            int target = ball_y - 1;
+            if (target < 0) target = 0;
+            if (target > 5) target = 5;
+            if (p1_y < target) btn = GB_DOWN;
+            else if (p1_y > target) btn = GB_UP;
+        }
+    } else if (g_game == GAME_SPACE) {
+        static uint32_t next_s_ms = 0;
+        int best_x = 999, tgt_y = sp_ship_y;
+        for (int i = 0; i < 6; i++) {
+            if (!sp_en_type[i]) continue;
+            int ex = (int)(sp_en_x_q8[i] >> 8);
+            if (ex >= 0 && ex < best_x) { best_x = ex; tgt_y = sp_en_y[i]; }
+        }
+        if ((int32_t)(now_ms - next_s_ms) >= 0) {
+            next_s_ms = now_ms + 55u;
+            if (best_x < 999) {
+                if (sp_ship_y < tgt_y) btn = GB_DOWN;
+                else if (sp_ship_y > tgt_y) btn = GB_UP;
+                else btn = GB_OK;
+            }
+        }
+    } else if (g_game == GAME_DINO) {
+        for (int i = 0; i < 3; i++) {
+            if (!dino_otype[i]) continue;
+            int ox = (int)(dino_ox_q8[i] >> 8);
+            if (ox >= 6 && ox <= 13) {
+                if (dino_otype[i] == 3) {
+                    down_held = true;
+                    btn = GB_DOWN;
+                } else if (dino_y_q8 >= 6 * 256) {
+                    btn = GB_UP;
+                }
+                break;
+            }
+        }
+    }
+
+    uint16_t dummy_sc = 0;
+    bool dummy_eat = false;
+    (void)mini_games_step(btn, down_held, now_ms, &dummy_sc, &dummy_eat);
+}

@@ -66,6 +66,11 @@
 #define STR_SHOW_SORT        "SORTING"
 #define STR_SHOW_HEART       "HEART"
 #define STR_SHOW_ECG         "ECG"
+#define STR_SHOW_AI_SNAKE    "AI SNAKE"
+#define STR_SHOW_AI_JUMP     "AI JUMP"
+#define STR_SHOW_AI_PONG     "AI PONG"
+#define STR_SHOW_AI_SPACE    "AI SPACE"
+#define STR_SHOW_AI_DINO     "AI DINO"
 
 // Settings submenu
 #define STR_SET_TIME         "SET TIME"

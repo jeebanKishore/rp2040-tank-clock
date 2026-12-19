@@ -41,6 +41,11 @@ typedef enum {
     SHOW_SORT,
     SHOW_HEART,
     SHOW_ECG,
+    SHOW_AI_SNAKE,
+    SHOW_AI_JUMP,
+    SHOW_AI_PONG,
+    SHOW_AI_SPACE,
+    SHOW_AI_DINO,
     SHOW_COUNT
 } show_id_t;
 

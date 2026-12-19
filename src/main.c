@@ -288,7 +288,7 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                     int mo = 0, dy = 0, sh = 0;
                     char lbl[16] = {0};
                     if (sscanf(line + 10, "%d-%d %d %15[^\r\n]", &mo, &dy, &sh, lbl) == 4 &&
-                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh < 37) {
+                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh < 42) {
                         uint8_t slot = MAX_SPECIAL_EVENTS;
                         for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
                             special_event_t tmp = {0};

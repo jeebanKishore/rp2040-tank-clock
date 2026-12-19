@@ -958,7 +958,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SHOW_CRADLE, STR_SHOW_ORBIT, STR_SHOW_STRING,
         STR_SHOW_FIRE, STR_SHOW_MATRIX, STR_SHOW_ANT,
         STR_SHOW_MAZE, STR_SHOW_SORT,
-        STR_SHOW_HEART, STR_SHOW_ECG
+        STR_SHOW_HEART, STR_SHOW_ECG,
+        STR_SHOW_AI_SNAKE, STR_SHOW_AI_JUMP, STR_SHOW_AI_PONG,
+        STR_SHOW_AI_SPACE, STR_SHOW_AI_DINO
     };
     static const char *const SUB_SETUP[12]  = {
         STR_SET_TIME, STR_SET_DATE, STR_SET_FORMAT,
