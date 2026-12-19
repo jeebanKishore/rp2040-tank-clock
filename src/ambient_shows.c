@@ -26,6 +26,44 @@ static uint16_t s_tick = 0;
 #define STAR_N 18
 static uint8_t star_x[STAR_N], star_y[STAR_N], star_ph[STAR_N];
 
+// New shows state (P12)
+static uint8_t fire_h[H + 1][W];
+static int16_t mtx_y[W];
+static uint8_t mtx_spd[W], mtx_len[W];
+static uint8_t ant_g[H][W];
+static uint8_t ant_x, ant_y, ant_dir, ant_stall;
+static uint16_t ant_moves, ant_last_pop;
+#define MZ_W 19
+#define MZ_H 3
+static uint8_t mz_walls[H][W];
+static uint8_t mz_vis[MZ_W * MZ_H];
+static uint8_t mz_stk[MZ_W * MZ_H];
+static uint8_t mz_prev[MZ_W * MZ_H];
+static uint8_t mz_path[MZ_W * MZ_H];
+static int8_t  mz_sp, mz_plen, mz_pidx;
+static uint8_t mz_phase;
+static uint32_t mz_hold_ms;
+static uint8_t srt_v[W];
+static uint8_t srt_alg, srt_i, srt_j, srt_lo, srt_hi, srt_dir, srt_phase;
+static uint32_t srt_hold_ms;
+
+static void mz_reset(void) {
+    memset(mz_walls, 1, sizeof(mz_walls));
+    memset(mz_vis, 0, sizeof(mz_vis));
+    mz_stk[0] = 0; mz_sp = 0; mz_vis[0] = 1;
+    mz_walls[1][1] = 0;
+    mz_phase = 0; mz_plen = 0; mz_pidx = 0;
+}
+
+static void srt_reset(void) {
+    for (int i = 0; i < W; i++) srt_v[i] = (uint8_t)((i % H) + 1);
+    for (int i = W - 1; i > 0; i--) {
+        int j = (int)(next_rng() % (uint32_t)(i + 1));
+        uint8_t t = srt_v[i]; srt_v[i] = srt_v[j]; srt_v[j] = t;
+    }
+    srt_i = 0; srt_j = 0; srt_lo = 0; srt_hi = W - 1; srt_dir = 1; srt_phase = 0;
+}
+
 // Rain (Q8 fixed point y for silky 60 FPS motion)
 static int32_t rain_y_q8[W];
 static uint8_t rain_spd_q8[W];
@@ -218,6 +256,22 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
             star_y[i] = (uint8_t)(next_rng() % H);
             star_ph[i] = (uint8_t)(next_rng() & 63u);
         }
+    } else if (id == SHOW_FIRE) {
+        memset(fire_h, 0, sizeof(fire_h));
+    } else if (id == SHOW_MATRIX) {
+        for (int x = 0; x < W; x++) {
+            mtx_y[x] = -(int16_t)(next_rng() % (8 * 256));
+            mtx_spd[x] = (uint8_t)(40u + (next_rng() % 101u));
+            mtx_len[x] = (uint8_t)(2u + (next_rng() % 4u));
+        }
+    } else if (id == SHOW_ANT) {
+        memset(ant_g, 0, sizeof(ant_g));
+        ant_x = W / 2; ant_y = H / 2; ant_dir = 0;
+        ant_moves = 0; ant_last_pop = 0; ant_stall = 0;
+    } else if (id == SHOW_MAZE) {
+        mz_reset();
+    } else if (id == SHOW_SORT) {
+        srt_alg = 0; srt_reset();
     }
 }
 
@@ -838,6 +892,166 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             uint8_t p = (uint8_t)((s_tick + star_ph[i]) & 63u);
             if (p < 40u) fb_set(fb, star_x[i], star_y[i]);
             if (p == 63u) { star_x[i] = (uint8_t)(next_rng() % W); star_y[i] = (uint8_t)(next_rng() % H); }
+        }
+    } else if (id == SHOW_FIRE) {
+        s_next_ms = now_ms + 33u;
+        max7219_set_intensity(6);
+        for (int x = 0; x < W; x++) fire_h[H][x] = ((next_rng() % 10u) < 9u) ? 7u : 5u;
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                int sx = x + (int)(next_rng() % 3u) - 1;
+                if (sx < 0) sx = 0; else if (sx >= W) sx = W - 1;
+                uint8_t src = fire_h[y + 1][sx];
+                uint8_t dec = (uint8_t)((next_rng() & 1u) + ((y < 3) ? 1u : 0u));
+                fire_h[y][x] = (src > dec) ? (uint8_t)(src - dec) : 0u;
+                uint8_t h = fire_h[y][x];
+                if (h >= 4u || (h >= 2u && ((s_tick + x + y) & 1u))) fb_set(fb, x, y);
+            }
+        }
+    } else if (id == SHOW_MATRIX) {
+        s_next_ms = now_ms + 16u;
+        max7219_set_intensity(6);
+        for (int x = 0; x < W; x++) {
+            mtx_y[x] = (int16_t)(mtx_y[x] + mtx_spd[x]);
+            int hy = mtx_y[x] >> 8;
+            if (hy - (int)mtx_len[x] >= H) {
+                mtx_y[x] = -(int16_t)(1 + (next_rng() % 4)) * 256;
+                mtx_spd[x] = (uint8_t)(40u + (next_rng() % 101u));
+                mtx_len[x] = (uint8_t)(2u + (next_rng() % 4u));
+                hy = mtx_y[x] >> 8;
+            }
+            for (int k = 0; k <= (int)mtx_len[x]; k++) {
+                int py = hy - k;
+                if (k == 0 && ((s_tick + x) & 7u) == 0u) continue;
+                if (py >= 0 && py < H) fb_set(fb, x, py);
+            }
+        }
+    } else if (id == SHOW_ANT) {
+        s_next_ms = now_ms + 16u;
+        max7219_set_intensity(5);
+        static const int8_t DX[4] = {0, 1, 0, -1}, DY[4] = {-1, 0, 1, 0};
+        for (int m = 0; m < 6; m++) {
+            if (ant_g[ant_y][ant_x]) { ant_dir = (uint8_t)((ant_dir + 3u) & 3u); ant_g[ant_y][ant_x] = 0; }
+            else { ant_dir = (uint8_t)((ant_dir + 1u) & 3u); ant_g[ant_y][ant_x] = 1; }
+            ant_x = (uint8_t)((ant_x + W + DX[ant_dir]) % W);
+            ant_y = (uint8_t)((ant_y + H + DY[ant_dir]) % H);
+            ant_moves++;
+        }
+        uint16_t pop = 0;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) if (ant_g[y][x]) { fb_set(fb, x, y); pop++; }
+        if (pop == ant_last_pop) ant_stall++; else { ant_stall = 0; ant_last_pop = pop; }
+        if ((now_ms / 125u) & 1u) fb_set(fb, ant_x, ant_y);
+        if (ant_moves >= 3000u || ant_stall >= 34u) {
+            memset(ant_g, 0, sizeof(ant_g)); ant_x = W / 2; ant_y = H / 2; ant_dir = 0;
+            ant_moves = 0; ant_last_pop = 0; ant_stall = 0;
+        }
+    } else if (id == SHOW_MAZE) {
+        max7219_set_intensity(5);
+        static const int8_t CDX[4] = {1, -1, 0, 0}, CDY[4] = {0, 0, 1, -1};
+        if (mz_phase == 0) {
+            s_next_ms = now_ms + 40u;
+            if (mz_sp >= 0) {
+                uint8_t cur = mz_stk[mz_sp];
+                int cx = cur % MZ_W, cy = cur / MZ_W;
+                uint8_t nbr[4]; int nn = 0;
+                for (int d = 0; d < 4; d++) {
+                    int nx = cx + CDX[d], ny = cy + CDY[d];
+                    if (nx >= 0 && nx < MZ_W && ny >= 0 && ny < MZ_H && !mz_vis[ny * MZ_W + nx]) nbr[nn++] = (uint8_t)d;
+                }
+                if (nn > 0) {
+                    int d = nbr[next_rng() % (uint32_t)nn];
+                    int nx = cx + CDX[d], ny = cy + CDY[d];
+                    mz_walls[cy * 2 + 1 + CDY[d]][cx * 2 + 1 + CDX[d]] = 0;
+                    mz_walls[ny * 2 + 1][nx * 2 + 1] = 0;
+                    uint8_t ni = (uint8_t)(ny * MZ_W + nx);
+                    mz_vis[ni] = 1; mz_stk[++mz_sp] = ni;
+                } else mz_sp--;
+            } else {
+                // BFS from 0 to (MZ_W-1, MZ_H-1)
+                uint8_t q[MZ_W * MZ_H], qh = 0, qt = 0;
+                memset(mz_vis, 0, sizeof(mz_vis));
+                memset(mz_prev, 0xFF, sizeof(mz_prev));
+                q[qt++] = 0; mz_vis[0] = 1;
+                uint8_t goal = (uint8_t)(MZ_W * MZ_H - 1);
+                while (qh < qt) {
+                    uint8_t cur = q[qh++];
+                    if (cur == goal) break;
+                    int cx = cur % MZ_W, cy = cur / MZ_W;
+                    for (int d = 0; d < 4; d++) {
+                        int nx = cx + CDX[d], ny = cy + CDY[d];
+                        if (nx >= 0 && nx < MZ_W && ny >= 0 && ny < MZ_H &&
+                            !mz_walls[cy * 2 + 1 + CDY[d]][cx * 2 + 1 + CDX[d]]) {
+                            uint8_t ni = (uint8_t)(ny * MZ_W + nx);
+                            if (!mz_vis[ni]) { mz_vis[ni] = 1; mz_prev[ni] = cur; q[qt++] = ni; }
+                        }
+                    }
+                }
+                mz_plen = 0;
+                for (uint8_t u = goal; u != 0xFF && mz_plen < MZ_W * MZ_H; u = mz_prev[u]) mz_path[mz_plen++] = u;
+                mz_pidx = mz_plen - 1;
+                mz_phase = 1;
+            }
+        } else if (mz_phase == 1) {
+            s_next_ms = now_ms + 60u;
+            if (mz_pidx > 0) mz_pidx--; else { mz_phase = 2; mz_hold_ms = now_ms + 2000u; }
+        } else {
+            s_next_ms = now_ms + 60u;
+            if ((int32_t)(now_ms - mz_hold_ms) >= 0) mz_reset();
+        }
+        for (int y = 0; y < H; y++) for (int x = 0; x < 39; x++) if (mz_walls[y][x]) fb_set(fb, x, y);
+        if (mz_phase >= 1 && ((now_ms / 150u) & 1u)) {
+            for (int k = mz_plen - 1; k >= mz_pidx; k--) {
+                uint8_t u = mz_path[k];
+                fb_set(fb, (u % MZ_W) * 2 + 1, (u / MZ_W) * 2 + 1);
+            }
+        }
+    } else if (id == SHOW_SORT) {
+        max7219_set_intensity(6);
+        int ca = -1, cb = -1;
+        if (srt_phase == 0) {
+            s_next_ms = now_ms + 12u;
+            if (srt_alg == 0) { // bubble
+                if (srt_i < W - 1) {
+                    ca = srt_j; cb = srt_j + 1;
+                    if (srt_v[srt_j] > srt_v[srt_j + 1]) { uint8_t t = srt_v[srt_j]; srt_v[srt_j] = srt_v[srt_j + 1]; srt_v[srt_j + 1] = t; }
+                    if (++srt_j >= W - 1 - srt_i) { srt_j = 0; srt_i++; }
+                } else { srt_phase = 1; srt_i = 0; }
+            } else if (srt_alg == 1) { // insertion
+                if (srt_i == 0) { srt_i = 1; srt_j = 1; }
+                if (srt_i < W) {
+                    if (srt_j > 0 && srt_v[srt_j - 1] > srt_v[srt_j]) {
+                        ca = srt_j - 1; cb = srt_j;
+                        uint8_t t = srt_v[srt_j - 1]; srt_v[srt_j - 1] = srt_v[srt_j]; srt_v[srt_j] = t;
+                        srt_j--;
+                    } else { srt_i++; srt_j = srt_i; }
+                } else { srt_phase = 1; srt_i = 0; }
+            } else { // cocktail
+                if (srt_lo < srt_hi) {
+                    if (srt_dir) {
+                        ca = srt_j; cb = srt_j + 1;
+                        if (srt_v[srt_j] > srt_v[srt_j + 1]) { uint8_t t = srt_v[srt_j]; srt_v[srt_j] = srt_v[srt_j + 1]; srt_v[srt_j + 1] = t; }
+                        if (++srt_j >= srt_hi) { srt_hi--; srt_dir = 0; srt_j = srt_hi; }
+                    } else {
+                        if (srt_j > srt_lo) {
+                            ca = srt_j - 1; cb = srt_j;
+                            if (srt_v[srt_j - 1] > srt_v[srt_j]) { uint8_t t = srt_v[srt_j - 1]; srt_v[srt_j - 1] = srt_v[srt_j]; srt_v[srt_j] = t; }
+                            srt_j--;
+                        } else { srt_lo++; srt_dir = 1; srt_j = srt_lo; }
+                    }
+                } else { srt_phase = 1; srt_i = 0; }
+            }
+        } else if (srt_phase == 1) {
+            s_next_ms = now_ms + 10u;
+            if (srt_i < W) srt_i++; else { srt_phase = 2; srt_hold_ms = now_ms + 1000u; }
+        } else {
+            s_next_ms = now_ms + 20u;
+            if ((int32_t)(now_ms - srt_hold_ms) >= 0) { srt_alg = (uint8_t)((srt_alg + 1u) % 3u); srt_reset(); }
+        }
+        bool hi_on = ((now_ms / 50u) & 1u) == 0u;
+        for (int x = 0; x < W; x++) {
+            if ((x == ca || x == cb) && !hi_on) continue;
+            int bh = (srt_phase == 1 && x == (int)srt_i) ? H : (int)srt_v[x];
+            for (int y = H - bh; y < H; y++) fb_set(fb, x, y);
         }
     } else {
         s_next_ms = now_ms + 40u;

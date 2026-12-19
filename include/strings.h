@@ -59,6 +59,11 @@
 #define STR_SHOW_CRADLE      "CRADLE"
 #define STR_SHOW_ORBIT       "ORBIT"
 #define STR_SHOW_STRING      "STRING"
+#define STR_SHOW_FIRE        "FIRE"
+#define STR_SHOW_MATRIX      "MATRIX"
+#define STR_SHOW_ANT         "LANGTON ANT"
+#define STR_SHOW_MAZE        "MAZE"
+#define STR_SHOW_SORT        "SORTING"
 
 // Settings submenu
 #define STR_SET_TIME         "SET TIME"
