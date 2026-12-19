@@ -859,6 +859,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t next_anim_ms = 0, next_emi_ms = 0;
     uint32_t info_enter_ms = 0;
     uint8_t  info_page = 0;
+    uint8_t  info_cycles = 0;
     uint8_t  wave_frame = 0;
     uint8_t  active_mod_brt[MAX7219_NUM_MODULES] = {0x01, 0x01, 0x01, 0x01, 0x01};
 
@@ -1131,7 +1132,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         // 20-second Auto-Home on idle menus/info
         if (screen != VIEW_CLOCK && screen != VIEW_PLAY_GAME &&
             screen != VIEW_PLAY_SHOW && screen != VIEW_TIMER &&
-            screen != VIEW_STOPWATCH &&
+            screen != VIEW_STOPWATCH && screen != VIEW_INFO &&
             (uint32_t)(now_ms - last_input_ms) >= MENU_AUTO_HOME_MS) {
             screen = VIEW_CLOCK;
         }
@@ -1194,6 +1195,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     break;
 
                 case VIEW_INFO:
+                    info_cycles = 0;
                     if (btn == BTN_DOWN) {
                         info_page = (uint8_t)((info_page + 1u) % 4u);
                         info_enter_ms = now_ms;
@@ -1701,6 +1703,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             edit_odo_init = false;
             tmr_odo_init = false;
             prev_edit_field = 0xFF;
+            if (screen == VIEW_INFO) info_cycles = 0;
             if (prev_screen == VIEW_CLOCK) clock_left_ms = now_ms;
             if (screen == VIEW_CLOCK && (uint32_t)(now_ms - clock_left_ms) > 2000u) clock_resnap = true;
             if (screen == VIEW_PLAY_SHOW || screen == VIEW_PLAY_GAME) {
@@ -1975,7 +1978,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         info_dur = info_show(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
                     }
                 }
-                if ((uint32_t)(now_ms - info_enter_ms) >= info_dur) { info_page = (uint8_t)((info_page + 1u) % 4u); info_enter_ms = now_ms; }
+                if ((uint32_t)(now_ms - info_enter_ms) >= info_dur) {
+                    uint8_t next_pg = (uint8_t)((info_page + 1u) % 4u);
+                    if (info_page == 3u && next_pg == 0u) {
+                        info_cycles++;
+                        if (info_cycles >= 1u) { info_cycles = 0; screen = VIEW_CLOCK; }
+                    }
+                    info_page = next_pg;
+                    info_enter_ms = now_ms;
+                }
             } else if (menu_slide_step > 0 &&
                        (screen == VIEW_TOP_MENU || screen == VIEW_SUB_ALRMS ||
                         screen == VIEW_SUB_GAMES || screen == VIEW_SUB_SHOW ||
