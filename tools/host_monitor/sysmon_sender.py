@@ -512,6 +512,85 @@ while ($true) {
 
 
     # --------------------------------------------------------
+    # WINDOWS DIRECT PDH GPU READER (zero subprocess overhead)
+    # --------------------------------------------------------
+
+    def _monitor_windows_pdh(self):
+
+        import ctypes
+
+        PDH_FMT_DOUBLE = 0x00000200
+        PDH_MORE_DATA = 0x800007D2
+
+        class _FmtValue(ctypes.Structure):
+            _fields_ = [
+                ("CStatus", ctypes.c_ulong),
+                ("doubleValue", ctypes.c_double),
+            ]
+
+        class _FmtItem(ctypes.Structure):
+            _fields_ = [
+                ("szName", ctypes.c_wchar_p),
+                ("FmtValue", _FmtValue),
+            ]
+
+        try:
+            pdh = ctypes.WinDLL("pdh.dll")
+            query = ctypes.c_void_p()
+            counter = ctypes.c_void_p()
+
+            if pdh.PdhOpenQueryW(None, 0, ctypes.byref(query)) != 0:
+                return False
+
+            path = r"\GPU Engine(*engtype_3D)\Utilization Percentage"
+            if pdh.PdhAddEnglishCounterW(query, path, 0, ctypes.byref(counter)) != 0:
+                pdh.PdhCloseQuery(query)
+                return False
+
+            # Baseline sample
+            pdh.PdhCollectQueryData(query)
+            time.sleep(0.5)
+
+            while self.running:
+                if pdh.PdhCollectQueryData(query) == 0:
+                    buf_size = ctypes.c_ulong(0)
+                    item_count = ctypes.c_ulong(0)
+                    rc = pdh.PdhGetFormattedCounterArrayW(
+                        counter,
+                        PDH_FMT_DOUBLE,
+                        ctypes.byref(buf_size),
+                        ctypes.byref(item_count),
+                        None,
+                    )
+                    if rc == PDH_MORE_DATA and buf_size.value > 0:
+                        buf = ctypes.create_string_buffer(buf_size.value)
+                        rc = pdh.PdhGetFormattedCounterArrayW(
+                            counter,
+                            PDH_FMT_DOUBLE,
+                            ctypes.byref(buf_size),
+                            ctypes.byref(item_count),
+                            buf,
+                        )
+                        if rc == 0:
+                            items = ctypes.cast(buf, ctypes.POINTER(_FmtItem))
+                            total = 0.0
+                            for i in range(item_count.value):
+                                v = items[i].FmtValue.doubleValue
+                                if v > 0.0:
+                                    total += v
+                            self._set_percent(total)
+                    elif rc == 0:
+                        self._set_percent(0)
+                time.sleep(1.0)
+
+            pdh.PdhCloseQuery(query)
+            return True
+
+        except Exception:
+            return False
+
+
+    # --------------------------------------------------------
     # MAIN GPU MONITOR THREAD
     # --------------------------------------------------------
 
@@ -519,8 +598,9 @@ while ($true) {
 
         if IS_WINDOWS:
 
-            # Windows counters support Intel, AMD and NVIDIA.
-            self._monitor_windows()
+            # Prefer zero-subprocess direct PDH; fall back to PowerShell if unavailable.
+            if not self._monitor_windows_pdh():
+                self._monitor_windows()
 
         elif NVIDIA_SMI:
 

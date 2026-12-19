@@ -153,8 +153,10 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 
 // --- Power / Battery Mode ---
 #define APP_BAT_FIXED_BRIGHTNESS    0x00u   // Locked 1/32 duty on battery (0x00..0x0F)
-#define APP_BAT_SLEEP_DELAY_MS      4000u   // Auto display-off after USB removal
+#define APP_BAT_SLEEP_DELAY_MS      2000u   // Auto display-off after USB removal (matches unplug anim)
 #define APP_BAT_KEY_WAKE_MS         5000u   // Display peek duration on key press in battery mode
+#define APP_USB_PLUG_ANIM_MS        4000u   // Retro USB plugged-in animation duration
+#define APP_USB_UNPLUG_ANIM_MS      2000u   // Retro USB detached animation before display-off
 
 // --- Auto Brightness (4-Zone Circadian USB Mode) ---
 #define APP_NIGHT_START_HOUR        23u     // 23:00 -> night
@@ -397,6 +399,20 @@ typedef struct {
 } core_cmd_msg_t;
 
 typedef struct {
+    uint8_t  cpu_pct;          // 0..100
+    uint8_t  gpu_pct;          // 0..100 (0 if unavailable)
+    uint8_t  ram_pct;          // 0..100
+    uint32_t ram_used_mb;      // RAM used in MB
+    uint32_t ram_total_mb;     // RAM total in MB
+    uint8_t  disk_pct;         // 0..100 (aggregated across all drives)
+    uint32_t disk_used_gb;     // Aggregated used GB
+    uint32_t disk_total_gb;    // Aggregated total GB
+    uint32_t down_kbps;        // Download speed KB/s
+    uint32_t up_kbps;          // Upload speed KB/s
+    uint32_t last_ms;          // Timestamp of last SYS packet (0 = never)
+} sys_stats_t;
+
+typedef struct {
     // Core 0 -> Core 1
     uint8_t  sec;
     uint8_t  min;
@@ -425,6 +441,7 @@ typedef struct {
     clock_settings_t settings;
     ext_settings_t   ext;
     game_scores_t    scores;
+    sys_stats_t      sys;
 
     // Core 0 <-> Core 1 bus-yield handshake for hw_selftest_run()
     volatile bool     core1_req_bus_yield; // Core 1 requests exclusive I2C0/GP7/GP8
@@ -457,8 +474,10 @@ typedef struct {
 #define STR_MENU_STOPWATCH   "STOPWATCH"
 #define STR_MENU_GAMES       "GAMES"
 #define STR_MENU_SHOWS       "SHOWS"
+#define STR_MENU_PC_STATS    "PC STATS"
 #define STR_MENU_INFO        "INFO"
 #define STR_MENU_SETTINGS    "SETTINGS"
+#define STR_NO_HOST          "NO HOST"
 
 // Alarms submenu
 #define STR_SUB_ALARM1       "ALARM 1"
@@ -793,10 +812,10 @@ static uint32_t epoch_from_ymdhms(uint8_t y00, uint8_t mo, uint8_t dy,
     return d * 86400u + (uint32_t)hh * 3600u + (uint32_t)mm * 60u + (uint32_t)ss;
 }
 
-// Non-blocking USB CDC Serial CLI (SYNC, STAT, TEST, EVENT ADD/LIST/DEL)
+// Non-blocking USB CDC Serial CLI (SYNC, STAT, TEST, AL, EVENT ADD/LIST/DEL)
 static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
-                         const clock_settings_t *cfg, telemetry_store_t *tel) {
-    static char line[64];
+                         clock_settings_t *cfg, telemetry_store_t *tel) {
+    static char line[96];
     static uint8_t pos = 0;
 
     int ch = getchar_timeout_us(0);
@@ -862,6 +881,53 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                            cfg->al1_en, cfg->al1_hour, cfg->al1_min,
                            cfg->al2_en, cfg->al2_hour, cfg->al2_min,
                            watchdog_caused_reboot() ? 1u : 0u);
+                } else if (strncmp(line, "AL ", 3) == 0) {
+                    int id = 0, hh = 0, mm = 0, en = 1;
+                    int n = sscanf(line + 3, "%d %d:%d %d", &id, &hh, &mm, &en);
+                    if ((n == 3 || n == 4) && (id == 1 || id == 2) &&
+                        hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && (en == 0 || en == 1)) {
+                        uint32_t irq = spin_lock_blocking(g_lock);
+                        if (id == 1) {
+                            cfg->al1_en = (uint8_t)en;
+                            cfg->al1_hour = (uint8_t)hh;
+                            cfg->al1_min = (uint8_t)mm;
+                            cfg->al1_mode = 0; // DAILY
+                        } else {
+                            cfg->al2_en = (uint8_t)en;
+                            cfg->al2_hour = (uint8_t)hh;
+                            cfg->al2_min = (uint8_t)mm;
+                            cfg->al2_mode = 0; // DAILY
+                        }
+                        clock_settings_t copy = *cfg;
+                        spin_unlock(g_lock, irq);
+                        bool ok = settings_save_eeprom(&copy);
+                        if (!stable_usb) sync_ds3231_irq_mode(false, &copy, false, 0, 0);
+                        printf("%s AL%d=%d(%02d:%02d)\n", ok ? "OK" : "ERR I2C", id, en, hh, mm);
+                    } else {
+                        printf("ERR FMT (AL 1|2 HH:MM [0|1])\n");
+                    }
+                } else if (strncmp(line, "SYS ", 4) == 0) {
+                    unsigned cpu = 0, rp = 0, rum = 0, rtm = 0, dp = 0, dug = 0, dtg = 0, dn = 0, up = 0, gpu = 0;
+                    int n = sscanf(line + 4, "%u %u %u %u %u %u %u %u %u %u",
+                                   &cpu, &rp, &rum, &rtm, &dp, &dug, &dtg, &dn, &up, &gpu);
+                    if (n == 9 || n == 10) {
+                        uint32_t irq = spin_lock_blocking(g_lock);
+                        g_shared.sys.cpu_pct       = (cpu > 100u) ? 100u : (uint8_t)cpu;
+                        g_shared.sys.gpu_pct       = (n == 10) ? ((gpu > 100u) ? 100u : (uint8_t)gpu) : 0u;
+                        g_shared.sys.ram_pct       = (rp  > 100u) ? 100u : (uint8_t)rp;
+                        g_shared.sys.ram_used_mb   = (uint32_t)rum;
+                        g_shared.sys.ram_total_mb  = (uint32_t)rtm;
+                        g_shared.sys.disk_pct      = (dp  > 100u) ? 100u : (uint8_t)dp;
+                        g_shared.sys.disk_used_gb  = (uint32_t)dug;
+                        g_shared.sys.disk_total_gb = (uint32_t)dtg;
+                        g_shared.sys.down_kbps     = (uint32_t)dn;
+                        g_shared.sys.up_kbps       = (uint32_t)up;
+                        g_shared.sys.last_ms       = to_ms_since_boot(get_absolute_time());
+                        spin_unlock(g_lock, irq);
+                        printf("OK SYS\n");
+                    } else {
+                        printf("ERR SYS FMT\n");
+                    }
                 } else if (strcmp(line, "TEST") == 0) {
                     uint32_t irq = spin_lock_blocking(g_lock);
                     g_shared.boot_eng_mode = true;
@@ -907,7 +973,7 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                         printf("ERR FMT\n");
                     }
                 } else {
-                    printf("ERR CMD (SYNC/STAT/TEST/EVENT)\n");
+                    printf("ERR CMD (SYNC/STAT/TEST/AL/SYS/EVENT)\n");
                 }
                 pos = 0;
             }
