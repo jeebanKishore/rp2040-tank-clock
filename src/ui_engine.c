@@ -1630,13 +1630,19 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         cancel_hud_until_ms = now_ms + 500u;
                         screen = VIEW_SUB_SETUP;
                     } else if (btn == BTN_UP || btn == BTN_DOWN) {
-                        int d = (btn == BTN_UP) ? 1 : 4;
-                        uint8_t f = (uint8_t)((EXT_GET_DIGIT_FX(ed_ext) + d) % 5u);
-                        EXT_SET_DIGIT_FX(ed_ext, f);
+                        uint8_t cur_x = (uint8_t)EXT_GET_FX_EXT(ed_ext);
+                        uint8_t idx = cur_x ? (uint8_t)(4u + cur_x) : (uint8_t)EXT_GET_DIGIT_FX(ed_ext);
+                        int d = (btn == BTN_UP) ? 1 : 21;
+                        idx = (uint8_t)((idx + d) % 22u);
+                        if (idx < 5u) { EXT_SET_DIGIT_FX(ed_ext, idx); EXT_SET_FX_EXT(ed_ext, 0u); }
+                        else { EXT_SET_FX_EXT(ed_ext, (uint8_t)(idx - 4u)); }
                     } else if (btn == BTN_INPUT) {
-                        send_ext_cmd(shared, lock, &ed_ext);
+                        ext_settings_t out_ext = st.ext;
+                        out_ext.anim_cfg = ed_ext.anim_cfg;
+                        EXT_SET_FX_EXT(out_ext, EXT_GET_FX_EXT(ed_ext));
+                        st.ext = out_ext;
+                        send_ext_cmd(shared, lock, &out_ext);
                         send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
-                        st.ext.anim_cfg = ed_ext.anim_cfg;
                         saved_hud_until_ms = now_ms + SAVED_HUD_MS;
                         screen = VIEW_CLOCK;
                     }
@@ -2189,8 +2195,29 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 static const char *const FX_NAMES[5] = {
                     STR_FX_ROLL, STR_FX_DROP, STR_FX_RAIN, STR_FX_WIPE, STR_FX_ODOMETER
                 };
-                uint8_t fi = EXT_GET_DIGIT_FX(ed_ext);
-                draw_or_scroll(FX_NAMES[(fi < 5u) ? fi : 0u], now_ms);
+                uint8_t cur_x = (uint8_t)EXT_GET_FX_EXT(ed_ext);
+                if (st.usb_present && cur_x >= 1u && cur_x <= 15u && (uint32_t)(now_ms - last_input_ms) >= 1200u) {
+                    uint8_t pfb[MAX7219_NUM_MODULES][8] = {0};
+                    const int pdx[4] = {8, 16, 25, 33};
+                    const uint8_t pd[4] = {1, 2, 3, 4};
+                    for (int i = 0; i < 3; i++) {
+                        fx_ctx_t k = { pfb, pdx[i] };
+                        fx_render(cur_x, font_bold7x8_digit(pd[i]), font_bold7x8_digit(pd[i]), 256u, 1u, fx_put_clock, &k);
+                    }
+                    uint32_t cyc = (now_ms - last_input_ms - 1200u) % 1400u;
+                    uint16_t dur = anim_scale_dur(fx_base_dur_ms(cur_x));
+                    uint16_t pq = (dur > 0u && cyc < dur) ? (uint16_t)((cyc * 256u) / dur) : 256u;
+                    fx_ctx_t k3 = { pfb, pdx[3] };
+                    fx_render(cur_x, font_bold7x8_digit(4), font_bold7x8_digit(5), pq, 7u, fx_put_clock, &k3);
+                    set_px(pfb[2], 7, 2); set_px(pfb[3], 0, 2);
+                    set_px(pfb[2], 7, 5); set_px(pfb[3], 0, 5);
+                    max7219_flush(pfb);
+                } else if (cur_x != 0u) {
+                    draw_or_scroll(fx_name(cur_x), now_ms);
+                } else {
+                    uint8_t fi = EXT_GET_DIGIT_FX(ed_ext);
+                    draw_or_scroll(FX_NAMES[(fi < 5u) ? fi : 0u], now_ms);
+                }
             } else if (screen == VIEW_EDIT_CHIME) {
                 draw_or_scroll(ed_cfg.chime_en ? STR_CHIME_ON : STR_CHIME_OFF, now_ms);
             } else if (screen == VIEW_EDIT_FMT) {
