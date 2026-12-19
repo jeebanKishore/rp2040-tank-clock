@@ -1094,6 +1094,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         menu_new_str = TOP_MENU[top_idx];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_INPUT) {
+                        if (!st.usb_present && (top_idx == 3 || top_idx == 4)) { lock_hud_str = STR_BATTERY; lock_hud_until_ms = now_ms + 1500u; break; }
                         sub_idx = 0; menu_slide_step = 0;
                         if (top_idx == 0) screen = VIEW_SUB_ALRMS;
                         else if (top_idx == 1) screen = VIEW_TIMER;
@@ -1560,7 +1561,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         // Render active screen
         if (!disp_sleep) {
             char line[48];
-            if (screen == VIEW_CLOCK) {
+            bool toast_cancel = cancel_hud_until_ms != 0 && (int32_t)(cancel_hud_until_ms - now_ms) > 0;
+            bool toast_lock   = lock_hud_until_ms != 0 && (int32_t)(lock_hud_until_ms - now_ms) > 0;
+            if (screen != VIEW_CLOCK && (toast_cancel || toast_lock)) {
+                if (toast_cancel) max7219_draw_text(STR_CANCEL); else draw_or_scroll(lock_hud_str, now_ms);
+            } else if (screen == VIEW_CLOCK) {
                 uint8_t disp_hr = st.hour;
                 if (!st.settings.fmt_24h) {
                     disp_hr = st.hour % 12u;
