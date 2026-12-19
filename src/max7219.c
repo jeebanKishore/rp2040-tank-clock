@@ -142,11 +142,7 @@ static uint8_t bit_reverse8(uint8_t b) {
 }
 
 void max7219_flush(const uint8_t fb[MAX7219_NUM_MODULES][8]) {
-    if (s_fb_valid && memcmp(s_last_fb, fb, sizeof(s_last_fb)) == 0) {
-        return; // Zero unnecessary SPI traffic at 120 Hz
-    }
-    memcpy(s_last_fb, fb, sizeof(s_last_fb));
-    s_fb_valid = true;
+    uint8_t pkt[MAX7219_NUM_MODULES * 2];
 
     for (uint8_t row = 0; row < 8; row++) {
 #if MAX7219_FLIP_Y
@@ -154,18 +150,33 @@ void max7219_flush(const uint8_t fb[MAX7219_NUM_MODULES][8]) {
 #else
         uint8_t src_row = row;
 #endif
-        cs_select();
-        // Shift module N-1..0 so module 0 ends up closest to DIN after all shifts
+        bool dirty = !s_fb_valid;
+        if (!dirty) {
+            for (int mod = 0; mod < MAX7219_NUM_MODULES; mod++) {
+                if (s_last_fb[mod][src_row] != fb[mod][src_row]) {
+                    dirty = true;
+                    break;
+                }
+            }
+        }
+        if (!dirty) continue;
+
+        // Pack module N-1..0 into a single burst transfer for this row
+        int p = 0;
         for (int mod = MAX7219_NUM_MODULES - 1; mod >= 0; mod--) {
             uint8_t row_bits = fb[mod][src_row];
+            s_last_fb[mod][src_row] = row_bits;
 #if MAX7219_MIRROR_X
             row_bits = bit_reverse8(row_bits);
 #endif
-            uint8_t pkt[2] = {(uint8_t)(REG_DIGIT0 + row), row_bits};
-            spi_write_blocking(MAX7219_SPI_PORT, pkt, 2);
+            pkt[p++] = (uint8_t)(REG_DIGIT0 + row);
+            pkt[p++] = row_bits;
         }
+        cs_select();
+        spi_write_blocking(MAX7219_SPI_PORT, pkt, (size_t)p);
         cs_deselect();
     }
+    s_fb_valid = true;
 }
 
 void max7219_show_module_indices(void) {

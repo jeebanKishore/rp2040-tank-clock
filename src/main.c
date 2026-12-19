@@ -323,6 +323,7 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
 int main(void) {
     // 1. Safe output states first (GP7/GP8 LOW)
     power_mgr_init();
+    keypad_adc_init();
     stdio_init_all();
 
     rtc_i2c_init();
@@ -330,6 +331,8 @@ int main(void) {
     // 2. Boot POST & initial state
     g_shared.usb_present   = power_mgr_usb_present();
     g_shared.boot_eng_mode = power_mgr_diag_strap_active();
+    g_shared.adc_key1_raw  = 4095u;
+    g_shared.adc_key2_raw  = 4095u;
     (void)settings_load_eeprom(&g_shared.settings);
     (void)settings_load_ext(&g_shared.ext);
     (void)settings_load_scores(&g_shared.scores);
@@ -437,6 +440,14 @@ int main(void) {
             gpio_put(PIN_IP5306_KEY, 0);
             gp7_off_ms = 0;
         }
+
+        // Core 0 owns ADC0/ADC2 keypad sampling (publish raw values to Core 1)
+        uint16_t k1_raw = keypad_adc_read_raw(KEY1_ADC_CH);
+        uint16_t k2_raw = keypad_adc_read_raw(KEY2_ADC_CH);
+        irq = spin_lock_blocking(g_lock);
+        g_shared.adc_key1_raw = k1_raw;
+        g_shared.adc_key2_raw = k2_raw;
+        spin_unlock(g_lock, irq);
 
         // Debounce GP22 USB 5V sense (~30 ms)
         bool cur_usb = power_mgr_usb_present();

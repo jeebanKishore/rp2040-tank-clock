@@ -244,7 +244,8 @@ static bool is_pre_alarm_sunrise(const shared_state_t *st) {
 }
 
 // Polls ADC0/ADC2 with debounce, deadband hold, and hold-to-repeat + velocity on UP/DOWN/AUTO
-static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held,
+static ui_btn_t poll_keypad(uint32_t now_ms, uint16_t r1, uint16_t r2,
+                            bool *is_repeat, bool *power_held,
                             bool *menu_held, bool *input_held, bool *down_held, uint8_t *step_size,
                             ui_btn_t *tap, ui_btn_t *hold) {
     static ui_btn_t stable = BTN_NONE, cand = BTN_NONE;
@@ -257,8 +258,6 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held,
     *step_size = 1u;
     *tap = BTN_NONE;
     *hold = BTN_NONE;
-    uint16_t r1 = keypad_adc_read_raw(KEY1_ADC_CH);
-    uint16_t r2 = keypad_adc_read_raw(KEY2_ADC_CH);
 
     static key1_id_t p1 = KEY1_IDLE;
     static key2_id_t p2 = KEY2_IDLE;
@@ -861,7 +860,6 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     }
     uint8_t init_b = st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS;
     max7219_init(init_b);
-    keypad_adc_init();
 
     ui_screen_t screen = VIEW_CLOCK;
     uint8_t top_idx = 0, sub_idx = 0, edit_field = 0, rst_idx = 0;
@@ -1060,7 +1058,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         bool is_rep = false, power_held = false, menu_held = false, input_held = false, down_held = false;
         uint8_t key_step = 1u;
         ui_btn_t tap = BTN_NONE, hold = BTN_NONE;
-        ui_btn_t btn = poll_keypad(now_ms, &is_rep, &power_held, &menu_held, &input_held, &down_held, &key_step, &tap, &hold);
+        ui_btn_t btn = poll_keypad(now_ms, st.adc_key1_raw, st.adc_key2_raw,
+                                   &is_rep, &power_held, &menu_held, &input_held, &down_held, &key_step, &tap, &hold);
         if (btn != BTN_NONE && !is_rep) press_origin = screen;
         if (btn == BTN_UP) edit_dir = 1; else if (btn == BTN_DOWN) edit_dir = -1;
         if (is_rep) last_rep_ms = now_ms;

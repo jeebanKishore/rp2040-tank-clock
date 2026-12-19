@@ -130,6 +130,8 @@ typedef struct {
     bool     boot_eng_mode;     // GP20 LOW at boot or remote TEST
     uint32_t sqw_edge_ms;       // Timestamp of last GP23 1 Hz falling edge
     bool     sqw_locked;        // True when locked to DS3231 1 Hz SQW
+    uint16_t adc_key1_raw;      // Core 0 sampled ADC0 (GP26: MENU/AUTO/DOWN)
+    uint16_t adc_key2_raw;      // Core 0 sampled ADC2 (GP28: POWER/UP/INPUT)
     clock_settings_t settings;
     ext_settings_t   ext;
     game_scores_t    scores;
