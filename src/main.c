@@ -1,26 +1,759 @@
 #include "config.h"
-#include "bringup_diag.h"
+#include "app_config.h"
 #include "ds3231.h"
 #include "keypad_adc.h"
 #include "max7219.h"
 #include "power_mgr.h"
+#include "settings_store.h"
+#include "shared_state.h"
+#include "ui_engine.h"
+#include "hardware/gpio.h"
+#include "hardware/sync.h"
+#include "hardware/watchdog.h"
+#include "pico/multicore.h"
 #include "pico/stdlib.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define WATCHDOG_TIMEOUT_MS   APP_WATCHDOG_TIMEOUT_MS
+#define IP5306_KEEPALIVE_MS   APP_IP5306_KEEPALIVE_MS
+#define ALARM_MAX_DUR_MS      APP_ALARM_AUTO_STOP_MS
+#define SNOOZE_MIN            APP_ALARM_SNOOZE_MIN
+
+static shared_state_t g_shared;
+static spin_lock_t   *g_lock;
+
+// M3.6: Non-blocking multi-signature GP8 buzzer sequencer (1 ms hardware timer)
+typedef struct {
+    uint16_t dur_ms;
+    uint8_t  on;
+} cue_step_t;
+
+static const cue_step_t CUE_TICK[]       = {{8, 1}};
+static const cue_step_t CUE_BACK[]       = {{16, 1}};
+static const cue_step_t CUE_CONFIRM[]    = {{12, 1}, {35, 0}, {22, 1}};
+static const cue_step_t CUE_CHIME[]      = {{22, 1}, {85, 0}, {45, 1}};
+static const cue_step_t CUE_TIMER_DONE[] = {{40, 1}, {70, 0}, {40, 1}};
+
+static const cue_step_t *volatile g_cue_steps = NULL;
+static volatile uint8_t  g_cue_len   = 0;
+static volatile uint8_t  g_cue_idx   = 0;
+static volatile alarm_id_t g_cue_tid = -1;
+
+static int64_t cue_timer_cb(alarm_id_t id, void *user_data) {
+    (void)id; (void)user_data;
+    if (!g_cue_steps || g_cue_idx >= g_cue_len) {
+        gpio_put(PIN_BUZZER, 0);
+        g_cue_steps = NULL;
+        g_cue_tid = -1;
+        return 0;
+    }
+    const cue_step_t *step = &g_cue_steps[g_cue_idx++];
+    gpio_put(PIN_BUZZER, step->on ? 1 : 0);
+    return (int64_t)step->dur_ms * 1000; // microseconds to next step
+}
+
+static void cue_cancel(void) {
+    if (g_cue_tid >= 0) {
+        cancel_alarm(g_cue_tid);
+        g_cue_tid = -1;
+    }
+    g_cue_steps = NULL;
+    g_cue_len = 0;
+    g_cue_idx = 0;
+    gpio_put(PIN_BUZZER, 0);
+}
+
+static void cue_start(audio_cue_t cue) {
+    const cue_step_t *steps = NULL;
+    uint8_t len = 0;
+    switch (cue) {
+        case AUDIO_CUE_TICK:       steps = CUE_TICK;       len = 1; break;
+        case AUDIO_CUE_BACK:       steps = CUE_BACK;       len = 1; break;
+        case AUDIO_CUE_CONFIRM:    steps = CUE_CONFIRM;    len = 3; break;
+        case AUDIO_CUE_CHIME:      steps = CUE_CHIME;      len = 3; break;
+        case AUDIO_CUE_TIMER_DONE: steps = CUE_TIMER_DONE; len = 3; break;
+        default: return;
+    }
+    cue_cancel();
+    g_cue_steps = steps;
+    g_cue_len   = len;
+    g_cue_idx   = 1;
+    gpio_put(PIN_BUZZER, steps[0].on ? 1 : 0);
+    g_cue_tid = add_alarm_in_ms(steps[0].dur_ms, cue_timer_cb, NULL, true);
+}
+
+static volatile uint32_t g_gp23_edge_ms = 0;
+static volatile uint32_t g_gp23_edges   = 0;
+
+static void gp23_irq_cb(uint gpio, uint32_t events) {
+    if (gpio == PIN_RTC_SQW_INT && (events & GPIO_IRQ_EDGE_FALL)) {
+        g_gp23_edge_ms = to_ms_since_boot(get_absolute_time());
+        g_gp23_edges++;
+    }
+}
+
+static void sync_ds3231_irq_mode(bool usb_present, const clock_settings_t *cfg,
+                                 bool snooze_active, uint8_t snooze_h, uint8_t snooze_m) {
+    if (usb_present) {
+        (void)ds3231_enable_1hz_sqw();
+    } else if (snooze_active) {
+        (void)ds3231_arm_battery_alarms(true, snooze_h, snooze_m,
+                                        cfg->al2_en != 0, cfg->al2_hour, cfg->al2_min);
+    } else {
+        (void)ds3231_arm_battery_alarms(cfg->al1_en != 0, cfg->al1_hour, cfg->al1_min,
+                                        cfg->al2_en != 0, cfg->al2_hour, cfg->al2_min);
+    }
+}
+
+static void core1_entry(void) {
+    ui_engine_run(&g_shared, g_lock);
+}
+
+static bool alarm_day_matches(uint8_t mode, uint8_t dow) {
+    // DS3231 DOW: 1=Sun, 2=Mon .. 6=Fri, 7=Sat
+    if (mode == 1) return (dow >= 2 && dow <= 6); // WEEKDAYS
+    if (mode == 2) return (dow == 1 || dow == 7); // WEEKENDS
+    return true;                                  // DAILY or ONCE
+}
+
+static uint8_t calc_dow_ds3231(uint16_t y, uint8_t m, uint8_t d) {
+    // Sakamoto algorithm -> DS3231 DOW: 1=Sun, 2=Mon .. 7=Sat
+    static const uint8_t t[12] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+    if (m < 1 || m > 12) return 1;
+    if (m < 3) y--;
+    uint8_t dow0 = (uint8_t)((y + y / 4u - y / 100u + y / 400u + t[m - 1] + d) % 7u);
+    return (uint8_t)(dow0 + 1u);
+}
+
+static uint8_t day_of_month_from_days(uint16_t days) {
+    uint16_t y = 2000u;
+    static const uint8_t dm[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    while (true) {
+        bool leap = (y % 4u == 0u && y % 100u != 0u) || (y % 400u == 0u);
+        uint16_t yd = leap ? 366u : 365u;
+        if (days < yd) {
+            for (uint8_t m = 0; m < 12; m++) {
+                uint8_t md = (m == 1 && leap) ? 29u : dm[m];
+                if (days < md) return (uint8_t)(days + 1u);
+                days = (uint16_t)(days - md);
+            }
+        }
+        days = (uint16_t)(days - yd);
+        y++;
+    }
+}
+
+static bool al3_day_matches(const ext_settings_t *ext, uint8_t y00_99, uint8_t m, uint8_t d) {
+    if (!ext->al3_en) return false;
+    uint16_t today = days_since_2000(y00_99, m, d);
+    uint16_t anchor = ext->al3_anchor_day;
+    if (today < anchor) return false;
+    uint16_t diff = (uint16_t)(today - anchor);
+    switch (ext->al3_mode) {
+        case AL3_MODE_ALT_DAY:  return (diff % 2u) == 0u;
+        case AL3_MODE_WEEKLY:   return (diff % 7u) == 0u;
+        case AL3_MODE_ALT_WEEK: return (diff % 14u) == 0u;
+        case AL3_MODE_MONTHLY: {
+            uint8_t ad = day_of_month_from_days(anchor);
+            static const uint8_t dm[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+            uint16_t y_full = (uint16_t)(2000u + y00_99);
+            bool leap = (y_full % 4u == 0u && y_full % 100u != 0u) || (y_full % 400u == 0u);
+            uint8_t max_d = (m == 2 && leap) ? 29u : dm[(m >= 1 && m <= 12) ? (m - 1) : 0];
+            uint8_t target_d = (ad > max_d) ? max_d : ad;
+            return (d == target_d);
+        }
+        default: return false;
+    }
+}
+
+static void add_minutes(uint8_t h, uint8_t m, uint8_t add, uint8_t *oh, uint8_t *om) {
+    uint16_t tot = (uint16_t)h * 60u + (uint16_t)m + add;
+    tot %= (24u * 60u);
+    *oh = (uint8_t)(tot / 60u);
+    *om = (uint8_t)(tot % 60u);
+}
+
+static uint32_t epoch_from_ymdhms(uint8_t y00, uint8_t mo, uint8_t dy,
+                                  uint8_t hh, uint8_t mm, uint8_t ss) {
+    uint32_t d = days_since_2000(y00, mo, dy);
+    return d * 86400u + (uint32_t)hh * 3600u + (uint32_t)mm * 60u + (uint32_t)ss;
+}
+
+// Non-blocking USB CDC Serial CLI (SYNC, STAT, TEST, EVENT ADD/LIST/DEL)
+static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
+                         const clock_settings_t *cfg, telemetry_store_t *tel) {
+    static char line[64];
+    static uint8_t pos = 0;
+
+    int ch = getchar_timeout_us(0);
+    while (ch != PICO_ERROR_TIMEOUT) {
+        if (ch == '\r' || ch == '\n') {
+            if (pos > 0) {
+                line[pos] = '\0';
+                if (strncmp(line, "SYNC ", 5) == 0 && pos >= 24) {
+                    int yr = 0, mo = 0, dy = 0, hh = 0, mm = 0, ss = 0;
+                    if (sscanf(line + 5, "%d-%d-%d %d:%d:%d",
+                               &yr, &mo, &dy, &hh, &mm, &ss) == 6 &&
+                        yr >= 2000 && yr <= 2099 && mo >= 1 && mo <= 12 &&
+                        dy >= 1 && dy <= 31 && hh >= 0 && hh <= 23 &&
+                        mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59) {
+                        uint32_t new_ep = epoch_from_ymdhms((uint8_t)(yr - 2000), (uint8_t)mo,
+                                                            (uint8_t)dy, (uint8_t)hh, (uint8_t)mm, (uint8_t)ss);
+                        uint32_t rtc_ep = epoch_from_ymdhms(rtc->year, rtc->month, rtc->date,
+                                                            rtc->hour, rtc->min, rtc->sec);
+                        bool trimmed = false;
+                        if (tel->last_sync_epoch_s > 0 && new_ep > tel->last_sync_epoch_s) {
+                            uint32_t elapsed_s = new_ep - tel->last_sync_epoch_s;
+                            if (elapsed_s >= 7u * 86400u) {
+                                int64_t diff_s = (int64_t)rtc_ep - (int64_t)new_ep;
+                                int64_t delta_lsb = (diff_s * 10000000LL) / (int64_t)elapsed_s;
+                                if (delta_lsb > 5) delta_lsb = 5;
+                                if (delta_lsb < -5) delta_lsb = -5;
+                                int8_t cur_ag = 0;
+                                if (delta_lsb != 0 && ds3231_read_aging(&cur_ag)) {
+                                    int16_t next_ag = (int16_t)cur_ag + (int16_t)delta_lsb;
+                                    if (next_ag > 127) next_ag = 127;
+                                    if (next_ag < -128) next_ag = -128;
+                                    trimmed = ds3231_write_aging((int8_t)next_ag);
+                                }
+                            }
+                        }
+                        uint8_t y00 = (uint8_t)(yr - 2000);
+                        uint8_t dow = calc_dow_ds3231((uint16_t)yr, (uint8_t)mo, (uint8_t)dy);
+                        bool ok1 = ds3231_set_date(y00, (uint8_t)mo, (uint8_t)dy, dow);
+                        bool ok2 = ds3231_set_time((uint8_t)hh, (uint8_t)mm, (uint8_t)ss);
+                        if (ok1 && ok2) {
+                            tel->last_sync_epoch_s = new_ep;
+                            (void)telemetry_save(tel);
+                            printf("%s\n", trimmed ? "OK SYNC DRIFT TRIMMED" : "OK SYNC");
+                        } else {
+                            printf("ERR I2C\n");
+                        }
+                    } else {
+                        printf("ERR FMT\n");
+                    }
+                } else if (strcmp(line, "STAT") == 0) {
+                    int16_t q2 = g_shared.temp_c_q2;
+                    bool neg = (q2 < 0);
+                    int16_t aq = neg ? (int16_t)(-q2) : q2;
+                    printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) WD=%u\n",
+                           rtc->year, rtc->month, rtc->date, rtc->hour, rtc->min, rtc->sec,
+                           neg ? "-" : "", aq / 4, ((aq % 4) * 25 + 5) / 10,
+                           stable_usb ? 1u : 0u, g_shared.sqw_locked ? 1u : 0u,
+                           cfg->al1_en, cfg->al1_hour, cfg->al1_min,
+                           cfg->al2_en, cfg->al2_hour, cfg->al2_min,
+                           watchdog_caused_reboot() ? 1u : 0u);
+                } else if (strcmp(line, "TEST") == 0) {
+                    uint32_t irq = spin_lock_blocking(g_lock);
+                    g_shared.boot_eng_mode = true;
+                    spin_unlock(g_lock, irq);
+                    printf("OK TEST\n");
+                } else if (strcmp(line, "EVENT LIST") == 0) {
+                    for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
+                        special_event_t ev = {0};
+                        if (event_load(i, &ev)) {
+                            printf("[%u] %02u-%02u SHOW=%u %s\n", i, ev.month, ev.day, ev.show_id, ev.label);
+                        }
+                    }
+                    printf("OK LIST\n");
+                } else if (strncmp(line, "EVENT DEL ", 10) == 0) {
+                    int idx = atoi(line + 10);
+                    if (idx >= 0 && idx < (int)MAX_SPECIAL_EVENTS) {
+                        printf("%s\n", event_delete((uint8_t)idx) ? "OK DEL" : "ERR I2C");
+                    } else {
+                        printf("ERR IDX\n");
+                    }
+                } else if (strncmp(line, "EVENT ADD ", 10) == 0) {
+                    int mo = 0, dy = 0, sh = 0;
+                    char lbl[16] = {0};
+                    if (sscanf(line + 10, "%d-%d %d %15[^\r\n]", &mo, &dy, &sh, lbl) == 4 &&
+                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh <= 15) {
+                        uint8_t slot = MAX_SPECIAL_EVENTS;
+                        for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
+                            special_event_t tmp = {0};
+                            if (!event_load(i, &tmp)) { slot = i; break; }
+                        }
+                        if (slot < MAX_SPECIAL_EVENTS) {
+                            special_event_t ev = {0};
+                            ev.month = (uint8_t)mo;
+                            ev.day = (uint8_t)dy;
+                            ev.show_id = (uint8_t)sh;
+                            memcpy(ev.label, lbl, 15);
+                            ev.label[15] = '\0';
+                            printf("%s\n", event_save(slot, &ev) ? "OK ADD" : "ERR I2C");
+                        } else {
+                            printf("ERR FULL\n");
+                        }
+                    } else {
+                        printf("ERR FMT\n");
+                    }
+                } else {
+                    printf("ERR CMD (SYNC/STAT/TEST/EVENT)\n");
+                }
+                pos = 0;
+            }
+        } else if (pos < sizeof(line) - 1u) {
+            line[pos++] = (char)ch;
+        }
+        ch = getchar_timeout_us(0);
+    }
+}
 
 int main(void) {
-    // Initialize safe output states first (GP7/GP8 LOW)
+    // 1. Safe output states first (GP7/GP8 LOW)
     power_mgr_init();
-
     stdio_init_all();
-    max7219_init(MAX7219_BRINGUP_INTENS);
+
     rtc_i2c_init();
-    keypad_adc_init();
 
-#if FW_BUILD_BRINGUP
-    bringup_diag_run();
-#else
-    // Phase 2 dual-core clock entry will be wired here
-    bringup_diag_run();
-#endif
+    // 2. Boot POST & initial state
+    g_shared.usb_present   = power_mgr_usb_present();
+    g_shared.boot_eng_mode = power_mgr_diag_strap_active();
+    (void)settings_load_eeprom(&g_shared.settings);
+    (void)settings_load_ext(&g_shared.ext);
+    (void)settings_load_scores(&g_shared.scores);
+    telemetry_store_t tel = {0};
+    (void)telemetry_load(&tel);
+    g_shared.last_outage_min = tel.last_outage_min;
+    g_shared.cum_bat_min     = tel.cum_bat_min;
+    (void)settings_load_ext(&g_shared.ext);
 
-    return 0;
+    ds3231_state_t rtc = {0};
+    if (!ds3231_read_state(&rtc)) {
+        rtc_i2c_recover();
+        (void)ds3231_read_state(&rtc);
+    }
+    g_shared.sec       = rtc.sec;
+    g_shared.min       = rtc.min;
+    g_shared.hour      = rtc.hour;
+    g_shared.day       = rtc.day;
+    g_shared.date      = rtc.date;
+    g_shared.month     = rtc.month;
+    g_shared.year      = rtc.year;
+    int16_t init_cal_q2 = (int16_t)(rtc.temp_c_q2 + (int16_t)g_shared.ext.temp_offset_q2);
+    g_shared.temp_c_q2  = init_cal_q2;
+    g_shared.temp_hi_q2 = init_cal_q2;
+    g_shared.temp_lo_q2 = init_cal_q2;
+    g_shared.temp_trend = 0;
+    g_shared.rtc_osf   = rtc.osf;
+    g_shared.rtc_ok    = (rtc.month >= 1 && rtc.month <= 12);
+
+    printf("[POST] WD=%u | RTC=%u OSF=%u | USB=%u | ENG=%u\n",
+           watchdog_caused_reboot() ? 1u : 0u,
+           g_shared.rtc_ok ? 1u : 0u,
+           g_shared.rtc_osf ? 1u : 0u,
+           g_shared.usb_present ? 1u : 0u,
+           g_shared.boot_eng_mode ? 1u : 0u);
+
+    // 3. Register GP23 falling-edge IRQ (1 Hz SQW on USB / hardware alarm INT on battery)
+    sync_ds3231_irq_mode(g_shared.usb_present, &g_shared.settings, false, 0, 0);
+    gpio_set_irq_enabled_with_callback(PIN_RTC_SQW_INT, GPIO_IRQ_EDGE_FALL, true, &gp23_irq_cb);
+
+    // 4. Launch Core 1 (UI + SPI0 + ADC keypad)
+    int lock_num = spin_lock_claim_unused(true);
+    g_lock = spin_lock_init((uint)lock_num);
+    multicore_launch_core1(core1_entry);
+
+    // 4. Enable hardware watchdog (fed only when Core 1 heartbeat advances or bus yielded)
+    watchdog_enable(WATCHDOG_TIMEOUT_MS, true);
+
+    uint32_t last_c1_hb = 0;
+    uint32_t last_edges = g_gp23_edges;
+    uint32_t next_rtc_ms = 0;
+    uint32_t next_keepalive_ms = 0;
+    uint32_t gp7_off_ms = 0;
+
+    bool stable_usb = g_shared.usb_present;
+    bool cand_usb = stable_usb;
+    uint8_t usb_cnt = 0;
+    uint8_t i2c_err_cnt = 0;
+
+    uint8_t last_trig_min = 0xFF;
+    uint8_t last_chime_hr = 0xFF;
+    bool snooze_active = false;
+    uint8_t snooze_h = 0, snooze_m = 0;
+    uint8_t snooze_alarm_id = 0;
+    uint32_t alarm_start_ms = 0;
+    uint32_t next_gentle_ms = 0;
+    uint32_t outage_start_ms = 0;
+    uint32_t next_tel_commit_ms = 0;
+    uint32_t usb_resume_ms = to_ms_since_boot(get_absolute_time());
+    uint8_t  last_temp_day = rtc.date;
+
+    // M1.1: Arm IP5306 keep-alive immediately if booting or WD-resetting on battery
+    uint32_t boot_ms = to_ms_since_boot(get_absolute_time());
+    if (!stable_usb) {
+        gpio_put(PIN_IP5306_KEY, 1);
+        gp7_off_ms = boot_ms + IP5306_KEY_PULSE_MS;
+        next_keepalive_ms = boot_ms + IP5306_KEEPALIVE_MS;
+    }
+
+    while (true) {
+        uint32_t now_ms = to_ms_since_boot(get_absolute_time());
+
+        // M1.2: Core 0 bus-yield handshake during Core 1's hw_selftest_run()
+        uint32_t irq = spin_lock_blocking(g_lock);
+        bool req_yield = g_shared.core1_req_bus_yield;
+        spin_unlock(g_lock, irq);
+
+        if (req_yield) {
+            gpio_put(PIN_IP5306_KEY, 0);
+            cue_cancel();
+            gp7_off_ms = 0;
+            irq = spin_lock_blocking(g_lock);
+            g_shared.core0_bus_yielded = true;
+            spin_unlock(g_lock, irq);
+            watchdog_update();
+            sleep_ms(stable_usb ? 10 : 20);
+            continue;
+        } else {
+            irq = spin_lock_blocking(g_lock);
+            g_shared.core0_bus_yielded = false;
+            spin_unlock(g_lock, irq);
+        }
+
+        // Non-blocking pulse off timer (GP7)
+        if (gp7_off_ms != 0 && (int32_t)(now_ms - gp7_off_ms) >= 0) {
+            gpio_put(PIN_IP5306_KEY, 0);
+            gp7_off_ms = 0;
+        }
+
+        // Debounce GP22 USB 5V sense (~30 ms)
+        bool cur_usb = power_mgr_usb_present();
+        if (cur_usb != stable_usb) {
+            if (cur_usb == cand_usb && ++usb_cnt >= 3) {
+                stable_usb = cur_usb;
+                usb_cnt = 0;
+                irq = spin_lock_blocking(g_lock);
+                g_shared.usb_present = stable_usb;
+                spin_unlock(g_lock, irq);
+
+                if (!stable_usb) {
+                    outage_start_ms = now_ms;
+                    next_tel_commit_ms = now_ms + (30u * 60000u);
+                    gpio_put(PIN_IP5306_KEY, 1);
+                    gp7_off_ms = now_ms + IP5306_KEY_PULSE_MS;
+                    next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
+                } else {
+                    if (outage_start_ms != 0) {
+                        uint16_t mins = (uint16_t)((now_ms - outage_start_ms) / 60000u);
+                        tel.last_outage_min = mins;
+                        tel.cum_bat_min = (uint16_t)(tel.cum_bat_min + mins);
+                        (void)telemetry_save(&tel);
+                        irq = spin_lock_blocking(g_lock);
+                        g_shared.last_outage_min = tel.last_outage_min;
+                        g_shared.cum_bat_min     = tel.cum_bat_min;
+                        spin_unlock(g_lock, irq);
+                        outage_start_ms = 0;
+                    }
+                    usb_resume_ms = now_ms;
+                    next_keepalive_ms = 0;
+                    next_rtc_ms = now_ms;
+                }
+                sync_ds3231_irq_mode(stable_usb, &g_shared.settings,
+                                     snooze_active, snooze_h, snooze_m);
+            } else if (cur_usb != cand_usb) {
+                cand_usb = cur_usb;
+                usb_cnt = 1;
+            }
+        } else {
+            usb_cnt = 0;
+        }
+
+        // Periodic IP5306 keep-alive ONLY when USB is absent
+        if (!stable_usb && next_keepalive_ms != 0 &&
+            (int32_t)(now_ms - next_keepalive_ms) >= 0) {
+            gpio_put(PIN_IP5306_KEY, 1);
+            gp7_off_ms = now_ms + IP5306_KEY_PULSE_MS;
+            next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
+        }
+
+        // Wear-safe telemetry commit every 30 min during extended blackouts
+        if (!stable_usb && outage_start_ms != 0 && (int32_t)(now_ms - next_tel_commit_ms) >= 0) {
+            next_tel_commit_ms = now_ms + (30u * 60000u);
+            uint16_t mins = (uint16_t)((now_ms - outage_start_ms) / 60000u);
+            tel.last_outage_min = mins;
+            (void)telemetry_save(&tel);
+        }
+
+        // Reset cumulative battery runtime after 6 continuous hours on USB
+        if (stable_usb && tel.cum_bat_min > 0 &&
+            (uint32_t)(now_ms - usb_resume_ms) >= (6u * 3600000u)) {
+            tel.cum_bat_min = 0;
+            (void)telemetry_save(&tel);
+            irq = spin_lock_blocking(g_lock);
+            g_shared.cum_bat_min = 0;
+            spin_unlock(g_lock, irq);
+        }
+
+        // Dual-mode DS3231 read policy (M2.3):
+        // - USB: read immediately on GP23 1 Hz SQW edge (1.5 s fallback to 200 ms poll)
+        // - Battery: IRQ-driven alarm wake + 5 s sync (no 200 ms I2C polling)
+        uint32_t cur_edges = g_gp23_edges;
+        bool edge_fired = (cur_edges != last_edges);
+        bool sqw_alive = stable_usb && ((uint32_t)(now_ms - g_gp23_edge_ms) <= 1500u);
+        bool should_read_rtc = edge_fired || (int32_t)(now_ms - next_rtc_ms) >= 0;
+
+        if (should_read_rtc) {
+            if (edge_fired) {
+                last_edges = cur_edges;
+                if (!stable_usb) {
+                    uint8_t fired_mask = 0;
+                    (void)ds3231_clear_alarm_flags(&fired_mask);
+                }
+            }
+            next_rtc_ms = now_ms + (stable_usb ? (sqw_alive ? 1500u : 200u) : 5000u);
+            if (ds3231_read_state(&rtc)) {
+                i2c_err_cnt = 0;
+                bool save_once_disable = false;
+                clock_settings_t once_cfg;
+
+                irq = spin_lock_blocking(g_lock);
+                g_shared.sec         = rtc.sec;
+                g_shared.min         = rtc.min;
+                g_shared.hour        = rtc.hour;
+                g_shared.day         = rtc.day;
+                g_shared.date        = rtc.date;
+                g_shared.month       = rtc.month;
+                g_shared.year        = rtc.year;
+                int16_t cal_q2 = (int16_t)(rtc.temp_c_q2 + (int16_t)g_shared.ext.temp_offset_q2);
+                g_shared.temp_c_q2   = cal_q2;
+                if (rtc.date != last_temp_day) {
+                    last_temp_day = rtc.date;
+                    g_shared.temp_hi_q2 = cal_q2;
+                    g_shared.temp_lo_q2 = cal_q2;
+                } else {
+                    if (cal_q2 > g_shared.temp_hi_q2) g_shared.temp_hi_q2 = cal_q2;
+                    if (cal_q2 < g_shared.temp_lo_q2) g_shared.temp_lo_q2 = cal_q2;
+                }
+                g_shared.rtc_osf     = rtc.osf;
+                g_shared.rtc_ok      = true;
+                g_shared.sqw_edge_ms = g_gp23_edge_ms;
+                g_shared.sqw_locked  = sqw_alive;
+
+                // Update snooze remaining minutes
+                if (snooze_active) {
+                    int32_t cur_m = (int32_t)rtc.hour * 60 + rtc.min;
+                    int32_t snz_m = (int32_t)snooze_h * 60 + snooze_m;
+                    int32_t diff  = (snz_m - cur_m + 1440) % 1440;
+                    g_shared.snooze_rem_min = (uint8_t)((diff > 60) ? 0 : diff);
+                } else {
+                    g_shared.snooze_rem_min = 0;
+                }
+
+                // Check Alarms & Snooze on minute boundary
+                if (rtc.min != last_trig_min && rtc.sec < 2) {
+                    last_trig_min = rtc.min;
+                    if (g_shared.settings.al1_en &&
+                        rtc.hour == g_shared.settings.al1_hour &&
+                        rtc.min == g_shared.settings.al1_min &&
+                        alarm_day_matches(g_shared.settings.al1_mode, rtc.day)) {
+                        g_shared.alarm_ringing = 1;
+                        alarm_start_ms = now_ms;
+                        snooze_active = false;
+                        snooze_alarm_id = 0;
+                        g_shared.snooze_alarm_id = 0;
+                        g_shared.snooze_rem_min = 0;
+                        if (g_shared.settings.al1_mode == 3) {
+                            g_shared.settings.al1_en = 0;
+                            once_cfg = g_shared.settings;
+                            save_once_disable = true;
+                        }
+                    } else if (g_shared.settings.al2_en &&
+                               rtc.hour == g_shared.settings.al2_hour &&
+                               rtc.min == g_shared.settings.al2_min &&
+                               alarm_day_matches(g_shared.settings.al2_mode, rtc.day)) {
+                        g_shared.alarm_ringing = 2;
+                        alarm_start_ms = now_ms;
+                        snooze_active = false;
+                        snooze_alarm_id = 0;
+                        g_shared.snooze_alarm_id = 0;
+                        g_shared.snooze_rem_min = 0;
+                        if (g_shared.settings.al2_mode == 3) {
+                            g_shared.settings.al2_en = 0;
+                            once_cfg = g_shared.settings;
+                            save_once_disable = true;
+                        }
+                    } else if (snooze_active &&
+                               rtc.hour == snooze_h && rtc.min == snooze_m) {
+                        g_shared.alarm_ringing = snooze_alarm_id ? snooze_alarm_id : 1u;
+                        alarm_start_ms = now_ms;
+                        snooze_active = false;
+                        snooze_alarm_id = 0;
+                        g_shared.snooze_alarm_id = 0;
+                        g_shared.snooze_rem_min = 0;
+                    } else if (g_shared.alarm_ringing == 0 &&
+                               g_shared.ext.al3_en &&
+                               rtc.hour == g_shared.ext.al3_hour &&
+                               rtc.min == g_shared.ext.al3_min &&
+                               al3_day_matches(&g_shared.ext, rtc.year, rtc.month, rtc.date)) {
+                        g_shared.alarm_ringing = 3;
+                        alarm_start_ms = now_ms;
+                        next_gentle_ms = now_ms;
+                    }
+                }
+
+                // Daytime hourly chime (twin-pip)
+                if (g_shared.settings.chime_en && stable_usb &&
+                    rtc.min == 0 && rtc.sec < 2 && rtc.hour != last_chime_hr &&
+                    rtc.hour >= APP_CHIME_START_HOUR && rtc.hour <= APP_CHIME_END_HOUR &&
+                    g_shared.alarm_ringing == 0) {
+                    last_chime_hr = rtc.hour;
+                    g_shared.pending_cue = AUDIO_CUE_CHIME;
+                }
+                spin_unlock(g_lock, irq);
+
+                if (save_once_disable) {
+                    (void)settings_save_eeprom(&once_cfg);
+                    if (!stable_usb) {
+                        sync_ds3231_irq_mode(false, &once_cfg, snooze_active, snooze_h, snooze_m);
+                    }
+                }
+            } else {
+                if (++i2c_err_cnt >= 3) {
+                    rtc_i2c_recover();
+                    i2c_err_cnt = 0;
+                }
+            }
+        }
+
+        // M1.4: Drain all queued commands from Core 1 ring buffer
+        while (true) {
+            core_cmd_msg_t msg = {0};
+            bool has_cmd = false;
+            irq = spin_lock_blocking(g_lock);
+            if (g_shared.cmd_head != g_shared.cmd_tail) {
+                msg = g_shared.cmd_q[g_shared.cmd_tail];
+                g_shared.cmd_tail = (uint8_t)((g_shared.cmd_tail + 1u) % CORE_CMD_QUEUE_SIZE);
+                has_cmd = true;
+            }
+            spin_unlock(g_lock, irq);
+            if (!has_cmd) break;
+
+            switch (msg.cmd) {
+                case CORE_CMD_SET_TIME:
+                    (void)ds3231_set_time(msg.p1, msg.p2, 0);
+                    break;
+                case CORE_CMD_SET_DATE: {
+                    uint8_t dow = calc_dow_ds3231((uint16_t)(2000u + msg.p1), msg.p2, msg.p3);
+                    (void)ds3231_set_date(msg.p1, msg.p2, msg.p3, dow);
+                    break;
+                }
+                case CORE_CMD_SAVE_SETTINGS:
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.settings = msg.settings;
+                    spin_unlock(g_lock, irq);
+                    (void)settings_save_eeprom(&msg.settings);
+                    if (!stable_usb) {
+                        sync_ds3231_irq_mode(false, &msg.settings, snooze_active, snooze_h, snooze_m);
+                    }
+                    break;
+                case CORE_CMD_SAVE_EXT:
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.ext = msg.ext;
+                    spin_unlock(g_lock, irq);
+                    (void)settings_save_ext(&msg.ext);
+                    break;
+                case CORE_CMD_SAVE_SCORES:
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.scores = msg.scores;
+                    spin_unlock(g_lock, irq);
+                    (void)settings_save_scores(&msg.scores);
+                    break;
+                case CORE_CMD_STOP_ALARM:
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.alarm_ringing = 0;
+                    g_shared.snooze_alarm_id = 0;
+                    g_shared.snooze_rem_min = 0;
+                    spin_unlock(g_lock, irq);
+                    snooze_active = false;
+                    snooze_alarm_id = 0;
+                    cue_cancel();
+                    if (!stable_usb) {
+                        sync_ds3231_irq_mode(false, &g_shared.settings, false, 0, 0);
+                    }
+                    break;
+                case CORE_CMD_SNOOZE_ALARM:
+                    irq = spin_lock_blocking(g_lock);
+                    snooze_alarm_id = g_shared.alarm_ringing ? g_shared.alarm_ringing : 1u;
+                    g_shared.alarm_ringing = 0;
+                    g_shared.snooze_alarm_id = snooze_alarm_id;
+                    g_shared.snooze_rem_min = SNOOZE_MIN;
+                    add_minutes(g_shared.hour, g_shared.min, SNOOZE_MIN, &snooze_h, &snooze_m);
+                    spin_unlock(g_lock, irq);
+                    snooze_active = true;
+                    cue_cancel();
+                    if (!stable_usb) {
+                        sync_ds3231_irq_mode(false, &g_shared.settings, true, snooze_h, snooze_m);
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        // Consume dedicated audio cue slot (M1.4)
+        irq = spin_lock_blocking(g_lock);
+        audio_cue_t cue = g_shared.pending_cue;
+        g_shared.pending_cue = AUDIO_CUE_NONE;
+        uint32_t c1_hb = g_shared.core1_heartbeat;
+        uint8_t al_ring = g_shared.alarm_ringing;
+        spin_unlock(g_lock, irq);
+
+        if (cue != AUDIO_CUE_NONE && al_ring == 0) {
+            cue_start(cue);
+        }
+
+        // Progressive 4-stage alarm ramp (gentle -> moderate -> firm -> urgent, 3-min max)
+        // Or gentle Alarm 3 reminder (soft double-pip every 30 s, 5-min max)
+        if (al_ring != 0) {
+            uint32_t elapsed = (uint32_t)(now_ms - alarm_start_ms);
+            if (al_ring == 3 && g_shared.ext.al3_gentle) {
+                if (elapsed >= 300000u) {
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.alarm_ringing = 0;
+                    spin_unlock(g_lock, irq);
+                    cue_cancel();
+                } else if ((int32_t)(now_ms - next_gentle_ms) >= 0) {
+                    next_gentle_ms = now_ms + 30000u;
+                    cue_start(AUDIO_CUE_CONFIRM);
+                }
+            } else {
+                if (g_cue_tid >= 0) cue_cancel();
+                if (elapsed >= ALARM_MAX_DUR_MS) {
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.alarm_ringing = 0;
+                    spin_unlock(g_lock, irq);
+                    gpio_put(PIN_BUZZER, 0);
+                } else {
+                    bool buzz_on = false;
+                    if (elapsed < APP_ALARM_STAGE1_END_MS) {
+                        buzz_on = (elapsed % 2000u) < 40u;
+                    } else if (elapsed < APP_ALARM_STAGE2_END_MS) {
+                        uint32_t p = elapsed % 1200u;
+                        buzz_on = (p < 75u) || (p >= 165u && p < 240u);
+                    } else if (elapsed < APP_ALARM_STAGE3_END_MS) {
+                        uint32_t p = elapsed % 900u;
+                        buzz_on = (p < 100u) || (p >= 180u && p < 280u) || (p >= 360u && p < 460u);
+                    } else {
+                        buzz_on = (elapsed % 200u) < 120u;
+                    }
+                    gpio_put(PIN_BUZZER, buzz_on ? 1 : 0);
+                }
+            }
+        }
+
+        // Feed hardware watchdog only if Core 1 is alive
+        if (c1_hb != last_c1_hb) {
+            last_c1_hb = c1_hb;
+            watchdog_update();
+        }
+
+        // Poll non-blocking USB CDC CLI
+        poll_usb_cli(stable_usb, &rtc, &g_shared.settings, &tel);
+
+        sleep_ms(stable_usb ? 10 : 20);
+    }
 }

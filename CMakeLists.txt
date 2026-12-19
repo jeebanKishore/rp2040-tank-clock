@@ -15,10 +15,17 @@ pico_sdk_init()
 add_executable(tank_clock
     src/main.c
     src/max7219.c
+    src/font_5x7.c
+    src/font_bold7x8.c
     src/ds3231.c
     src/keypad_adc.c
     src/power_mgr.c
-    src/bringup_diag.c
+    src/settings_store.c
+    src/ui_engine.c
+    src/mini_games.c
+    src/ambient_shows.c
+    src/anim_engine.c
+    src/hw_selftest.c
 )
 
 target_include_directories(tank_clock PRIVATE
@@ -33,13 +40,15 @@ target_compile_options(tank_clock PRIVATE
 
 target_link_libraries(tank_clock
     pico_stdlib
+    pico_multicore
     hardware_spi
     hardware_i2c
     hardware_adc
+    hardware_sync
     hardware_watchdog
 )
 
-# Phase 1: USB CDC serial enabled for bring-up diagnostics, UART disabled
+# USB CDC serial enabled for hands-free auto-upload and diagnostics
 pico_enable_stdio_usb(tank_clock 1)
 pico_enable_stdio_uart(tank_clock 0)
 
