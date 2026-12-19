@@ -1815,10 +1815,19 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     ambient_shows_step(active_show, now_ms);
                 }
             } else if (screen == VIEW_TIMER) {
+                static odo_row_t tmr_odo;
+                static bool tmr_odo_init = false;
                 uint32_t s = (tmr_rem_ms + 999u) / 1000u;
                 snprintf(line, sizeof(line), "%02lu:%02lu",
                          (unsigned long)(s / 60u), (unsigned long)(s % 60u));
-                max7219_draw_text(tmr_done ? STR_TIMER_DONE : line);
+                if (tmr_done) {
+                    tmr_odo_init = false;
+                    max7219_draw_text(STR_TIMER_DONE);
+                } else {
+                    uint16_t tdur = (st.usb_present && tmr_run) ? anim_scale_dur(ODO_EDIT_DUR_MS) : 0u;
+                    draw_odo_text(&tmr_odo, line, -1, now_ms, tdur, !tmr_odo_init);
+                    tmr_odo_init = true;
+                }
             } else if (screen == VIEW_STOPWATCH) {
                 uint32_t s = sw_elap_ms / 1000u;
                 uint32_t tenths = (sw_elap_ms / 100u) % 10u;
