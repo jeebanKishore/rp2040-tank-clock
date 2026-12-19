@@ -9,12 +9,12 @@ Review and implement **one item per chat** as desired. All items target the dual
 | # | Optimization | Area | Risk | Impact | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | 1 | Row-level dirty flushing + 10-byte burst SPI | `src/max7219.c` | Low | High | Done |
-| 2 | Intensity-only cache invalidation on 10 s refresh | `src/max7219.c` | Low | Medium | Pending |
-| 3 | Eliminate non-power-of-two `/` and `%` in hot loops | `src/ambient_shows.c`, `src/keypad_adc.c` | Low | Medium | Pending |
-| 4 | 256-byte `bit_reverse8()` LUT | `src/max7219.c` | Low | Low–Med | Pending |
-| 5 | Dynamic sysclk scaling & longer battery sleep | `src/main.c`, `include/app_config.h` | Medium | High (battery) | Pending |
-| 6 | Split `shared_state_t` snapshot from `cmd_q[]` | `include/shared_state.h`, `src/ui_engine.c` | Low–Med | Low–Med | Pending |
-| 7 | Place hot SPI / IRQ paths in SRAM (`__not_in_flash_func`) | `src/max7219.c`, `src/main.c` | Low | Low (jitter) | Pending |
+| 2 | Intensity-only cache invalidation on 10 s refresh | `src/max7219.c` | Low | Medium | Done |
+| 3 | Eliminate non-power-of-two `/` and `%` in hot loops | `src/ambient_shows.c`, `src/keypad_adc.c` | Low | Medium | Done |
+| 4 | 256-byte `bit_reverse8()` LUT | `src/max7219.c` | Low | Low–Med | Done |
+| 5 | Dynamic sysclk scaling & longer battery sleep | `src/main.c`, `include/app_config.h` | Medium | High (battery) | Done |
+| 6 | Split `shared_state_t` snapshot from `cmd_q[]` | `include/shared_state.h`, `src/ui_engine.c` | Low–Med | Low–Med | Done |
+| 7 | Place hot SPI / IRQ paths in SRAM (`__not_in_flash_func`) | `src/max7219.c`, `src/main.c` | Low | Low (jitter) | Done |
 
 ---
 

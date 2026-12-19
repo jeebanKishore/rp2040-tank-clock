@@ -1,19 +1,19 @@
 # RP2040 Desktop Tank Clock
 
-A custom-built, **UPS-backed dual-core RP2040 desktop clock** featuring a `40×8` dot-matrix display (`5× MAX7219`), high-precision `DS3231` RTC, `AT24C32` EEPROM settings storage, Samsung 6-key resistor-ladder keypad, and bare-metal **C11 / Pico SDK `2.3.1`** firmware—engineered from scratch with zero external Arduino/RTC/display libraries.
+A custom-built, **UPS-backed dual-core RP2040 desktop clock** featuring a `40×8` dot-matrix display (`5× MAX7219`), high-precision `DS3231` RTC, `AT24C32` EEPROM storage, Samsung 6-key resistor-ladder keypad, and bare-metal **C11 / Pico SDK `2.3.1`** firmware—written from scratch with zero external Arduino/RTC/display libraries.
 
-Designed for **maximum readability for senior citizens** (bold full-height `7×8` digits, zero abbreviations, smooth auto-scrolling labels, gentle-to-urgent alarm ramp, and a 3-second hold-to-stop progress bar) alongside fault-tolerant embedded architecture.
+Designed for **maximum readability for senior citizens** (bold `7×8` digits, full-form strings, Nokia ping-pong scrolling, gentle-to-urgent alarm ramp, and hold-to-confirm safety bars) alongside fault-tolerant embedded architecture.
 
 ---
 
 ## Key Engineering Highlights
 
-- **Dual-Core Fault-Tolerant Design (RP2040):** Strict hardware bus partitioning—**Core 0** exclusively owns `I2C0`, power supervision, alarms, buzzer, and the `4 s` hardware watchdog; **Core 1** exclusively owns `10 MHz` `SPI0` rendering, `ADC0`/`ADC2` keypad scanning, and the UI state machine.
-- **Hands-Free Robustness:** Hardware watchdog fed only when Core 1's heartbeat advances, bounded `I2C0` timeouts with **9-clock `SCL` bus recovery**, periodic `MAX7219` register refreshes against EMI glitches, static allocation (zero runtime `malloc`), and CRC16-protected EEPROM persistence.
-- **Zero-Glitch Analog Keypad:** Multi-sample ADC averaging, `3`-sample consecutive debounce, and a calibrated `2001–2999` hysteresis deadband eliminating RC release bounce on a 6-button resistor ladder.
-- **Custom UPS Power Architecture:** `STPS20H100CT` dual Schottky OR-ing between external USB 5 V and an `IP5306` + 18650 boost stage, buffered by `4× 560 µF` (`2,240 µF`) Nichicon solid-state capacitors.
-- **Built-In Factory Engineering Mode:** Standalone on-device `HARDWARE TEST` (accessible via `SETTINGS` or grounding `GP20` at boot) showing reset cause, brightness levels `00–15`, live RTC tick/temperature/`OSF`, non-destructive EEPROM R/W test, USB 5 V sense, buzzer, and keypad raw ADC + deviation—no PC required.
-- **Clean 10 MHz Signal Integrity:** Shielded SATA cabling drives the 5-module `MAX7219` chain at its datasheet maximum (`10 MHz`, `~64 µs` per full `40×8` frame), enabling 30–40 FPS sub-pixel animations and hardware brightness breathing.
+- **Clean Dual-Core Partitioning (RP2040):**
+  - **Core 0** owns all inputs & admin: `I2C0` (`DS3231` + `AT24C32`), `ADC0`/`ADC2` keypad sampling, `GP7` (`IP5306`), `GP8` buzzer sequencer, `GP22` USB sense, `GP23` 1 Hz SQW/alarm IRQ, USB CLI, and `4 s` watchdog.
+  - **Core 1** owns `10 MHz` `SPI0` rendering at **120 Hz** (10 Hz when display is off) with row-level dirty flushing, 10-byte burst transfers, SRAM-resident hot paths (`__not_in_flash_func`), and a 256-byte `REV8` bit-reverse LUT.
+- **Zero-Glitch Persistence & Power:** Four A/B ping-pong CRC16 EEPROM partitions (`TKC4`, `TKX1`, `TKT1`, `TKG1`) plus an 8-slot Special Events table (`EVT1`), dynamic `48 MHz ↔ 125 MHz` `sysclk` scaling on battery backup, and `STPS20H100CT` + `2,240 µF` solid-state UPS rail buffering.
+- **Per-Key Tactile Audio & Long-Press Feedback:** Distinct rhythmic signatures on the active buzzer (`UP` double-pip, `DOWN` single tap, `MENU`/`INPUT`/`AUTO`/`POWER`, and triple-chirp + brightness pulse on long-press).
+- **Built-In Factory Engineering Mode:** Standalone `HARDWARE TEST` (via `SETTINGS` or grounding `GP20` at boot) with live RTC/temp/`OSF`, non-destructive EEPROM R/W check, brightness `00–15` sweep, USB sense, buzzer, and raw keypad ADC readouts.
 
 ---
 
@@ -21,19 +21,19 @@ Designed for **maximum readability for senior citizens** (bold full-height `7×8
 
 ```mermaid
 flowchart LR
-    subgraph C0["Core 0 — Supervisor & System"]
+    subgraph C0["Core 0 — Inputs, Admin & System"]
         RTC["DS3231 + AT24C32 (I2C0, 100 kHz)"]
+        KEY["6-Key ADC Ladder (ADC0 GP26 / ADC2 GP28)"]
         PWR["GP22 USB Sense & GP7 IP5306 Keep-Alive"]
-        ALM["Alarm Engine + 4-Stage Buzzer (GP8)"]
-        WDT["4s Hardware Watchdog"]
+        ALM["Alarms (1/2/3) + Buzzer Sequencer (GP8)"]
+        WDT["4s Watchdog + USB CLI"]
     end
 
-    SH["shared_state_t (Hardware Spinlock)"]
+    SH["shared_state_t (Spinlock, offsetof snapshot)"]
 
-    subgraph C1["Core 1 — Display & Input"]
-        DISP["5x MAX7219 40x8 (SPI0, 10 MHz)"]
-        KEY["6-Key ADC Ladder (ADC0 GP26 / ADC2 GP28)"]
-        UI["Nokia-Style Menu, Timer, Games & Shows"]
+    subgraph C1["Core 1 — Display & UI (120 Hz)"]
+        DISP["5x MAX7219 40x8 (SPI0, 10 MHz, Row-Dirty)"]
+        UI["Menus, FX, Fonts, 6 Games & 42 Shows"]
     end
 
     C0 <--> SH <--> C1
@@ -41,58 +41,52 @@ flowchart LR
 
 ---
 
-## Features & UX
+## Bare-Metal RP2040 Optimizations
 
-- **Main Clock View (`40×8`):**
-  - **Module `[0]` Status Panel:** Animated AC sine-wave (`USB IN`) or static full-battery icon (`ON BATTERY`), `A`/`P` indicator (`12H` default, `24H` toggleable), and `AL1`/`AL2` armed/ringing indicators.
-  - **Modules `[1..4]`:** Thick `7×8` digits with **ease-in / ease-out vertical slide-up transitions** and a **1 Hz human *lub-dub* heartbeat** on the 8-dot colon (USB mode only).
-- **Smart Battery Power-Save (`GP22`):** On mains loss, immediately locks brightness to `0x01`, stops all animations, puts all 5 `MAX7219` drivers into hardware shutdown after `4 s`, and wakes only on keypad press (`5 s` peek) or an active alarm. Fires `IP5306 KEY` keep-alive pulses (`100 ms` every `20 s`) only while on battery.
-- **Alarms & Chimes:** Two independent alarms (`DAILY`, `WEEKDAYS`, `WEEKENDS`, `ONCE` with auto-disable), daytime hourly chime (`07:00–22:00`), **4-stage progressive buzzer ramp** (gentle → urgent, `3 min` auto-stop), any-key `5 min` snooze with floating `Z z Z` animation, and **3-second `POWER` hold** with a 40-column progress bar to dismiss.
-- **Nokia-Style Menu (`MENU` / `UP` / `DOWN` / `INPUT` / `AUTO` / `POWER`):**
-  - `ALARMS` (`ALARM 1`, `ALARM 2`, `HOURLY CHIME`)
-  - `TIMER` & `STOPWATCH`
-  - `GAMES` (`SNAKE`, `JUMP`, `PONG`, `BREAKOUT`, `SPACE IMPACT`, `DINO RUN`)
-  - `SHOWS` (35 animations incl. `FIRE`, `MATRIX`, `LANGTON ANT`, `MAZE`, `SORTING`)
-  - Odometer roll engine for clock digits (`DIGIT FX`: `ODOMETER`), menus, editors, and timer; brightness cap for shows/games; optional ultra-dim night mode
-  - 15 extra clock-digit transitions + `SHUFFLE` + `HOUR SPECIAL` (`src/fx_engine.c`) with live preview in `DIGIT FX`
-  - `INFO` (Full weekday/month/year scrolling date, `TEMP XX.XC`, `USB IN` / `ON BATTERY`)
-  - `SETTINGS` (`SET TIME`, `SET DATE`, `FORMAT`, `BRIGHTNESS`, `SOUND`, `HARDWARE TEST`)
-- **Quick Home Shortcuts:** `AUTO` steps brightness `+1` on press / `+3` on hold (`1..15`) with a sliding `7×8` HUD, level bar, and deferred `AT24C32` save (`SAVED` banner). `POWER` toggles display sleep/wake.
+The RP2040's dual **ARM Cortex-M0+** cores lack an FPU and hardware divider (`UDIV`). All 7 optimizations below are implemented with **zero heap allocation**, strict dual-core bus ownership, and hardware-only `REG_INTENSITY` control (full log in [RP2040_OPTIMIZATIONS.md](RP2040_OPTIMIZATIONS.md)):
+
+| # | Optimization | Why | How | Result |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | **Row-Level Dirty Flushing + 10-Byte Burst SPI** (`src/max7219.c`) | Changing 1 pixel (colon blink, `BOUNCE`) re-sent all 8 rows × 5 modules (80 B) via 40 separate 2-byte `spi_write_blocking()` calls. | Compare each row against `s_last_fb[][]`; skip clean rows and pack each dirty row into a single 10-byte burst `[REG_DIGIT0+r, bits] × 5`. | **50–85% less `SPI0` traffic** on ticks, scrolling & games; lower EMI and more 120 Hz headroom. |
+| 2 | **Intensity-Only Cache Invalidation** (`src/max7219.c`) | The 10 s safety refresh cleared both `s_intens_valid` and `s_fb_valid`, forcing a full 8-row rewrite even when pixels didn't change. | Clear only `s_intens_valid = false` inside `max7219_refresh_registers_per_mod()` (keep full invalidation on init and after self-test). | Eliminates unnecessary full-frame SPI bursts every 10 s. |
+| 3 | **Eliminate Non-Power-of-Two `/` & `%` in Hot Loops** (`src/ambient_shows.c`, `src/keypad_adc.c`) | Cortex-M0+ has no `UDIV` instruction; every `/` or `%` calls `__aeabi_idiv` (~20–40 cycles). | Replaced `SINE_32[...] * 5 / 7` with a `SCALE_7_TO_5[8]` LUT, used wrapping phase counters instead of `% N`, and kept `ADC_AVG_SAMPLES = 8` (bit-shift). | Faster 120 Hz show frames and deterministic ADC averaging. |
+| 4 | **256-Byte `REV8` Bit-Reverse LUT** (`src/max7219.c`) | `bit_reverse8()` ran ~12 shift/mask/OR ops on every byte sent over `SPI0` (`MAX7219_MIRROR_X == 1`). | Replaced bitwise loop with a 256-byte `REV8[256]` SRAM lookup table (`__not_in_flash("max7219_rev8")`). | Single-instruction bit reversal on every dirty row flush. |
+| 5 | **Dynamic `sysclk` Scaling & 10 Hz Sleep Poll** (`src/main.c`, `include/app_config.h`) | Staying at full `125 MHz` with 50 ms UI polling wastes power during battery backup. | Drop `sysclk` from `125 MHz → 48 MHz` on `USB → Battery` (re-locking `i2c_set_baudrate()`), restore on USB return, and raise `APP_SLEEP_FRAME_US` to `100 ms` (10 Hz). | Significantly lower active power draw and longer UPS runtime on outages. |
+| 6 | **Slim Spinlock Snapshot (`offsetof`)** (`src/ui_engine.c`) | Copying the entire `shared_state_t` (including write-only `cmd_q[8]`) 120×/s inflated spinlock critical sections. | Copy only `offsetof(shared_state_t, core1_heartbeat)` under `spin_lock_blocking()` every 8.3 ms frame. | Shorter lock hold time and less `memcpy` overhead at 120 Hz. |
+| 7 | **SRAM-Resident Hot Paths** (`src/max7219.c`, `src/main.c`) | XIP QSPI flash cache misses introduce jitter on time-critical SPI transfers and 1 Hz RTC interrupts. | Marked `gp23_irq_cb()` and `max7219_flush()` with `__not_in_flash_func(...)` and placed `REV8` in SRAM. | Zero flash cache-miss jitter on the `GP23` 1 Hz SQW edge and SPI flushes. |
 
 ---
 
-## Hardware Summary
+## Features & UX
 
-| Subsystem | Components |
-| :--- | :--- |
-| **MCU** | Pro Micro-style RP2040 clone (`4 MB` Winbond `25Q32JVIQ`, `BOOT` + `RESET`) |
-| **Display** | `5× MAX7219` `8×8` dot-matrix modules (`40×8`), `SPI0` @ `10 MHz` |
-| **RTC / NVM** | `DS3231` (`0x68`) + `AT24C32` EEPROM (`0x57`), `I2C0` @ `100 kHz` |
-| **Power / UPS** | 18650 Li-ion + 1S BMS + `IP5306` + `STPS20H100CT` OR-ing + `4× 560 µF` solid-state caps |
-| **I/O Stages** | `Q1` (`IP5306 KEY`, `GP7`), `Q2` (active buzzer, `GP8`), `Q4` (USB 5 V sense, `GP22`) |
-| **Keypad** | 6-key Samsung resistor ladder on `GP26` (`ADC0`) and `GP28` (`ADC2`) |
+- **Main Clock View (`40×8`):**
+  - **Module `[0]`:** AC sine-wave (`USB IN`) / battery icon (`ON BATTERY`, blinks at `0.5 Hz` if `cum_bat_min >= 180`), `A`/`P` (`12H` default), `AL1`/`AL2` badges, and row-5 background timer bar.
+  - **Modules `[1..4]`:** Switchable clock faces (`Bold 7×8`, `HH:MM:SS`, `HH:MM + Temp`), **1 Hz *lub-dub* heartbeat colon**, and **15+ transition FX** (incl. `ODOMETER`, `ROLL`, `DROP`, `RAIN`, `WIPE`, `SHUFFLE`).
+- **Unified `SETTINGS → FONT` Selector:** Applies to both `7×8` clock digits and `5×7` UI/scrolling alphabets (`CLASSIC`, `IBM BIOS`, `ARCADE`, `SPECTRUM`).
+- **Indoor Brightness & `SMART CLOCK`:** `0 = AUTO` (`0x00`/`0x01`/`0x02`/`0x01`), manual `1..16` → hardware `0x00..0x0F`, boot-time saved brightness init (zero flash on reboot). `SMART ON` enables night zero-motion mode, thin `5×7` anti-burn-in night face, circadian auto-dim, softer `Module [0]`, and pre-alarm visual sunrise. `SMART OFF` runs uniform brightness and full animations 24/7 on USB. Battery mode always locks to `0x00` power-save.
+- **Alarms:** `ALARM 1`, `ALARM 2` (`DAILY`/`WEEKDAYS`/`WEEKENDS`/`ONCE`), software `ALARM 3` (`ALT DAY`/`WEEKLY`/`ALT WEEK`/`MONTHLY`, `GENTLE` any-key dismiss or `LOUD`), daytime hourly chime, 4-stage progressive ramp, floating `Z z Z` snooze, and 3 s `POWER` hold progress bar.
+- **6 Playable Arcade Games:** `SNAKE`, `JUMP`, `PONG`, `BREAKOUT`, `SPACE IMPACT`, `DINO RUN` with EEPROM high scores (`TKG1`) and session-best replay protection.
+- **42 Ambient Shows (`AUTO` = 45 s Shuffle):** Ambient, anime, Hindu symbols, physics simulations (`LAVA`, `WATER`, `SAND`, `CRADLE`, `ORBIT`, `STRING`), `HORIZON`, single-LED `BOUNCE`, `HEART`, `ECG`, `FIRE`, `MATRIX`, `MAZE`, `SORTING`, and **AI auto-play demos** for all 6 games (`AI SNAKE`, `AI JUMP`, `AI PONG`, `AI SPACE`, `AI DINO`, `BREAKOUT`).
+- **Selective & Factory Reset:** `SETTINGS → RESET` (`RESET SETTINGS`, `RESET ALARMS`, `RESET SCORES`, `RESET TELEMETRY`, `FACTORY RESET`) guarded by a **2-second `INPUT` hold** progress bar; never clears DS3231 time/date.
 
 ---
 
 ## Build & Flash
 
-Requires **Pico SDK `2.3.1`**, **CMake**, **Ninja**, **Python 3**, and **Arm GNU Toolchain (`arm-none-eabi-gcc`)**.
-
 ```powershell
-# Configure & build
-cmake -B build -G Ninja
+# Clean configure & build (with compile_commands.json for IDE Ctrl+Click)
+cmake -S . -B build -G Ninja -DPICO_SDK_PATH=C:/Users/jeeba/pico-sdk -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build --target tank_clock
 
-# Hands-free build + reboot + flash (no BOOT button needed after first flash)
+# Hands-free build + reboot + flash
 .\scripts\flash.ps1 -Target tank_clock
 ```
-
-*(First-time flash on a blank board: hold `BOOT`, plug in USB-C, and run `.\scripts\flash.ps1 -Target tank_clock`.)*
 
 ---
 
 ## Documentation
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — Detailed pinout, measured ADC thresholds, dual-core design, and file map.
-- [REVIEW_CHECKLIST.md](REVIEW_CHECKLIST.md) — Embedded audit checklist and known review points.
-- `CODE_BUNDLE_CORE.md` & `CODE_BUNDLE_UI.md` — Single-file verbatim source bundles for offline/external review.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — Pinout, dual-core ownership, EEPROM partition map, and file map.
+- [REVIEW_CHECKLIST.md](REVIEW_CHECKLIST.md) — Embedded audit checklist and resolved items.
+- [RP2040_OPTIMIZATIONS.md](RP2040_OPTIMIZATIONS.md) — Completed bare-metal RP2040 optimization log (#1–#7 all Done).
+- `CODE_BUNDLE_CORE.md` & `CODE_BUNDLE_UI.md` — Verbatim source bundles for offline/external review.

@@ -186,7 +186,7 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 #define APP_BRT_HUD_MS              1200u   // Keep B:xx HUD visible until save triggers
 #define APP_BRT_SAVE_DELAY_MS       1200u   // Save cleanly right as HUD closes
 #define APP_UI_FRAME_US             8333u   // 120.0 Hz fixed-timestep UI loop
-#define APP_SLEEP_FRAME_US          50000u  // 20.0 Hz polling when display is off
+#define APP_SLEEP_FRAME_US          100000u // 10.0 Hz polling when display is off (battery savings)
 #define APP_KEY_DEBOUNCE_SAMPLES    6u      // 6 x 8.33 ms = 50 ms RC-glitch immunity
 #define APP_SCROLL_LEAD_MS          600u
 #define APP_SCROLL_PX_MS            33u     // Exact 4 frames at 120 Hz (silky scroll)
@@ -196,7 +196,6 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 #define APP_AUTO_REPEAT_RATE_MS     150u
 #define APP_SHOW_CAP_MIN            0x03u
 #define APP_SHOW_CAP_SPAN           0x02u
-#define APP_ULTRADIM_DUTY_Q4        0u
 #define APP_FX_IN_MENUS             0
 
 // --- Odometer Roll Engine ---
@@ -334,8 +333,10 @@ typedef struct {
 
 #define EXT_GET_ANIM_SPEED(e) ((e).anim_cfg & 0x03u)
 #define EXT_GET_DIGIT_FX(e)   (((e).anim_cfg >> 2) & 0x07u)
+#define EXT_GET_FONT(e)       (((e).anim_cfg >> 5) & 0x03u)
 #define EXT_SET_ANIM_SPEED(e, s) ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x03u) | ((s) & 0x03u)))
 #define EXT_SET_DIGIT_FX(e, f)   ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x1Cu) | (((f) & 0x07u) << 2)))
+#define EXT_SET_FONT(e, fn)      ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x60u) | (((fn) & 0x03u) << 5)))
 #define EXT_GET_FACE(e)        ((e).clock_face & 0x07u)
 #define EXT_SET_FACE(e, f)     ((e).clock_face = (uint8_t)(((e).clock_face & 0xF8u) | ((f) & 0x07u)))
 #define EXT_GET_FX_EXT(e)      (((e).clock_face >> 3) & 0x1Fu)
@@ -356,9 +357,18 @@ typedef enum {
     CORE_CMD_SAVE_SETTINGS,
     CORE_CMD_SAVE_EXT,
     CORE_CMD_SAVE_SCORES,
+    CORE_CMD_RESET,
     CORE_CMD_STOP_ALARM,
     CORE_CMD_SNOOZE_ALARM
 } core_cmd_type_t;
+
+// Bitmask for CORE_CMD_RESET (p1)
+#define RESET_MASK_SETTINGS  (1u << 0)
+#define RESET_MASK_ALARMS    (1u << 1)
+#define RESET_MASK_SCORES    (1u << 2)
+#define RESET_MASK_TELEMETRY (1u << 3)
+#define RESET_MASK_EVENTS    (1u << 4)
+#define RESET_MASK_FACTORY   (0x1Fu)
 
 typedef enum {
     AUDIO_CUE_NONE = 0,
@@ -410,6 +420,8 @@ typedef struct {
     bool     boot_eng_mode;     // GP20 LOW at boot or remote TEST
     uint32_t sqw_edge_ms;       // Timestamp of last GP23 1 Hz falling edge
     bool     sqw_locked;        // True when locked to DS3231 1 Hz SQW
+    uint16_t adc_key1_raw;      // Core 0 sampled ADC0 (GP26: MENU/AUTO/DOWN)
+    uint16_t adc_key2_raw;      // Core 0 sampled ADC2 (GP28: POWER/UP/INPUT)
     clock_settings_t settings;
     ext_settings_t   ext;
     game_scores_t    scores;
@@ -498,6 +510,13 @@ typedef struct {
 #define STR_SHOW_ANT         "LANGTON ANT"
 #define STR_SHOW_MAZE        "MAZE"
 #define STR_SHOW_SORT        "SORTING"
+#define STR_SHOW_HEART       "HEART"
+#define STR_SHOW_ECG         "ECG"
+#define STR_SHOW_AI_SNAKE    "AI SNAKE"
+#define STR_SHOW_AI_JUMP     "AI JUMP"
+#define STR_SHOW_AI_PONG     "AI PONG"
+#define STR_SHOW_AI_SPACE    "AI SPACE"
+#define STR_SHOW_AI_DINO     "AI DINO"
 
 // Settings submenu
 #define STR_SET_TIME         "SET TIME"
@@ -510,6 +529,8 @@ typedef struct {
 #define STR_SET_SMART_MODE   "SMART CLOCK"
 #define STR_SET_ANIM_SPEED   "ANIM SPEED"
 #define STR_SET_DIGIT_FX     "DIGIT FX"
+#define STR_SET_FONT         "FONT"
+#define STR_SET_RESET        "RESET"
 #define STR_SET_HWTEST       "HARDWARE TEST"
 
 // Status / Feedback banners
@@ -544,6 +565,16 @@ typedef struct {
 #define STR_FX_DROP          "DROP"
 #define STR_FX_RAIN          "RAIN"
 #define STR_FX_WIPE          "WIPE"
+#define STR_FONT_CLASSIC     "CLASSIC"
+#define STR_FONT_IBM         "IBM BIOS"
+#define STR_FONT_ARCADE      "ARCADE"
+#define STR_FONT_SPECTRUM    "SPECTRUM"
+#define STR_RST_SETTINGS     "RESET SETTINGS"
+#define STR_RST_ALARMS       "RESET ALARMS"
+#define STR_RST_SCORES       "RESET SCORES"
+#define STR_RST_TELEM        "RESET TELEMETRY"
+#define STR_RST_FACTORY      "FACTORY RESET"
+#define STR_RST_DONE         "RESET DONE"
 #define STR_FX_ODOMETER      "ODOMETER"
 #define STR_LOCKED           "LOCKED"
 #define STR_UNLOCKED         "UNLOCKED"
@@ -568,12 +599,13 @@ typedef struct {
 #include "app_config.h"
 #include "ds3231.h"
 #include "keypad_adc.h"
-#include "max7219.h"
 #include "power_mgr.h"
 #include "settings_store.h"
 #include "shared_state.h"
 #include "ui_engine.h"
+#include "hardware/clocks.h"
 #include "hardware/gpio.h"
+#include "hardware/i2c.h"
 #include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "pico/multicore.h"
@@ -667,7 +699,7 @@ static void cue_start(audio_cue_t cue) {
 static volatile uint32_t g_gp23_edge_ms = 0;
 static volatile uint32_t g_gp23_edges   = 0;
 
-static void gp23_irq_cb(uint gpio, uint32_t events) {
+static void __not_in_flash_func(gp23_irq_cb)(uint gpio, uint32_t events) {
     if (gpio == PIN_RTC_SQW_INT && (events & GPIO_IRQ_EDGE_FALL)) {
         g_gp23_edge_ms = to_ms_since_boot(get_absolute_time());
         g_gp23_edges++;
@@ -818,10 +850,15 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                     int16_t q2 = g_shared.temp_c_q2;
                     bool neg = (q2 < 0);
                     int16_t aq = neg ? (int16_t)(-q2) : q2;
-                    printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) WD=%u\n",
+                    uint8_t hw_brt = (cfg->brightness > 0) ? (uint8_t)(cfg->brightness - 1u) :
+                                     (cfg->brightness == 0 && !g_shared.ext.smart_mode) ? APP_AUTO_BRT_DAY :
+                                     ((rtc->hour >= APP_NIGHT_START_HOUR || rtc->hour < APP_NIGHT_END_HOUR ||
+                                       (rtc->hour == APP_NIGHT_END_HOUR && rtc->min < APP_NIGHT_END_MIN)) ? APP_AUTO_BRT_NIGHT : APP_AUTO_BRT_DAY);
+                    printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u BRT=%u(HW=%u) AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) WD=%u\n",
                            rtc->year, rtc->month, rtc->date, rtc->hour, rtc->min, rtc->sec,
                            neg ? "-" : "", aq / 4, ((aq % 4) * 25 + 5) / 10,
                            stable_usb ? 1u : 0u, g_shared.sqw_locked ? 1u : 0u,
+                           cfg->brightness, hw_brt,
                            cfg->al1_en, cfg->al1_hour, cfg->al1_min,
                            cfg->al2_en, cfg->al2_hour, cfg->al2_min,
                            watchdog_caused_reboot() ? 1u : 0u);
@@ -849,7 +886,7 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                     int mo = 0, dy = 0, sh = 0;
                     char lbl[16] = {0};
                     if (sscanf(line + 10, "%d-%d %d %15[^\r\n]", &mo, &dy, &sh, lbl) == 4 &&
-                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh < 35) {
+                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh < 42) {
                         uint8_t slot = MAX_SPECIAL_EVENTS;
                         for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
                             special_event_t tmp = {0};
@@ -884,6 +921,7 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
 int main(void) {
     // 1. Safe output states first (GP7/GP8 LOW)
     power_mgr_init();
+    keypad_adc_init();
     stdio_init_all();
 
     rtc_i2c_init();
@@ -891,6 +929,8 @@ int main(void) {
     // 2. Boot POST & initial state
     g_shared.usb_present   = power_mgr_usb_present();
     g_shared.boot_eng_mode = power_mgr_diag_strap_active();
+    g_shared.adc_key1_raw  = 4095u;
+    g_shared.adc_key2_raw  = 4095u;
     (void)settings_load_eeprom(&g_shared.settings);
     (void)settings_load_ext(&g_shared.ext);
     (void)settings_load_scores(&g_shared.scores);
@@ -999,6 +1039,14 @@ int main(void) {
             gp7_off_ms = 0;
         }
 
+        // Core 0 owns ADC0/ADC2 keypad sampling (publish raw values to Core 1)
+        uint16_t k1_raw = keypad_adc_read_raw(KEY1_ADC_CH);
+        uint16_t k2_raw = keypad_adc_read_raw(KEY2_ADC_CH);
+        irq = spin_lock_blocking(g_lock);
+        g_shared.adc_key1_raw = k1_raw;
+        g_shared.adc_key2_raw = k2_raw;
+        spin_unlock(g_lock, irq);
+
         // Debounce GP22 USB 5V sense (~30 ms)
         bool cur_usb = power_mgr_usb_present();
         if (cur_usb != stable_usb) {
@@ -1010,12 +1058,16 @@ int main(void) {
                 spin_unlock(g_lock, irq);
 
                 if (!stable_usb) {
+                    (void)set_sys_clock_khz(48000, false); // Lower sysclk on battery backup
+                    (void)i2c_set_baudrate(RTC_I2C_PORT, RTC_I2C_BAUD_HZ);
                     outage_start_ms = now_ms;
                     next_tel_commit_ms = now_ms + (30u * 60000u);
                     gpio_put(PIN_IP5306_KEY, 1);
                     gp7_off_ms = now_ms + IP5306_KEY_PULSE_MS;
                     next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
                 } else {
+                    (void)set_sys_clock_khz(125000, false); // Restore full 125 MHz on USB
+                    (void)i2c_set_baudrate(RTC_I2C_PORT, RTC_I2C_BAUD_HZ);
                     if (outage_start_ms != 0) {
                         uint16_t mins = (uint16_t)((now_ms - outage_start_ms) / 60000u);
                         tel.last_outage_min = mins;
@@ -1243,6 +1295,82 @@ int main(void) {
                     spin_unlock(g_lock, irq);
                     (void)settings_save_scores(&msg.scores);
                     break;
+                case CORE_CMD_RESET: {
+                    uint8_t mask = msg.p1;
+                    clock_settings_t def_cfg;
+                    ext_settings_t   def_ext;
+                    settings_load_defaults(&def_cfg);
+                    settings_load_ext_defaults(&def_ext);
+
+                    irq = spin_lock_blocking(g_lock);
+                    clock_settings_t cur_cfg = g_shared.settings;
+                    ext_settings_t   cur_ext = g_shared.ext;
+                    game_scores_t    cur_sc  = g_shared.scores;
+                    spin_unlock(g_lock, irq);
+
+                    bool save_cfg = false, save_ext = false, save_sc = false;
+                    if (mask & RESET_MASK_SETTINGS) {
+                        cur_cfg.fmt_24h    = def_cfg.fmt_24h;
+                        cur_cfg.brightness = def_cfg.brightness;
+                        cur_cfg.sound_en   = def_cfg.sound_en;
+                        cur_cfg.chime_en   = def_cfg.chime_en;
+                        cur_ext.temp_offset_q2 = def_ext.temp_offset_q2;
+                        cur_ext.desk_lock      = def_ext.desk_lock;
+                        cur_ext.clock_face     = def_ext.clock_face;
+                        cur_ext.smart_mode     = def_ext.smart_mode;
+                        cur_ext.anim_cfg       = def_ext.anim_cfg;
+                        save_cfg = true;
+                        save_ext = true;
+                    }
+                    if (mask & RESET_MASK_ALARMS) {
+                        cur_cfg.al1_en   = 0; cur_cfg.al1_hour = 7; cur_cfg.al1_min = 0; cur_cfg.al1_mode = 0;
+                        cur_cfg.al2_en   = 0; cur_cfg.al2_hour = 8; cur_cfg.al2_min = 0; cur_cfg.al2_mode = 0;
+                        cur_ext.al3_en   = 0; cur_ext.al3_hour = 8; cur_ext.al3_min = 0;
+                        cur_ext.al3_mode = AL3_MODE_WEEKLY; cur_ext.al3_gentle = 1; cur_ext.al3_anchor_day = 0;
+                        save_cfg = true;
+                        save_ext = true;
+                    }
+                    if (mask & RESET_MASK_SCORES) {
+                        cur_cfg.snake_hi = 0;
+                        memset(&cur_sc, 0, sizeof(cur_sc));
+                        save_cfg = true;
+                        save_sc  = true;
+                    }
+                    if (mask & RESET_MASK_TELEMETRY) {
+                        tel.last_outage_min = 0;
+                        tel.cum_bat_min     = 0;
+                        (void)telemetry_save(&tel);
+                        irq = spin_lock_blocking(g_lock);
+                        g_shared.last_outage_min = 0;
+                        g_shared.cum_bat_min     = 0;
+                        spin_unlock(g_lock, irq);
+                    }
+                    if (mask & RESET_MASK_EVENTS) {
+                        for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
+                            (void)event_delete(i);
+                        }
+                    }
+                    if (save_cfg) {
+                        irq = spin_lock_blocking(g_lock);
+                        g_shared.settings = cur_cfg;
+                        spin_unlock(g_lock, irq);
+                        (void)settings_save_eeprom(&cur_cfg);
+                        if (!stable_usb) sync_ds3231_irq_mode(false, &cur_cfg, false, 0, 0);
+                    }
+                    if (save_ext) {
+                        irq = spin_lock_blocking(g_lock);
+                        g_shared.ext = cur_ext;
+                        spin_unlock(g_lock, irq);
+                        (void)settings_save_ext(&cur_ext);
+                    }
+                    if (save_sc) {
+                        irq = spin_lock_blocking(g_lock);
+                        g_shared.scores = cur_sc;
+                        spin_unlock(g_lock, irq);
+                        (void)settings_save_scores(&cur_sc);
+                    }
+                    break;
+                }
                 case CORE_CMD_STOP_ALARM:
                     irq = spin_lock_blocking(g_lock);
                     g_shared.alarm_ringing = 0;
