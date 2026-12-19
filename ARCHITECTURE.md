@@ -79,4 +79,5 @@ Strict bus ownership ensures zero bus contention:
 | `src/mini_games.c/.h` | `SNAKE`, `JUMP`, `PONG`, `BREAKOUT`, `SPACE IMPACT`, `DINO RUN` non-blocking game loops |
 | `src/ambient_shows.c/.h` | 30 animations (ambient, anime & Hindu symbols) |
 | `src/anim_engine.c/.h` | Q16 tween/easing engine, ANIM SPEED, DIGIT FX |
+| `src/odo_engine.c/.h` | Reusable odometer-style vertical-roll engine (clock, menus, editors, timer) |
 | `src/hw_selftest.c/.h` | Standalone Engineering / Factory Self-Test mode |
