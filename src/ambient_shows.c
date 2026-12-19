@@ -87,8 +87,24 @@ static const uint8_t BNC_SHADES[6] = {0x01, 0x04, 0x08, 0x02, 0x06, 0x0C};
 
 // Breakout demo state
 static int32_t sb_bx_q8 = 8 * 256, sb_by_q8 = 4 * 256, sb_dx_q8 = 100, sb_dy_q8 = 65;
+static int8_t  sb_py = 3;
 static uint8_t sb_bricks[15];
 static uint8_t sb_stage = 0;
+static uint8_t sb_charge_cnt = 0;
+static bool    sb_blaster = false;
+static int8_t  sb_bolt_x = -1, sb_bolt_y = 0;
+static uint8_t sb_flash[MAX7219_NUM_MODULES] = {3, 3, 3, 3, 3};
+static uint32_t sb_flash_ms = 0;
+
+static void sb_load_stage(uint8_t stg) {
+    uint8_t s = stg & 3u;
+    for (int i = 0; i < 15; i++) {
+        if (s == 0)      sb_bricks[i] = (i & 1) ? 0xAAu : 0x55u;         // Checkerboard
+        else if (s == 1) sb_bricks[i] = (i % 2 == 0) ? 0xFFu : 0x00u;    // Vertical walls
+        else if (s == 2) sb_bricks[i] = (i < 8) ? (uint8_t)(0xFFu >> i) : 0x3Cu; // Chevron
+        else             sb_bricks[i] = 0xFFu;                           // Full solid wall
+    }
+}
 
 // Equalizer state
 static uint8_t eq_peak[13];
@@ -207,8 +223,13 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         bnc_x = 0; bnc_y = 0; bnc_dx = 1; bnc_dy = 1; bnc_shade_idx = 0; bnc_corner_until_ms = 0;
         max7219_set_intensity(BNC_SHADES[0]);
     } else if (id == SHOW_BREAKOUT) {
-        sb_bx_q8 = 8 * 256; sb_by_q8 = 4 * 256; sb_dx_q8 = 100; sb_dy_q8 = 65; sb_stage = 0;
-        for (int i = 0; i < 15; i++) sb_bricks[i] = (i & 1) ? 0xAAu : 0x55u;
+        sb_bx_q8 = 6 * 256; sb_by_q8 = 4 * 256;
+        sb_dx_q8 = 108; sb_dy_q8 = 72;
+        sb_py = 3; sb_stage = 0; sb_charge_cnt = 0;
+        sb_blaster = false; sb_bolt_x = -1;
+        sb_load_stage(0);
+        memset(sb_flash, 3, sizeof(sb_flash));
+        sb_flash_ms = 0;
     } else if (id == SHOW_EQUALIZER) {
         memset(eq_peak, 0, sizeof(eq_peak));
     } else if (id == SHOW_FIREWORKS) {
@@ -532,27 +553,133 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         }
     } else if (id == SHOW_BREAKOUT) {
         s_next_ms = now_ms + 8u;
-        sb_bx_q8 += sb_dx_q8; sb_by_q8 += sb_dy_q8;
-        int bx = (int)(sb_bx_q8 >> 8), by = (int)(sb_by_q8 >> 8);
-        if (by <= 0) { sb_by_q8 = 0; sb_dy_q8 = (sb_dy_q8 < 0) ? -sb_dy_q8 : sb_dy_q8; }
-        if (by >= 7) { sb_by_q8 = 7 * 256; sb_dy_q8 = (sb_dy_q8 > 0) ? -sb_dy_q8 : sb_dy_q8; }
-        if (bx >= 39) { sb_bx_q8 = 39 * 256; sb_dx_q8 = -sb_dx_q8; }
-        int py = by - 1 + (int)((s_tick >> 7) % 3u) - 1;
-        if (py < 0) py = 0;
-        if (py > 5) py = 5;
-        if (bx <= 1) { sb_bx_q8 = 2 * 256; sb_dx_q8 = (sb_dx_q8 < 0) ? -sb_dx_q8 : sb_dx_q8; }
-        uint8_t z[MAX7219_NUM_MODULES] = {2, 2, 2, 2, 2};
+        // Smooth decaying 5-zone impact flash
+        if ((int32_t)(now_ms - sb_flash_ms) >= 0) {
+            sb_flash_ms = now_ms + 16u;
+            for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+                if (sb_flash[m] > 3u) sb_flash[m]--;
+            }
+            max7219_set_module_intensities(sb_flash);
+        }
+
+        int prev_bx = (int)(sb_bx_q8 >> 8);
+        sb_bx_q8 += sb_dx_q8;
+        sb_by_q8 += sb_dy_q8;
+        int bx = (int)(sb_bx_q8 >> 8);
+        int by = (int)(sb_by_q8 >> 8);
+
+        // Top, bottom, and right wall bounces
+        if (sb_by_q8 <= 0) {
+            sb_by_q8 = 0;
+            sb_dy_q8 = (sb_dy_q8 < 0) ? -sb_dy_q8 : sb_dy_q8;
+            if (sb_dy_q8 < 38) sb_dy_q8 = 38;
+        } else if (sb_by_q8 >= 7 * 256) {
+            sb_by_q8 = 7 * 256;
+            sb_dy_q8 = (sb_dy_q8 > 0) ? -sb_dy_q8 : sb_dy_q8;
+            if (sb_dy_q8 > -38) sb_dy_q8 = -38;
+        }
+        if (sb_bx_q8 >= 39 * 256) {
+            sb_bx_q8 = 39 * 256;
+            sb_dx_q8 = (sb_dx_q8 > 0) ? -sb_dx_q8 : sb_dx_q8;
+        }
+        bx = (int)(sb_bx_q8 >> 8);
+        by = (int)(sb_by_q8 >> 8);
+
+        // Predictive AI paddle tracking with oscillating aim offset (hits all 3 zones)
+        if ((s_tick % 4u) == 0) {
+            int aim = by - 1;
+            if (sb_dx_q8 < 0) {
+                int off = (int)((s_tick >> 6) % 3u) - 1; // -1, 0, +1
+                aim = by - 1 + off;
+            }
+            if (aim < 0) aim = 0;
+            if (aim > 5) aim = 5;
+            if (sb_py < aim) sb_py++;
+            else if (sb_py > aim) sb_py--;
+        }
+
+        // Paddle bounce with realistic variable deflection angles
+        if (bx <= 1) {
+            sb_bx_q8 = 2 * 256;
+            sb_dx_q8 = 96 + (int32_t)(next_rng() % 32u);
+            if (by <= sb_py) {
+                sb_dy_q8 = -(115 + (int32_t)(next_rng() % 50u));
+            } else if (by >= sb_py + 2) {
+                sb_dy_q8 = (115 + (int32_t)(next_rng() % 50u));
+            } else {
+                int32_t mag = 45 + (int32_t)(next_rng() % 50u);
+                sb_dy_q8 = (next_rng() & 1u) ? mag : -mag;
+            }
+            sb_flash[0] = 12u;
+        }
+
+        // Brick collision (handles horizontal & vertical faces + jitter to prevent loops)
         if (bx >= 24 && bx <= 38 && by >= 0 && by < 8 && (sb_bricks[bx - 24] & (1u << by))) {
             sb_bricks[bx - 24] &= (uint8_t)~(1u << by);
-            sb_dx_q8 = -sb_dx_q8;
-            z[bx / 8] = 0x0F;
+            if (prev_bx != bx) sb_dx_q8 = -sb_dx_q8;
+            else               sb_dy_q8 = -sb_dy_q8;
+            sb_dy_q8 += (int32_t)((int)(next_rng() % 21u) - 10);
+            if (sb_dy_q8 > 175) sb_dy_q8 = 175;
+            if (sb_dy_q8 < -175) sb_dy_q8 = -175;
+            if (sb_dy_q8 >= 0 && sb_dy_q8 < 35) sb_dy_q8 = 35;
+            if (sb_dy_q8 < 0 && sb_dy_q8 > -35) sb_dy_q8 = -35;
+            sb_flash[bx / 8] = 0x0Fu;
+            if (++sb_charge_cnt >= 5u) {
+                sb_charge_cnt = 0;
+                sb_blaster = true;
+            }
         }
+
+        // Auto-fire charged blaster at a row containing bricks
+        if (sb_blaster && sb_bolt_x < 0) {
+            int row = sb_py + 1;
+            bool row_has_brick = false;
+            for (int i = 0; i < 15; i++) {
+                if (sb_bricks[i] & (1u << row)) { row_has_brick = true; break; }
+            }
+            if (row_has_brick) {
+                sb_blaster = false;
+                sb_bolt_x = 2;
+                sb_bolt_y = (int8_t)row;
+                sb_flash[0] = 11u;
+            }
+        }
+        if (sb_bolt_x >= 0) {
+            sb_bolt_x += 1; // Check every column 24..38 (no odd-column skip)
+            if (sb_bolt_x >= 24 && sb_bolt_x <= 38) {
+                int bi = sb_bolt_x - 24;
+                if (sb_bricks[bi] & (1u << sb_bolt_y)) {
+                    sb_bricks[bi] &= (uint8_t)~(1u << sb_bolt_y);
+                    sb_flash[sb_bolt_x / 8] = 0x0Fu;
+                    sb_bolt_x = -1;
+                }
+            }
+            if (sb_bolt_x > 39) sb_bolt_x = -1;
+        }
+
+        // Stage clear -> celebrate flash & load next layout
         bool any = false;
-        for (int i = 0; i < 15; i++) if (sb_bricks[i]) any = true;
-        if (!any) { sb_stage++; for (int i = 0; i < 15; i++) sb_bricks[i] = (sb_stage & 1) ? 0xFFu : ((i & 1) ? 0xAAu : 0x55u); }
-        max7219_set_module_intensities(z);
-        for (int r = 0; r < 3; r++) fb_set(fb, 1, py + r);
-        for (int i = 0; i < 15; i++) for (int y = 0; y < 8; y++) if (sb_bricks[i] & (1u << y)) fb_set(fb, 24 + i, y);
+        for (int i = 0; i < 15; i++) if (sb_bricks[i]) { any = true; break; }
+        if (!any) {
+            sb_stage++;
+            sb_load_stage(sb_stage);
+            sb_bx_q8 = 6 * 256;
+            sb_by_q8 = (int32_t)((1 + (next_rng() % 6u)) * 256);
+            sb_dx_q8 = 108;
+            sb_dy_q8 = (next_rng() & 1u) ? 78 : -78;
+            sb_bolt_x = -1;
+            for (int m = 0; m < MAX7219_NUM_MODULES; m++) sb_flash[m] = 14u;
+        }
+
+        // Draw paddle (center blinks when blaster armed), bricks, bolt, ball
+        for (int r = 0; r < 3; r++) {
+            if (r == 1 && sb_blaster && ((now_ms / 83u) & 1u)) continue;
+            fb_set(fb, 1, sb_py + r);
+        }
+        for (int i = 0; i < 15; i++) {
+            for (int y = 0; y < 8; y++) if (sb_bricks[i] & (1u << y)) fb_set(fb, 24 + i, y);
+        }
+        if (sb_bolt_x >= 0) fb_set(fb, sb_bolt_x, sb_bolt_y);
         fb_set(fb, bx, by);
     } else if (id == SHOW_BOUNCE) {
         s_next_ms = now_ms + 8u;
