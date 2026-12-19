@@ -1009,6 +1009,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         // - AL1/AL2/Loud AL3: any non-POWER key snoozes; hold POWER 3s stops alarm
         if (st.alarm_ringing != 0) {
             if (screen == VIEW_PLAY_SHOW && st.usb_present) {
+                max7219_set_intensity_cap(0x0Fu);
                 fader_set_target(&fader, compute_usb_brightness(&st), 0, false, now_ms);
             }
             screen = VIEW_CLOCK;
@@ -1689,6 +1690,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             prev_edit_field = 0xFF;
             if (prev_screen == VIEW_CLOCK) clock_left_ms = now_ms;
             if (screen == VIEW_CLOCK && (uint32_t)(now_ms - clock_left_ms) > 2000u) clock_resnap = true;
+            if (screen == VIEW_PLAY_SHOW || screen == VIEW_PLAY_GAME) {
+                uint8_t base = st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS;
+                uint8_t cap = (uint8_t)(base * APP_SHOW_CAP_SPAN + APP_SHOW_CAP_MIN);
+                max7219_set_intensity_cap((cap > 15u) ? 15u : cap);
+            } else if (prev_screen == VIEW_PLAY_SHOW || prev_screen == VIEW_PLAY_GAME) {
+                max7219_set_intensity_cap(0x0Fu);
+            }
             prev_screen = screen;
         }
         if (edit_field != prev_edit_field) { edit_odo_init = false; prev_edit_field = edit_field; }

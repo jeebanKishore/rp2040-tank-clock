@@ -26,6 +26,12 @@ static uint8_t s_last_fb[MAX7219_NUM_MODULES][8];
 static bool    s_fb_valid = false;
 static uint8_t s_last_intens[MAX7219_NUM_MODULES];
 static bool    s_intens_valid = false;
+static uint8_t s_cap = 0x0Fu;
+
+void max7219_set_intensity_cap(uint8_t cap) {
+    s_cap = cap & 0x0Fu;
+    s_intens_valid = false;
+}
 
 void max7219_invalidate_cache(void) {
     s_fb_valid = false;
@@ -75,6 +81,8 @@ void max7219_set_module_intensities(const uint8_t levels[MAX7219_NUM_MODULES]) {
     uint8_t masked[MAX7219_NUM_MODULES];
     for (int mod = 0; mod < MAX7219_NUM_MODULES; mod++) {
         masked[mod] = levels[mod] & 0x0Fu;
+        masked[mod] = (uint8_t)(((uint16_t)masked[mod] * (s_cap + 1u) + 8u) >> 4);
+        if (masked[mod] > s_cap) masked[mod] = s_cap;
     }
     if (s_intens_valid && memcmp(s_last_intens, masked, MAX7219_NUM_MODULES) == 0) {
         return; // Zero unnecessary SPI traffic when unchanged
