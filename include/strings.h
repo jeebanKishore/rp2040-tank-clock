@@ -53,6 +53,12 @@
 #define STR_SHOW_HELIX       "HELIX"
 #define STR_SHOW_RIPPLES     "RIPPLES"
 #define STR_SHOW_FIREFLIES   "FIREFLIES"
+#define STR_SHOW_LAVA        "LAVA"
+#define STR_SHOW_WATER       "WATER"
+#define STR_SHOW_SAND        "SAND"
+#define STR_SHOW_CRADLE      "CRADLE"
+#define STR_SHOW_ORBIT       "ORBIT"
+#define STR_SHOW_STRING      "STRING"
 
 // Settings submenu
 #define STR_SET_TIME         "SET TIME"

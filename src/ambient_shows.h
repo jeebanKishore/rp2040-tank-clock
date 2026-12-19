@@ -28,6 +28,12 @@ typedef enum {
     SHOW_HELIX,
     SHOW_RIPPLES,
     SHOW_FIREFLIES,
+    SHOW_LAVA,
+    SHOW_WATER,
+    SHOW_SAND,
+    SHOW_CRADLE,
+    SHOW_ORBIT,
+    SHOW_STRING,
     SHOW_COUNT
 } show_id_t;
 

@@ -1,4 +1,5 @@
 #include "ambient_shows.h"
+#include "anim_engine.h"
 #include "config.h"
 #include "max7219.h"
 #include <string.h>
@@ -68,6 +69,23 @@ static bool    rip_act[3];
 // Fireflies (12 boids)
 static int32_t ff_x_q8[12], ff_y_q8[12];
 static int16_t ff_vx_q8[12], ff_vy_q8[12];
+
+// Lava (4 metaballs)
+static int32_t lv_x[4], lv_y[4];
+static int16_t lv_vx[4], lv_vy[4];
+
+// Water (40 coupled columns)
+static int16_t wt_h[W], wt_v[W];
+
+// Sand hourglass (40x8)
+static uint8_t sand_grid[H][W];
+static bool    sand_drain = false;
+
+// Orbit (3 comets)
+static int32_t ob_x[3], ob_y[3], ob_vx[3], ob_vy[3];
+
+// Plucked string (40 nodes)
+static int16_t st_y[W], st_v[W];
 
 // Smooth 32-step sine wave (0..7)
 static const uint8_t SINE_32[32] = {
@@ -170,6 +188,28 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
             ff_vx_q8[i] = (int16_t)((int)(next_rng() % 30) - 15);
             ff_vy_q8[i] = (int16_t)((int)(next_rng() % 18) - 9);
         }
+    } else if (id == SHOW_LAVA) {
+        for (int i = 0; i < 4; i++) {
+            lv_x[i] = (int32_t)((6 + i * 9) * 256);
+            lv_y[i] = (int32_t)((2 + (i & 1) * 3) * 256);
+            lv_vx[i] = (int16_t)((i & 1) ? 24 : -20);
+            lv_vy[i] = (int16_t)((i & 1) ? -14 : 16);
+        }
+    } else if (id == SHOW_WATER) {
+        memset(wt_h, 0, sizeof(wt_h));
+        memset(wt_v, 0, sizeof(wt_v));
+        wt_h[20] = 600;
+    } else if (id == SHOW_SAND) {
+        memset(sand_grid, 0, sizeof(sand_grid));
+        sand_drain = false;
+    } else if (id == SHOW_ORBIT) {
+        ob_x[0] = 8 * 256;  ob_y[0] = 4 * 256; ob_vx[0] = 0;  ob_vy[0] = 42;
+        ob_x[1] = 32 * 256; ob_y[1] = 4 * 256; ob_vx[1] = 0;  ob_vy[1] = -38;
+        ob_x[2] = 20 * 256; ob_y[2] = 1 * 256; ob_vx[2] = 52; ob_vy[2] = 0;
+    } else if (id == SHOW_STRING) {
+        memset(st_y, 0, sizeof(st_y));
+        memset(st_v, 0, sizeof(st_v));
+        st_y[20] = 600;
     }
 }
 
@@ -646,6 +686,141 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             fb_set(fb, fx, fy);
             int m = fx / 8;
             if (m >= 0 && m < MAX7219_NUM_MODULES && z[m] < 13) z[m] = (uint8_t)(z[m] + 2u);
+        }
+        max7219_set_module_intensities(z);
+    } else if (id == SHOW_LAVA) {
+        s_next_ms = now_ms + 8u;
+        uint16_t sf = anim_speed_q8_factor();
+        for (int i = 0; i < 4; i++) {
+            lv_x[i] += ((int32_t)lv_vx[i] * (int32_t)sf) >> 8;
+            lv_y[i] += ((int32_t)lv_vy[i] * (int32_t)sf) >> 8;
+            if (lv_x[i] < 2 * 256 || lv_x[i] > 37 * 256) lv_vx[i] = (int16_t)-lv_vx[i];
+            if (lv_y[i] < 1 * 256 || lv_y[i] > 6 * 256)  lv_vy[i] = (int16_t)-lv_vy[i];
+        }
+        uint8_t z[MAX7219_NUM_MODULES] = {2, 2, 2, 2, 2};
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                int32_t field = 0;
+                for (int i = 0; i < 4; i++) {
+                    int32_t dx = x - (lv_x[i] >> 8);
+                    int32_t dy = y - (lv_y[i] >> 8);
+                    field += 200 / (dx * dx + dy * dy + 1);
+                }
+                if (field >= 65) {
+                    fb_set(fb, x, y);
+                    int m = x / 8;
+                    if (field > 140 && z[m] < 12) z[m] = 12;
+                }
+            }
+        }
+        max7219_set_module_intensities(z);
+    } else if (id == SHOW_WATER) {
+        s_next_ms = now_ms + 8u;
+        if ((s_tick % 300u) == 0) wt_h[2 + (next_rng() % 36)] = 700;
+        for (int x = 0; x < W; x++) {
+            int16_t hl = (x > 0) ? wt_h[x - 1] : wt_h[0];
+            int16_t hr = (x < W - 1) ? wt_h[x + 1] : wt_h[W - 1];
+            int32_t acc = ((int32_t)hl + hr - 2 * wt_h[x]) / 12 - wt_v[x] / 28;
+            wt_v[x] = (int16_t)(wt_v[x] + acc);
+        }
+        uint8_t z[MAX7219_NUM_MODULES] = {2, 2, 2, 2, 2};
+        for (int x = 0; x < W; x++) {
+            wt_h[x] = (int16_t)(wt_h[x] + wt_v[x]);
+            int sy = 4 - (wt_h[x] / 200);
+            if (sy < 0) sy = 0;
+            if (sy > 7) sy = 7;
+            for (int r = sy; r < H; r++) fb_set(fb, x, r);
+            int m = x / 8;
+            uint8_t e = (uint8_t)(2 + (7 - sy));
+            if (e > z[m]) z[m] = e;
+        }
+        max7219_set_module_intensities(z);
+    } else if (id == SHOW_SAND) {
+        s_next_ms = now_ms + 16u;
+        int ex = (int)(SINE_32[(s_tick >> 4) & 31u] * 5u + 2u);
+        if (!sand_drain && sand_grid[0][ex] == 0) sand_grid[0][ex] = 1;
+        if (sand_drain) {
+            for (int x = 0; x < W; x++) if ((x & 3) == 0) sand_grid[H - 1][x] = 0;
+        }
+        uint16_t cnt = 0;
+        uint8_t z[MAX7219_NUM_MODULES] = {1, 1, 1, 1, 1};
+        for (int y = H - 2; y >= 0; y--) {
+            for (int x = 0; x < W; x++) {
+                if (!sand_grid[y][x]) continue;
+                if (!sand_grid[y + 1][x]) { sand_grid[y][x] = 0; sand_grid[y + 1][x] = 1; }
+                else if (x > 0 && !sand_grid[y + 1][x - 1]) { sand_grid[y][x] = 0; sand_grid[y + 1][x - 1] = 1; }
+                else if (x < W - 1 && !sand_grid[y + 1][x + 1]) { sand_grid[y][x] = 0; sand_grid[y + 1][x + 1] = 1; }
+            }
+        }
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                if (sand_grid[y][x]) {
+                    cnt++;
+                    fb_set(fb, x, y);
+                    int m = x / 8;
+                    if (z[m] < 10) z[m]++;
+                }
+            }
+        }
+        if (cnt > 208) sand_drain = true;
+        else if (cnt < 20) sand_drain = false;
+        max7219_set_module_intensities(z);
+    } else if (id == SHOW_CRADLE) {
+        s_next_ms = now_ms + 8u;
+        uint16_t ph = (uint16_t)((s_tick >> 1) % 64u);
+        uint8_t z[MAX7219_NUM_MODULES] = {3, 3, 3, 3, 3};
+        int off_l = 0, off_r = 0;
+        if (ph < 16) off_l = (int)SINE_32[ph];
+        else if (ph < 32) { int s = (ph - 16) / 3; if (s < 5) z[s] = 0x0F; }
+        else if (ph < 48) off_r = (int)SINE_32[ph - 32];
+        else { int s = 4 - (ph - 48) / 3; if (s >= 0 && s < 5) z[s] = 0x0F; }
+        max7219_set_module_intensities(z);
+        for (int m = 0; m < 5; m++) {
+            int bx = 4 + m * 8 + (m == 0 ? -off_l : (m == 4 ? off_r : 0));
+            int by = (m == 0 && off_l > 3) || (m == 4 && off_r > 3) ? 4 : 6;
+            if (bx >= 0 && bx < W) {
+                fb_set(fb, 4 + m * 8, 0);
+                fb_set(fb, bx, by); fb_set(fb, bx, by - 1);
+            }
+        }
+    } else if (id == SHOW_ORBIT) {
+        s_next_ms = now_ms + 8u;
+        uint8_t z[MAX7219_NUM_MODULES] = {2, 3, 7, 3, 2};
+        fb_set(fb, 20, 4); fb_set(fb, 19, 4); fb_set(fb, 21, 4); fb_set(fb, 20, 3); fb_set(fb, 20, 5);
+        for (int i = 0; i < 3; i++) {
+            int32_t dx = 20 * 256 - ob_x[i];
+            int32_t dy = 4 * 256 - ob_y[i];
+            int32_t r2 = ((dx >> 8) * (dx >> 8)) + ((dy >> 8) * (dy >> 8)) + 4;
+            ob_vx[i] += (dx / r2) >> 3;
+            ob_vy[i] += (dy / r2) >> 3;
+            ob_x[i] += ob_vx[i];
+            ob_y[i] += ob_vy[i];
+            int cx = (int)(ob_x[i] >> 8), cy = (int)(ob_y[i] >> 8);
+            if (cx >= 0 && cx < W && cy >= 0 && cy < H) {
+                fb_set(fb, cx, cy);
+                int m = cx / 8;
+                if (m == 2) z[2] = 0x0F;
+                else if (z[m] < 10) z[m] = 10;
+            }
+        }
+        max7219_set_module_intensities(z);
+    } else if (id == SHOW_STRING) {
+        s_next_ms = now_ms + 8u;
+        if ((s_tick % 360u) == 0) st_y[4 + (next_rng() % 32)] = 650;
+        for (int x = 1; x < W - 1; x++) {
+            int32_t acc = ((int32_t)st_y[x - 1] + st_y[x + 1] - 2 * st_y[x]) / 10 - st_v[x] / 36;
+            st_v[x] = (int16_t)(st_v[x] + acc);
+        }
+        uint8_t z[MAX7219_NUM_MODULES] = {2, 2, 2, 2, 2};
+        for (int x = 0; x < W; x++) {
+            st_y[x] = (int16_t)(st_y[x] + st_v[x]);
+            int sy = 4 - (st_y[x] / 220);
+            if (sy < 0) sy = 0;
+            if (sy > 7) sy = 7;
+            fb_set(fb, x, sy);
+            int m = x / 8;
+            int e = 2 + (st_y[x] >= 0 ? st_y[x] : -st_y[x]) / 80;
+            if (e > z[m]) z[m] = (uint8_t)(e > 15 ? 15 : e);
         }
         max7219_set_module_intensities(z);
     } else {
