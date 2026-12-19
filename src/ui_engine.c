@@ -125,8 +125,8 @@ static uint8_t get_display_alarm_id(const shared_state_t *st, uint32_t now_ms) {
 
 // Sets a single pixel (col 0..7, row 0..7) in one 8x8 module framebuffer
 static void set_px(uint8_t mod_fb[8], int col, int row) {
-    if (col >= 0 && col < 8 && row >= 0 && row < 8) {
-        mod_fb[row] |= (uint8_t)(0x80u >> col);
+    if ((unsigned)col < 8u && (unsigned)row < 8u) {
+        mod_fb[row] |= (uint8_t)(0x80u >> (unsigned)col);
     }
 }
 
@@ -492,7 +492,7 @@ static void draw_digit_fx(uint8_t mod_fb[8], int start_col,
             for (int r = 0; r < 8; r++) {
                 if (step < 4) {
                     int nr = r + (int)step * 2;
-                    if (nr < 8 && old_cols && (old_cols[c] & (1u << r))) set_px(mod_fb, start_col + c, nr);
+                    if (nr >= 0 && nr < 8 && old_cols && (old_cols[c] & (1u << r))) set_px(mod_fb, start_col + c, nr);
                 } else {
                     int nr = r - (8 - (int)step) * 2;
                     if (nr >= 0 && nr < 8 && new_cols && (new_cols[c] & (1u << r))) set_px(mod_fb, start_col + c, nr);
@@ -527,6 +527,21 @@ static void draw_digit_fx(uint8_t mod_fb[8], int start_col,
             } else if (src) {
                 for (int r = 0; r < 8; r++) if (src[c] & (1u << r)) set_px(mod_fb, start_col + c, r);
             }
+        }
+    }
+}
+
+// Blits a 7x8 digit (with ROLL/DROP/RAIN/WIPE FX) at an arbitrary global X (0..39)
+__attribute__((noinline))
+static void draw_digit_fx_gx(uint8_t fb[MAX7219_NUM_MODULES][8], int gx,
+                             int8_t old_d, int8_t new_d, uint8_t step, uint8_t fx) {
+    uint8_t tmp[8] = {0};
+    draw_digit_fx(tmp, 0, old_d, new_d, step, fx);
+    for (int r = 0; r < 8; r++) {
+        uint8_t row = tmp[r];
+        if (!row) continue;
+        for (int c = 0; c < 7; c++) {
+            if (row & (uint8_t)(0x80u >> c)) fb_put(fb, gx + c, r);
         }
     }
 }
@@ -575,14 +590,28 @@ static void render_clock_screen(const shared_state_t *st,
     // Rows 3..7: Bell icon (cols 0..3) + alternating 3x5 alarm digit '1'/'2'/'3' (cols 5..7)
     draw_bell_alarm_badge(fb, 0, 3, st, now_ms, blink_on);
 
-    // Modules [1..4]: 7x8 thick digits with lub-dub heartbeat colon across [2|3]
+    // Modules [1..4]: Dynamic width-scaling 7x8 thick digits with lub-dub heartbeat colon
     uint8_t raw_dfx = (uint8_t)EXT_GET_DIGIT_FX(st->ext);
     static odo_row_t clk_odo;
     static bool clk_odo_init = false;
     static uint8_t clk_odo_face = 0xFF;
+    static bool clk_last_three = false;
+    bool three_digit = (new_d[0] < 0);
+    bool recenter = (three_digit != clk_last_three);
+    clk_last_three = three_digit;
+    bool do_snap = snap || recenter;
+
+    // 3-digit (12H 1:00..9:59): x=9 (H2), colon=18..19, x=22 (M1), 3px gap, x=32 (M2)
+    // 4-digit (10:00..12:59 / 24H): x=8 (H1), x=16 (H2), colon=23..24, x=25 (M1), x=33 (M2)
+    const int dx_3[4] = { 8,  9, 22, 32 };
+    const int dx_4[4] = { 8, 16, 25, 33 };
+    const int *fx_dx = three_digit ? dx_3 : dx_4;
+    const int colon_x = three_digit ? 18 : 23;
+    const int first_i = three_digit ? 1 : 0;
+
     bool use_fx_ext = false;
-    const int fx_dx[4] = {8, 16, 25, 33};
-    for (int i = 0; i < 4; i++) if (fx_cur[i] != 0u) { use_fx_ext = true; break; }
+    for (int i = first_i; i < 4; i++) if (fx_cur[i] != 0u) { use_fx_ext = true; break; }
+
     if (raw_dfx == 4u && !use_fx_ext) {
         char cs[5];
         for (int i = 0; i < 4; i++) {
@@ -590,23 +619,25 @@ static void render_clock_screen(const shared_state_t *st,
         }
         cs[4] = '\0';
         uint16_t dur = st->usb_present ? anim_scale_dur(ODO_DUR_MS) : 0u;
-        if (snap || !clk_odo_init || clk_odo_face != EXT_GET_FACE(st->ext) || !st->usb_present) {
+        if (do_snap || !clk_odo_init || clk_odo_face != EXT_GET_FACE(st->ext) || !st->usb_present) {
             odo_row_init(&clk_odo, cs);
             clk_odo_init = true;
             clk_odo_face = EXT_GET_FACE(st->ext);
         } else {
             odo_row_set(&clk_odo, cs, 1, now_ms, dur, anim_scale_dur(ODO_STAGGER_MS), ODO_OVS_ENABLE);
         }
-        odo_cell_draw(&clk_odo.c[0], fx_dx[0], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
-        odo_cell_draw(&clk_odo.c[1], fx_dx[1], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+        for (int i = first_i; i < 4; i++) {
+            odo_cell_draw(&clk_odo.c[i], fx_dx[i], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+        }
     } else if (!use_fx_ext) {
         clk_odo_init = false;
         uint8_t dfx = raw_dfx & 3u;
-        draw_digit_fx(fb[1], 0, old_d[0], new_d[0], slide_step[0], dfx);
-        draw_digit_fx(fb[2], 0, old_d[1], new_d[1], slide_step[1], dfx);
+        for (int i = first_i; i < 4; i++) {
+            draw_digit_fx_gx(fb, fx_dx[i], old_d[i], new_d[i], recenter ? 0u : slide_step[i], dfx);
+        }
     } else {
         clk_odo_init = false;
-        for (int i = 0; i < 2; i++) {
+        for (int i = first_i; i < 4; i++) {
             if (fx_cur[i] != 0u && fx_dur[i] > 0u) {
                 int32_t e = (int32_t)(now_ms - fx_t0[i]);
                 uint16_t p = (e <= 0) ? 0u : ((e >= (int32_t)fx_dur[i]) ? 256u : (uint16_t)(((uint32_t)e * 256u) / fx_dur[i]));
@@ -616,7 +647,7 @@ static void render_clock_screen(const shared_state_t *st,
                 fx_render(fx_cur[i], oc, nc, p, fx_seed + (uint32_t)i, fx_put_clock, &k);
                 if (p >= 256u) { fx_cur[i] = 0u; old_d[i] = new_d[i]; }
             } else {
-                draw_digit_fx(fb[1 + i], 0, old_d[i], new_d[i], 0u, 0u);
+                draw_digit_fx_gx(fb, fx_dx[i], old_d[i], new_d[i], 0u, 0u);
             }
         }
     }
@@ -641,33 +672,10 @@ static void render_clock_screen(const shared_state_t *st,
             }
         }
     }
-    if (top_outer) { set_px(fb[2], 7, 1); set_px(fb[3], 0, 1); }
-    if (top_inner) { set_px(fb[2], 7, 2); set_px(fb[3], 0, 2); }
-    if (bot_inner) { set_px(fb[2], 7, 5); set_px(fb[3], 0, 5); }
-    if (bot_outer) { set_px(fb[2], 7, 6); set_px(fb[3], 0, 6); }
-
-    if (raw_dfx == 4u && !use_fx_ext) {
-        odo_cell_draw(&clk_odo.c[2], fx_dx[2], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
-        odo_cell_draw(&clk_odo.c[3], fx_dx[3], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
-    } else if (!use_fx_ext) {
-        uint8_t dfx = raw_dfx & 3u;
-        draw_digit_fx(fb[3], 1, old_d[2], new_d[2], slide_step[2], dfx);
-        draw_digit_fx(fb[4], 1, old_d[3], new_d[3], slide_step[3], dfx);
-    } else {
-        for (int i = 2; i < 4; i++) {
-            if (fx_cur[i] != 0u && fx_dur[i] > 0u) {
-                int32_t e = (int32_t)(now_ms - fx_t0[i]);
-                uint16_t p = (e <= 0) ? 0u : ((e >= (int32_t)fx_dur[i]) ? 256u : (uint16_t)(((uint32_t)e * 256u) / fx_dur[i]));
-                const uint8_t *oc = (old_d[i] >= 0) ? font_bold7x8_digit((uint8_t)old_d[i]) : NULL;
-                const uint8_t *nc = (new_d[i] >= 0) ? font_bold7x8_digit((uint8_t)new_d[i]) : NULL;
-                fx_ctx_t k = { fb, fx_dx[i] };
-                fx_render(fx_cur[i], oc, nc, p, fx_seed + (uint32_t)i, fx_put_clock, &k);
-                if (p >= 256u) { fx_cur[i] = 0u; old_d[i] = new_d[i]; }
-            } else {
-                draw_digit_fx(fb[1 + i], 1, old_d[i], new_d[i], 0u, 0u);
-            }
-        }
-    }
+    if (top_outer) { fb_put(fb, colon_x, 1); fb_put(fb, colon_x + 1, 1); }
+    if (top_inner) { fb_put(fb, colon_x, 2); fb_put(fb, colon_x + 1, 2); }
+    if (bot_inner) { fb_put(fb, colon_x, 5); fb_put(fb, colon_x + 1, 5); }
+    if (bot_outer) { fb_put(fb, colon_x, 6); fb_put(fb, colon_x + 1, 6); }
 
     max7219_flush(fb);
 }
