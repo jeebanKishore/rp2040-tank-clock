@@ -1,4 +1,4 @@
-﻿# Code Bundle 1 - Build, Headers, Core 0 & Hardware Drivers (Phase 2.4)
+# RP2040 Desktop Tank Clock - Code Bundle (Core)
 
 ## `CMakeLists.txt`
 
@@ -62,7 +62,7 @@ pico_add_extra_outputs(tank_clock)
 
 ## `boards/promicro_rp2040_4mb.h`
 
-```c
+```h
 /*
  * Board header for Pro Micro-style RP2040 clone (4 MB Winbond 25Q32JVIQ)
  * Desktop Tank Clock v2 perfboard
@@ -119,9 +119,71 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 #endif // _BOARDS_PROMICRO_RP2040_4MB_H
 ```
 
+## `include/app_config.h`
+
+```h
+#ifndef APP_CONFIG_H
+#define APP_CONFIG_H
+
+// ============================================================================
+// Central Behavioral & Timing Constants (Single Source of Truth)
+// ============================================================================
+
+// --- System & Safety ---
+#define APP_WATCHDOG_TIMEOUT_MS     4000u
+#define APP_IP5306_KEEPALIVE_MS     20000u
+#define APP_EMI_REFRESH_MS          10000u
+
+// --- Power / Battery Mode ---
+#define APP_BAT_FIXED_BRIGHTNESS    0x01u   // Locked brightness on battery (0x00..0x0F)
+#define APP_BAT_SLEEP_DELAY_MS      4000u   // Auto display-off after USB removal
+#define APP_BAT_KEY_WAKE_MS         5000u   // Display peek duration on key press in battery mode
+
+// --- Auto Brightness (4-Zone Circadian USB Mode) ---
+#define APP_NIGHT_START_HOUR        23u     // 23:00 -> night
+#define APP_NIGHT_END_HOUR          6u      // 06:30 -> dawn
+#define APP_NIGHT_END_MIN           30u
+#define APP_AUTO_BRT_NIGHT          0x01u   // 23:00..06:29
+#define APP_AUTO_BRT_DAWN           0x03u   // 06:30..08:59
+#define APP_AUTO_BRT_DAY            0x07u   // 09:00..19:29
+#define APP_AUTO_BRT_EVENING        0x03u   // 19:30..22:59
+
+// --- Alarms & Chimes ---
+#define APP_ALARM_AUTO_STOP_MIN     3u
+#define APP_ALARM_AUTO_STOP_MS      (APP_ALARM_AUTO_STOP_MIN * 60000u)
+#define APP_ALARM_SNOOZE_MIN        5u
+#define APP_ALARM_STOP_HOLD_MS      3000u   // Hold POWER for 3 s to stop ringing alarm
+#define APP_ALARM_STAGE1_END_MS     20000u  // Gentle blip
+#define APP_ALARM_STAGE2_END_MS     45000u  // Moderate double-beep
+#define APP_ALARM_STAGE3_END_MS     90000u  // Firm triple-beep -> urgent continuous
+#define APP_CHIME_START_HOUR        7u      // Daytime hourly chime window
+#define APP_CHIME_END_HOUR          22u
+#define APP_KEY_CHIRP_MS            15u
+#define APP_CHIME_CHIRP_MS          40u
+
+// --- UI & Animations ---
+#define APP_MENU_AUTO_HOME_MS       20000u
+#define APP_SAVED_HUD_MS            1500u
+#define APP_ALARM_OFF_HUD_MS        2200u
+#define APP_SNOOZE_ANIM_MS          2600u
+#define APP_BRT_HUD_MS              1200u   // Keep B:xx HUD visible until save triggers
+#define APP_BRT_SAVE_DELAY_MS       1200u   // Save cleanly right as HUD closes
+#define APP_UI_FRAME_US             8333u   // 120.0 Hz fixed-timestep UI loop
+#define APP_SLEEP_FRAME_US          50000u  // 20.0 Hz polling when display is off
+#define APP_KEY_DEBOUNCE_SAMPLES    6u      // 6 x 8.33 ms = 50 ms RC-glitch immunity
+#define APP_SCROLL_LEAD_MS          600u
+#define APP_SCROLL_PX_MS            33u     // Exact 4 frames at 120 Hz (silky scroll)
+#define APP_SCROLL_TAIL_MS          600u
+#define APP_KEY_REPEAT_DELAY_MS     450u
+#define APP_KEY_REPEAT_RATE_MS      110u
+#define APP_AUTO_REPEAT_RATE_MS     150u
+
+#endif // APP_CONFIG_H
+```
+
 ## `include/config.h`
 
-```c
+```h
 #ifndef TANK_CLOCK_CONFIG_H
 #define TANK_CLOCK_CONFIG_H
 
@@ -192,142 +254,9 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 #endif // TANK_CLOCK_CONFIG_H
 ```
 
-## `include/app_config.h`
-
-```c
-#ifndef APP_CONFIG_H
-#define APP_CONFIG_H
-
-// ============================================================================
-// Central Behavioral & Timing Constants (Single Source of Truth)
-// ============================================================================
-
-// --- System & Safety ---
-#define APP_WATCHDOG_TIMEOUT_MS     4000u
-#define APP_IP5306_KEEPALIVE_MS     20000u
-#define APP_EMI_REFRESH_MS          10000u
-
-// --- Power / Battery Mode ---
-#define APP_BAT_FIXED_BRIGHTNESS    0x01u   // Locked brightness on battery (0x00..0x0F)
-#define APP_BAT_SLEEP_DELAY_MS      4000u   // Auto display-off after USB removal
-#define APP_BAT_KEY_WAKE_MS         5000u   // Display peek duration on key press in battery mode
-
-// --- Auto Brightness (USB Mode) ---
-#define APP_NIGHT_START_HOUR        23u     // 23:00 -> dim
-#define APP_NIGHT_END_HOUR          6u      // 06:30 -> day
-#define APP_NIGHT_END_MIN           30u
-#define APP_AUTO_BRT_NIGHT          0x01u
-#define APP_AUTO_BRT_DAY            0x06u
-
-// --- Alarms & Chimes ---
-#define APP_ALARM_AUTO_STOP_MIN     3u
-#define APP_ALARM_AUTO_STOP_MS      (APP_ALARM_AUTO_STOP_MIN * 60000u)
-#define APP_ALARM_SNOOZE_MIN        5u
-#define APP_ALARM_STOP_HOLD_MS      3000u   // Hold POWER for 3 s to stop ringing alarm
-#define APP_ALARM_STAGE1_END_MS     20000u  // Gentle blip
-#define APP_ALARM_STAGE2_END_MS     45000u  // Moderate double-beep
-#define APP_ALARM_STAGE3_END_MS     90000u  // Firm triple-beep -> urgent continuous
-#define APP_CHIME_START_HOUR        7u      // Daytime hourly chime window
-#define APP_CHIME_END_HOUR          22u
-#define APP_KEY_CHIRP_MS            15u
-#define APP_CHIME_CHIRP_MS          40u
-
-// --- UI & Animations ---
-#define APP_MENU_AUTO_HOME_MS       20000u
-#define APP_SAVED_HUD_MS            1500u
-#define APP_ALARM_OFF_HUD_MS        2200u
-#define APP_SNOOZE_ANIM_MS          2600u
-#define APP_BRT_HUD_MS              900u
-#define APP_BRT_SAVE_DELAY_MS       800u
-#define APP_UI_FRAME_US             16667u  // 60.0 Hz fixed-timestep UI loop
-#define APP_SLEEP_FRAME_US          50000u  // 20.0 Hz polling when display is off
-#define APP_SCROLL_LEAD_MS          600u
-#define APP_SCROLL_PX_MS            33u     // Exact 2 frames at 60 Hz (silky scroll)
-#define APP_SCROLL_TAIL_MS          600u
-#define APP_KEY_REPEAT_DELAY_MS     450u
-#define APP_KEY_REPEAT_RATE_MS      110u
-#define APP_AUTO_REPEAT_RATE_MS     150u
-
-#endif // APP_CONFIG_H
-```
-
-## `include/strings.h`
-
-```c
-#ifndef APP_STRINGS_H
-#define APP_STRINGS_H
-
-// ============================================================================
-// Central UI String Table (Single Source of Truth)
-// ============================================================================
-
-// Top-level menu
-#define STR_MENU_ALARMS      "ALARMS"
-#define STR_MENU_TIMER       "TIMER"
-#define STR_MENU_STOPWATCH   "STOPWATCH"
-#define STR_MENU_GAMES       "GAMES"
-#define STR_MENU_SHOWS       "SHOWS"
-#define STR_MENU_INFO        "INFO"
-#define STR_MENU_SETTINGS    "SETTINGS"
-
-// Alarms submenu
-#define STR_SUB_ALARM1       "ALARM 1"
-#define STR_SUB_ALARM2       "ALARM 2"
-#define STR_SUB_CHIME        "HOURLY CHIME"
-
-// Games submenu
-#define STR_GAME_SNAKE       "SNAKE"
-#define STR_GAME_JUMP        "JUMP"
-#define STR_GAME_PONG        "PONG"
-
-// Shows submenu
-#define STR_SHOW_RAIN        "RAIN"
-#define STR_SHOW_WAVE        "WAVE"
-#define STR_SHOW_LIFE        "GAME OF LIFE"
-#define STR_SHOW_STARS       "STARS"
-#define STR_SHOW_SAKURA      "SAKURA"
-#define STR_SHOW_KAMEH       "KAMEHAMEHA"
-#define STR_SHOW_NEKO        "NEKO"
-#define STR_SHOW_SWASTIK     "SWASTIK"
-#define STR_SHOW_OM          "OM"
-#define STR_SHOW_JAGANNATH   "JAGANNATH"
-#define STR_SHOW_TRISHUL     "TRISHUL"
-#define STR_SHOW_DIYA        "DIYA"
-
-// Settings submenu
-#define STR_SET_TIME         "SET TIME"
-#define STR_SET_DATE         "SET DATE"
-#define STR_SET_FORMAT       "FORMAT"
-#define STR_SET_BRIGHTNESS   "BRIGHTNESS"
-#define STR_SET_SOUND        "SOUND"
-#define STR_SET_HWTEST       "HARDWARE TEST"
-
-// Status / Feedback banners
-#define STR_SAVED            "SAVED"
-#define STR_TIMER_DONE       "DONE!!"
-#define STR_ALARM_ON         "ALARM ON"
-#define STR_ALARM_OFF        "ALARM OFF"
-#define STR_SNOOZE_OFF       "SNOOZE OFF"
-#define STR_MODE_DAILY       "DAILY"
-#define STR_MODE_WEEKDAYS    "WEEKDAYS"
-#define STR_MODE_WEEKENDS    "WEEKENDS"
-#define STR_MODE_ONCE        "ONCE"
-#define STR_CHIME_ON         "CHIME ON"
-#define STR_CHIME_OFF        "CHIME OFF"
-#define STR_SOUND_ON         "SOUND ON"
-#define STR_SOUND_OFF        "SOUND OFF"
-#define STR_FMT_12H          "12 HOUR"
-#define STR_FMT_24H          "24 HOUR"
-#define STR_AUTO_BRIGHT      "AUTO BRIGHT"
-#define STR_USB_POWER        "USB IN"
-#define STR_BATTERY          "ON BATTERY"
-
-#endif // APP_STRINGS_H
-```
-
 ## `include/shared_state.h`
 
-```c
+```h
 #ifndef SHARED_STATE_H
 #define SHARED_STATE_H
 
@@ -353,10 +282,32 @@ typedef struct {
 } clock_settings_t;
 
 typedef enum {
+    AL3_MODE_ALT_DAY = 0,   // Every 2 days
+    AL3_MODE_WEEKLY,        // Every 7 days
+    AL3_MODE_ALT_WEEK,      // Every 14 days
+    AL3_MODE_MONTHLY        // Same day-of-month
+} al3_mode_t;
+
+typedef struct {
+    uint8_t  al3_en;          // 0 or 1
+    uint8_t  al3_hour;        // 0..23
+    uint8_t  al3_min;         // 0..59
+    uint8_t  al3_mode;        // al3_mode_t (0..3)
+    uint8_t  al3_gentle;      // 1 = gentle reminder (soft double-pip/30s, any-key dismiss)
+    uint16_t al3_anchor_day;  // days_since_2000() of first scheduled ring
+    int8_t   temp_offset_q2;  // -20..+20 (-5.0 C .. +5.0 C in 0.25 C steps)
+    uint8_t  desk_lock;       // 1 = guard SET TIME/DATE/ALARMS behind 2 s INPUT hold
+    uint8_t  clock_face;      // 0 = Bold 7x8, 1 = HH:MM:SS, 2 = HH:MM + Temp
+    uint8_t  smart_mode;      // 1 = Smart Clock (night zero-motion + circadian dim + sunrise), 0 = OFF
+    uint8_t  reserved;
+} ext_settings_t;
+
+typedef enum {
     CORE_CMD_NONE = 0,
     CORE_CMD_SET_TIME,
     CORE_CMD_SET_DATE,
     CORE_CMD_SAVE_SETTINGS,
+    CORE_CMD_SAVE_EXT,
     CORE_CMD_STOP_ALARM,
     CORE_CMD_SNOOZE_ALARM
 } core_cmd_type_t;
@@ -376,6 +327,7 @@ typedef struct {
     uint8_t          p2;
     uint8_t          p3;
     clock_settings_t settings;
+    ext_settings_t   ext;
 } core_cmd_msg_t;
 
 typedef struct {
@@ -387,17 +339,23 @@ typedef struct {
     uint8_t  date;              // 1..31
     uint8_t  month;             // 1..12
     uint8_t  year;              // 0..99
-    int16_t  temp_c_q2;         // Signed quarter-degrees C (value * 4)
+    int16_t  temp_c_q2;         // Calibrated quarter-degrees C (value * 4)
+    int16_t  temp_hi_q2;        // RAM-only 24h high
+    int16_t  temp_lo_q2;        // RAM-only 24h low
+    int8_t   temp_trend;        // -1 cooling, 0 steady, +1 warming
+    uint16_t last_outage_min;   // Last mains outage duration (minutes)
+    uint16_t cum_bat_min;       // Cumulative battery runtime (minutes)
     bool     rtc_ok;
     bool     rtc_osf;
     bool     usb_present;
-    uint8_t  alarm_ringing;     // 0 = none, 1 = AL1, 2 = AL2
+    uint8_t  alarm_ringing;     // 0 = none, 1 = AL1, 2 = AL2, 3 = AL3
     uint8_t  snooze_alarm_id;   // 0 = none, 1 = AL1, 2 = AL2
     uint8_t  snooze_rem_min;    // Remaining snooze minutes
     bool     boot_eng_mode;     // GP20 LOW at boot or remote TEST
     uint32_t sqw_edge_ms;       // Timestamp of last GP23 1 Hz falling edge
     bool     sqw_locked;        // True when locked to DS3231 1 Hz SQW
     clock_settings_t settings;
+    ext_settings_t   ext;
 
     // Core 0 <-> Core 1 bus-yield handshake for hw_selftest_run()
     volatile bool     core1_req_bus_yield; // Core 1 requests exclusive I2C0/GP7/GP8
@@ -412,6 +370,100 @@ typedef struct {
 } shared_state_t;
 
 #endif // SHARED_STATE_H
+```
+
+## `include/strings.h`
+
+```h
+#ifndef APP_STRINGS_H
+#define APP_STRINGS_H
+
+// ============================================================================
+// Central UI String Table (Single Source of Truth)
+// ============================================================================
+
+// Top-level menu
+#define STR_MENU_ALARMS      "ALARMS"
+#define STR_MENU_TIMER       "TIMER"
+#define STR_MENU_STOPWATCH   "STOPWATCH"
+#define STR_MENU_GAMES       "GAMES"
+#define STR_MENU_SHOWS       "SHOWS"
+#define STR_MENU_INFO        "INFO"
+#define STR_MENU_SETTINGS    "SETTINGS"
+
+// Alarms submenu
+#define STR_SUB_ALARM1       "ALARM 1"
+#define STR_SUB_ALARM2       "ALARM 2"
+#define STR_SUB_ALARM3       "ALARM 3"
+#define STR_SUB_CHIME        "HOURLY CHIME"
+
+// Games submenu
+#define STR_GAME_SNAKE       "SNAKE"
+#define STR_GAME_JUMP        "JUMP"
+#define STR_GAME_PONG        "PONG"
+
+// Shows submenu
+#define STR_SHOW_RAIN        "RAIN"
+#define STR_SHOW_WAVE        "WAVE"
+#define STR_SHOW_LIFE        "GAME OF LIFE"
+#define STR_SHOW_STARS       "STARS"
+#define STR_SHOW_SAKURA      "SAKURA"
+#define STR_SHOW_KAMEH       "KAMEHAMEHA"
+#define STR_SHOW_NEKO        "NEKO"
+#define STR_SHOW_SWASTIK     "SWASTIK"
+#define STR_SHOW_OM          "OM"
+#define STR_SHOW_JAGANNATH   "JAGANNATH"
+#define STR_SHOW_TRISHUL     "TRISHUL"
+#define STR_SHOW_DIYA        "DIYA"
+#define STR_SHOW_BREATHE     "BREATHE"
+
+// Settings submenu
+#define STR_SET_TIME         "SET TIME"
+#define STR_SET_DATE         "SET DATE"
+#define STR_SET_FORMAT       "FORMAT"
+#define STR_SET_BRIGHTNESS   "BRIGHTNESS"
+#define STR_SET_SOUND        "SOUND"
+#define STR_SET_DESK_LOCK    "DESK LOCK"
+#define STR_SET_TEMP_CAL     "TEMP CAL"
+#define STR_SET_SMART_MODE   "SMART CLOCK"
+#define STR_SET_HWTEST       "HARDWARE TEST"
+
+// Status / Feedback banners
+#define STR_SAVED            "SAVED"
+#define STR_CANCEL           "CANCEL"
+#define STR_EDIT_HINT        "UP/DN EDIT - INP NEXT"
+#define STR_TIMER_DONE       "DONE!!"
+#define STR_ALARM_ON         "ALARM ON"
+#define STR_ALARM_OFF        "ALARM OFF"
+#define STR_SNOOZE_OFF       "SNOOZE OFF"
+#define STR_MODE_DAILY       "DAILY"
+#define STR_MODE_WEEKDAYS    "WEEKDAYS"
+#define STR_MODE_WEEKENDS    "WEEKENDS"
+#define STR_MODE_ONCE        "ONCE"
+#define STR_AL3_ALT_DAY      "ALT DAY"
+#define STR_AL3_WEEKLY       "WEEKLY"
+#define STR_AL3_ALT_WEEK     "ALT WEEK"
+#define STR_AL3_MONTHLY      "MONTHLY"
+#define STR_AL3_GENTLE       "GENTLE"
+#define STR_AL3_LOUD         "LOUD"
+#define STR_LOCK_ON          "LOCK ON"
+#define STR_LOCK_OFF         "LOCK OFF"
+#define STR_SMART_ON         "SMART ON"
+#define STR_SMART_OFF        "SMART OFF"
+#define STR_LOCKED           "LOCKED"
+#define STR_UNLOCKED         "UNLOCKED"
+#define STR_HOLD_INPUT       "HOLD INP"
+#define STR_CHIME_ON         "CHIME ON"
+#define STR_CHIME_OFF        "CHIME OFF"
+#define STR_SOUND_ON         "SOUND ON"
+#define STR_SOUND_OFF        "SOUND OFF"
+#define STR_FMT_12H          "12 HOUR"
+#define STR_FMT_24H          "24 HOUR"
+#define STR_AUTO_BRIGHT      "AUTO BRIGHT"
+#define STR_USB_POWER        "USB IN"
+#define STR_BATTERY          "ON BATTERY"
+
+#endif // APP_STRINGS_H
 ```
 
 ## `src/main.c`
@@ -546,6 +598,47 @@ static uint8_t calc_dow_ds3231(uint16_t y, uint8_t m, uint8_t d) {
     return (uint8_t)(dow0 + 1u);
 }
 
+static uint8_t day_of_month_from_days(uint16_t days) {
+    uint16_t y = 2000u;
+    static const uint8_t dm[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    while (true) {
+        bool leap = (y % 4u == 0u && y % 100u != 0u) || (y % 400u == 0u);
+        uint16_t yd = leap ? 366u : 365u;
+        if (days < yd) {
+            for (uint8_t m = 0; m < 12; m++) {
+                uint8_t md = (m == 1 && leap) ? 29u : dm[m];
+                if (days < md) return (uint8_t)(days + 1u);
+                days = (uint16_t)(days - md);
+            }
+        }
+        days = (uint16_t)(days - yd);
+        y++;
+    }
+}
+
+static bool al3_day_matches(const ext_settings_t *ext, uint8_t y00_99, uint8_t m, uint8_t d) {
+    if (!ext->al3_en) return false;
+    uint16_t today = days_since_2000(y00_99, m, d);
+    uint16_t anchor = ext->al3_anchor_day;
+    if (today < anchor) return false;
+    uint16_t diff = (uint16_t)(today - anchor);
+    switch (ext->al3_mode) {
+        case AL3_MODE_ALT_DAY:  return (diff % 2u) == 0u;
+        case AL3_MODE_WEEKLY:   return (diff % 7u) == 0u;
+        case AL3_MODE_ALT_WEEK: return (diff % 14u) == 0u;
+        case AL3_MODE_MONTHLY: {
+            uint8_t ad = day_of_month_from_days(anchor);
+            static const uint8_t dm[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+            uint16_t y_full = (uint16_t)(2000u + y00_99);
+            bool leap = (y_full % 4u == 0u && y_full % 100u != 0u) || (y_full % 400u == 0u);
+            uint8_t max_d = (m == 2 && leap) ? 29u : dm[(m >= 1 && m <= 12) ? (m - 1) : 0];
+            uint8_t target_d = (ad > max_d) ? max_d : ad;
+            return (d == target_d);
+        }
+        default: return false;
+    }
+}
+
 static void add_minutes(uint8_t h, uint8_t m, uint8_t add, uint8_t *oh, uint8_t *om) {
     uint16_t tot = (uint16_t)h * 60u + (uint16_t)m + add;
     tot %= (24u * 60u);
@@ -553,10 +646,16 @@ static void add_minutes(uint8_t h, uint8_t m, uint8_t add, uint8_t *oh, uint8_t 
     *om = (uint8_t)(tot % 60u);
 }
 
-// M4.6: Non-blocking USB CDC Serial CLI (SYNC, STAT, TEST)
+static uint32_t epoch_from_ymdhms(uint8_t y00, uint8_t mo, uint8_t dy,
+                                  uint8_t hh, uint8_t mm, uint8_t ss) {
+    uint32_t d = days_since_2000(y00, mo, dy);
+    return d * 86400u + (uint32_t)hh * 3600u + (uint32_t)mm * 60u + (uint32_t)ss;
+}
+
+// Non-blocking USB CDC Serial CLI (SYNC, STAT, TEST, EVENT ADD/LIST/DEL)
 static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
-                         const clock_settings_t *cfg) {
-    static char line[48];
+                         const clock_settings_t *cfg, telemetry_store_t *tel) {
+    static char line[64];
     static uint8_t pos = 0;
 
     int ch = getchar_timeout_us(0);
@@ -571,16 +670,43 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                         yr >= 2000 && yr <= 2099 && mo >= 1 && mo <= 12 &&
                         dy >= 1 && dy <= 31 && hh >= 0 && hh <= 23 &&
                         mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59) {
+                        uint32_t new_ep = epoch_from_ymdhms((uint8_t)(yr - 2000), (uint8_t)mo,
+                                                            (uint8_t)dy, (uint8_t)hh, (uint8_t)mm, (uint8_t)ss);
+                        uint32_t rtc_ep = epoch_from_ymdhms(rtc->year, rtc->month, rtc->date,
+                                                            rtc->hour, rtc->min, rtc->sec);
+                        bool trimmed = false;
+                        if (tel->last_sync_epoch_s > 0 && new_ep > tel->last_sync_epoch_s) {
+                            uint32_t elapsed_s = new_ep - tel->last_sync_epoch_s;
+                            if (elapsed_s >= 7u * 86400u) {
+                                int64_t diff_s = (int64_t)rtc_ep - (int64_t)new_ep;
+                                int64_t delta_lsb = (diff_s * 10000000LL) / (int64_t)elapsed_s;
+                                if (delta_lsb > 5) delta_lsb = 5;
+                                if (delta_lsb < -5) delta_lsb = -5;
+                                int8_t cur_ag = 0;
+                                if (delta_lsb != 0 && ds3231_read_aging(&cur_ag)) {
+                                    int16_t next_ag = (int16_t)cur_ag + (int16_t)delta_lsb;
+                                    if (next_ag > 127) next_ag = 127;
+                                    if (next_ag < -128) next_ag = -128;
+                                    trimmed = ds3231_write_aging((int8_t)next_ag);
+                                }
+                            }
+                        }
                         uint8_t y00 = (uint8_t)(yr - 2000);
                         uint8_t dow = calc_dow_ds3231((uint16_t)yr, (uint8_t)mo, (uint8_t)dy);
                         bool ok1 = ds3231_set_date(y00, (uint8_t)mo, (uint8_t)dy, dow);
                         bool ok2 = ds3231_set_time((uint8_t)hh, (uint8_t)mm, (uint8_t)ss);
-                        printf("%s\n", (ok1 && ok2) ? "OK SYNC" : "ERR I2C");
+                        if (ok1 && ok2) {
+                            tel->last_sync_epoch_s = new_ep;
+                            (void)telemetry_save(tel);
+                            printf("%s\n", trimmed ? "OK SYNC DRIFT TRIMMED" : "OK SYNC");
+                        } else {
+                            printf("ERR I2C\n");
+                        }
                     } else {
                         printf("ERR FMT\n");
                     }
                 } else if (strcmp(line, "STAT") == 0) {
-                    int16_t q2 = rtc->temp_c_q2;
+                    int16_t q2 = g_shared.temp_c_q2;
                     bool neg = (q2 < 0);
                     int16_t aq = neg ? (int16_t)(-q2) : q2;
                     printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) WD=%u\n",
@@ -595,8 +721,47 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                     g_shared.boot_eng_mode = true;
                     spin_unlock(g_lock, irq);
                     printf("OK TEST\n");
+                } else if (strcmp(line, "EVENT LIST") == 0) {
+                    for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
+                        special_event_t ev = {0};
+                        if (event_load(i, &ev)) {
+                            printf("[%u] %02u-%02u SHOW=%u %s\n", i, ev.month, ev.day, ev.show_id, ev.label);
+                        }
+                    }
+                    printf("OK LIST\n");
+                } else if (strncmp(line, "EVENT DEL ", 10) == 0) {
+                    int idx = atoi(line + 10);
+                    if (idx >= 0 && idx < (int)MAX_SPECIAL_EVENTS) {
+                        printf("%s\n", event_delete((uint8_t)idx) ? "OK DEL" : "ERR I2C");
+                    } else {
+                        printf("ERR IDX\n");
+                    }
+                } else if (strncmp(line, "EVENT ADD ", 10) == 0) {
+                    int mo = 0, dy = 0, sh = 0;
+                    char lbl[16] = {0};
+                    if (sscanf(line + 10, "%d-%d %d %15[^\r\n]", &mo, &dy, &sh, lbl) == 4 &&
+                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh <= 15) {
+                        uint8_t slot = MAX_SPECIAL_EVENTS;
+                        for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
+                            special_event_t tmp = {0};
+                            if (!event_load(i, &tmp)) { slot = i; break; }
+                        }
+                        if (slot < MAX_SPECIAL_EVENTS) {
+                            special_event_t ev = {0};
+                            ev.month = (uint8_t)mo;
+                            ev.day = (uint8_t)dy;
+                            ev.show_id = (uint8_t)sh;
+                            memcpy(ev.label, lbl, 15);
+                            ev.label[15] = '\0';
+                            printf("%s\n", event_save(slot, &ev) ? "OK ADD" : "ERR I2C");
+                        } else {
+                            printf("ERR FULL\n");
+                        }
+                    } else {
+                        printf("ERR FMT\n");
+                    }
                 } else {
-                    printf("ERR CMD (SYNC/STAT/TEST)\n");
+                    printf("ERR CMD (SYNC/STAT/TEST/EVENT)\n");
                 }
                 pos = 0;
             }
@@ -618,6 +783,12 @@ int main(void) {
     g_shared.usb_present   = power_mgr_usb_present();
     g_shared.boot_eng_mode = power_mgr_diag_strap_active();
     (void)settings_load_eeprom(&g_shared.settings);
+    (void)settings_load_ext(&g_shared.ext);
+    telemetry_store_t tel = {0};
+    (void)telemetry_load(&tel);
+    g_shared.last_outage_min = tel.last_outage_min;
+    g_shared.cum_bat_min     = tel.cum_bat_min;
+    (void)settings_load_ext(&g_shared.ext);
 
     ds3231_state_t rtc = {0};
     if (!ds3231_read_state(&rtc)) {
@@ -631,7 +802,11 @@ int main(void) {
     g_shared.date      = rtc.date;
     g_shared.month     = rtc.month;
     g_shared.year      = rtc.year;
-    g_shared.temp_c_q2 = rtc.temp_c_q2;
+    int16_t init_cal_q2 = (int16_t)(rtc.temp_c_q2 + (int16_t)g_shared.ext.temp_offset_q2);
+    g_shared.temp_c_q2  = init_cal_q2;
+    g_shared.temp_hi_q2 = init_cal_q2;
+    g_shared.temp_lo_q2 = init_cal_q2;
+    g_shared.temp_trend = 0;
     g_shared.rtc_osf   = rtc.osf;
     g_shared.rtc_ok    = (rtc.month >= 1 && rtc.month <= 12);
 
@@ -671,6 +846,11 @@ int main(void) {
     uint8_t snooze_h = 0, snooze_m = 0;
     uint8_t snooze_alarm_id = 0;
     uint32_t alarm_start_ms = 0;
+    uint32_t next_gentle_ms = 0;
+    uint32_t outage_start_ms = 0;
+    uint32_t next_tel_commit_ms = 0;
+    uint32_t usb_resume_ms = to_ms_since_boot(get_absolute_time());
+    uint8_t  last_temp_day = rtc.date;
 
     // M1.1: Arm IP5306 keep-alive immediately if booting or WD-resetting on battery
     uint32_t boot_ms = to_ms_since_boot(get_absolute_time());
@@ -721,10 +901,24 @@ int main(void) {
                 spin_unlock(g_lock, irq);
 
                 if (!stable_usb) {
+                    outage_start_ms = now_ms;
+                    next_tel_commit_ms = now_ms + (30u * 60000u);
                     gpio_put(PIN_IP5306_KEY, 1);
                     gp7_off_ms = now_ms + IP5306_KEY_PULSE_MS;
                     next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
                 } else {
+                    if (outage_start_ms != 0) {
+                        uint16_t mins = (uint16_t)((now_ms - outage_start_ms) / 60000u);
+                        tel.last_outage_min = mins;
+                        tel.cum_bat_min = (uint16_t)(tel.cum_bat_min + mins);
+                        (void)telemetry_save(&tel);
+                        irq = spin_lock_blocking(g_lock);
+                        g_shared.last_outage_min = tel.last_outage_min;
+                        g_shared.cum_bat_min     = tel.cum_bat_min;
+                        spin_unlock(g_lock, irq);
+                        outage_start_ms = 0;
+                    }
+                    usb_resume_ms = now_ms;
                     next_keepalive_ms = 0;
                     next_rtc_ms = now_ms;
                 }
@@ -744,6 +938,24 @@ int main(void) {
             gpio_put(PIN_IP5306_KEY, 1);
             gp7_off_ms = now_ms + IP5306_KEY_PULSE_MS;
             next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
+        }
+
+        // Wear-safe telemetry commit every 30 min during extended blackouts
+        if (!stable_usb && outage_start_ms != 0 && (int32_t)(now_ms - next_tel_commit_ms) >= 0) {
+            next_tel_commit_ms = now_ms + (30u * 60000u);
+            uint16_t mins = (uint16_t)((now_ms - outage_start_ms) / 60000u);
+            tel.last_outage_min = mins;
+            (void)telemetry_save(&tel);
+        }
+
+        // Reset cumulative battery runtime after 6 continuous hours on USB
+        if (stable_usb && tel.cum_bat_min > 0 &&
+            (uint32_t)(now_ms - usb_resume_ms) >= (6u * 3600000u)) {
+            tel.cum_bat_min = 0;
+            (void)telemetry_save(&tel);
+            irq = spin_lock_blocking(g_lock);
+            g_shared.cum_bat_min = 0;
+            spin_unlock(g_lock, irq);
         }
 
         // Dual-mode DS3231 read policy (M2.3):
@@ -776,7 +988,16 @@ int main(void) {
                 g_shared.date        = rtc.date;
                 g_shared.month       = rtc.month;
                 g_shared.year        = rtc.year;
-                g_shared.temp_c_q2   = rtc.temp_c_q2;
+                int16_t cal_q2 = (int16_t)(rtc.temp_c_q2 + (int16_t)g_shared.ext.temp_offset_q2);
+                g_shared.temp_c_q2   = cal_q2;
+                if (rtc.date != last_temp_day) {
+                    last_temp_day = rtc.date;
+                    g_shared.temp_hi_q2 = cal_q2;
+                    g_shared.temp_lo_q2 = cal_q2;
+                } else {
+                    if (cal_q2 > g_shared.temp_hi_q2) g_shared.temp_hi_q2 = cal_q2;
+                    if (cal_q2 < g_shared.temp_lo_q2) g_shared.temp_lo_q2 = cal_q2;
+                }
                 g_shared.rtc_osf     = rtc.osf;
                 g_shared.rtc_ok      = true;
                 g_shared.sqw_edge_ms = g_gp23_edge_ms;
@@ -833,6 +1054,14 @@ int main(void) {
                         snooze_alarm_id = 0;
                         g_shared.snooze_alarm_id = 0;
                         g_shared.snooze_rem_min = 0;
+                    } else if (g_shared.alarm_ringing == 0 &&
+                               g_shared.ext.al3_en &&
+                               rtc.hour == g_shared.ext.al3_hour &&
+                               rtc.min == g_shared.ext.al3_min &&
+                               al3_day_matches(&g_shared.ext, rtc.year, rtc.month, rtc.date)) {
+                        g_shared.alarm_ringing = 3;
+                        alarm_start_ms = now_ms;
+                        next_gentle_ms = now_ms;
                     }
                 }
 
@@ -891,6 +1120,12 @@ int main(void) {
                         sync_ds3231_irq_mode(false, &msg.settings, snooze_active, snooze_h, snooze_m);
                     }
                     break;
+                case CORE_CMD_SAVE_EXT:
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.ext = msg.ext;
+                    spin_unlock(g_lock, irq);
+                    (void)settings_save_ext(&msg.ext);
+                    break;
                 case CORE_CMD_STOP_ALARM:
                     irq = spin_lock_blocking(g_lock);
                     g_shared.alarm_ringing = 0;
@@ -936,28 +1171,41 @@ int main(void) {
         }
 
         // Progressive 4-stage alarm ramp (gentle -> moderate -> firm -> urgent, 3-min max)
+        // Or gentle Alarm 3 reminder (soft double-pip every 30 s, 5-min max)
         if (al_ring != 0) {
-            if (g_cue_tid >= 0) cue_cancel();
             uint32_t elapsed = (uint32_t)(now_ms - alarm_start_ms);
-            if (elapsed >= ALARM_MAX_DUR_MS) {
-                irq = spin_lock_blocking(g_lock);
-                g_shared.alarm_ringing = 0;
-                spin_unlock(g_lock, irq);
-                gpio_put(PIN_BUZZER, 0);
-            } else {
-                bool buzz_on = false;
-                if (elapsed < APP_ALARM_STAGE1_END_MS) {
-                    buzz_on = (elapsed % 2000u) < 40u;
-                } else if (elapsed < APP_ALARM_STAGE2_END_MS) {
-                    uint32_t p = elapsed % 1200u;
-                    buzz_on = (p < 75u) || (p >= 165u && p < 240u);
-                } else if (elapsed < APP_ALARM_STAGE3_END_MS) {
-                    uint32_t p = elapsed % 900u;
-                    buzz_on = (p < 100u) || (p >= 180u && p < 280u) || (p >= 360u && p < 460u);
-                } else {
-                    buzz_on = (elapsed % 200u) < 120u;
+            if (al_ring == 3 && g_shared.ext.al3_gentle) {
+                if (elapsed >= 300000u) {
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.alarm_ringing = 0;
+                    spin_unlock(g_lock, irq);
+                    cue_cancel();
+                } else if ((int32_t)(now_ms - next_gentle_ms) >= 0) {
+                    next_gentle_ms = now_ms + 30000u;
+                    cue_start(AUDIO_CUE_CONFIRM);
                 }
-                gpio_put(PIN_BUZZER, buzz_on ? 1 : 0);
+            } else {
+                if (g_cue_tid >= 0) cue_cancel();
+                if (elapsed >= ALARM_MAX_DUR_MS) {
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.alarm_ringing = 0;
+                    spin_unlock(g_lock, irq);
+                    gpio_put(PIN_BUZZER, 0);
+                } else {
+                    bool buzz_on = false;
+                    if (elapsed < APP_ALARM_STAGE1_END_MS) {
+                        buzz_on = (elapsed % 2000u) < 40u;
+                    } else if (elapsed < APP_ALARM_STAGE2_END_MS) {
+                        uint32_t p = elapsed % 1200u;
+                        buzz_on = (p < 75u) || (p >= 165u && p < 240u);
+                    } else if (elapsed < APP_ALARM_STAGE3_END_MS) {
+                        uint32_t p = elapsed % 900u;
+                        buzz_on = (p < 100u) || (p >= 180u && p < 280u) || (p >= 360u && p < 460u);
+                    } else {
+                        buzz_on = (elapsed % 200u) < 120u;
+                    }
+                    gpio_put(PIN_BUZZER, buzz_on ? 1 : 0);
+                }
             }
         }
 
@@ -967,8 +1215,8 @@ int main(void) {
             watchdog_update();
         }
 
-        // Poll non-blocking USB CDC CLI (M4.6)
-        poll_usb_cli(stable_usb, &rtc, &g_shared.settings);
+        // Poll non-blocking USB CDC CLI
+        poll_usb_cli(stable_usb, &rtc, &g_shared.settings, &tel);
 
         sleep_ms(stable_usb ? 10 : 20);
     }
@@ -977,7 +1225,7 @@ int main(void) {
 
 ## `src/ds3231.h`
 
-```c
+```h
 #ifndef DS3231_H
 #define DS3231_H
 
@@ -1012,6 +1260,8 @@ bool ds3231_enable_1hz_sqw(void);
 bool ds3231_arm_battery_alarms(bool al1_en, uint8_t al1_h, uint8_t al1_m,
                                bool al2_en, uint8_t al2_h, uint8_t al2_m);
 bool ds3231_clear_alarm_flags(uint8_t *fired_mask);
+bool ds3231_read_aging(int8_t *out);
+bool ds3231_write_aging(int8_t val);
 
 #endif // DS3231_H
 ```
@@ -1225,11 +1475,31 @@ bool ds3231_arm_battery_alarms(bool al1_en, uint8_t al1_h, uint8_t al1_m,
     return i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, ctrl, 2, false,
                                 RTC_I2C_TIMEOUT_US) == 2;
 }
+
+bool ds3231_read_aging(int8_t *out) {
+    if (!out) return false;
+    uint8_t reg = 0x10;
+    uint8_t val = 0;
+    if (i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, &reg, 1, true,
+                             RTC_I2C_TIMEOUT_US) != 1 ||
+        i2c_read_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, &val, 1, false,
+                            RTC_I2C_TIMEOUT_US) != 1) {
+        return false;
+    }
+    *out = (int8_t)val;
+    return true;
+}
+
+bool ds3231_write_aging(int8_t val) {
+    uint8_t pkt[2] = {0x10, (uint8_t)val};
+    return i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, pkt, 2, false,
+                                RTC_I2C_TIMEOUT_US) == 2;
+}
 ```
 
 ## `src/settings_store.h`
 
-```c
+```h
 #ifndef SETTINGS_STORE_H
 #define SETTINGS_STORE_H
 
@@ -1239,6 +1509,34 @@ bool ds3231_arm_battery_alarms(bool al1_en, uint8_t al1_h, uint8_t al1_m,
 void settings_load_defaults(clock_settings_t *out);
 bool settings_load_eeprom(clock_settings_t *out);
 bool settings_save_eeprom(const clock_settings_t *in);
+
+void settings_load_ext_defaults(ext_settings_t *out);
+bool settings_load_ext(ext_settings_t *out);
+bool settings_save_ext(const ext_settings_t *in);
+
+uint16_t days_since_2000(uint8_t y00_99, uint8_t m, uint8_t d);
+
+typedef struct {
+    uint16_t last_outage_min;
+    uint16_t cum_bat_min;
+    uint32_t last_sync_epoch_s;
+} telemetry_store_t;
+
+bool telemetry_load(telemetry_store_t *out);
+bool telemetry_save(const telemetry_store_t *in);
+
+#define MAX_SPECIAL_EVENTS 8u
+
+typedef struct {
+    uint8_t month;      // 1..12 (0 = empty slot)
+    uint8_t day;        // 1..31
+    uint8_t show_id;    // ambient show index
+    char    label[16];  // NUL-terminated label
+} special_event_t;
+
+bool event_load(uint8_t idx, special_event_t *out);
+bool event_save(uint8_t idx, const special_event_t *in);
+bool event_delete(uint8_t idx);
 
 #endif // SETTINGS_STORE_H
 ```
@@ -1386,11 +1684,332 @@ bool settings_save_eeprom(const clock_settings_t *in) {
     s_last_saved_cfg = *in;
     return true;
 }
+
+// ============================================================================
+// Extended Config (TKX1) — A/B Ping-Pong at 0x0040 / 0x0060
+// ============================================================================
+#define EXT_SLOT_A_ADDR 0x0040u
+#define EXT_SLOT_B_ADDR 0x0060u
+#define EXT_MAGIC       0x544B5831u // "TKX1"
+
+typedef struct {
+    uint32_t       magic;
+    uint32_t       seq;
+    ext_settings_t ext;
+    uint16_t       crc;
+} ext_record_t;
+
+_Static_assert(sizeof(ext_record_t) <= 32, "AT24C32 ext page overflow");
+
+static uint8_t        s_ext_active_slot = 0;
+static uint32_t       s_ext_last_seq    = 0;
+static ext_settings_t s_ext_last_saved  = {0};
+
+static void clamp_ext(ext_settings_t *e) {
+    if (e->al3_en > 1)      e->al3_en = 0;
+    if (e->al3_hour > 23)   e->al3_hour = 8;
+    if (e->al3_min > 59)    e->al3_min = 0;
+    if (e->al3_mode > 3)    e->al3_mode = 0;
+    if (e->al3_gentle > 1)  e->al3_gentle = 1;
+    if (e->temp_offset_q2 < -20) e->temp_offset_q2 = -20;
+    if (e->temp_offset_q2 > 20)  e->temp_offset_q2 = 20;
+    if (e->desk_lock > 1)   e->desk_lock = 0;
+    if (e->clock_face > 2)  e->clock_face = 0;
+    if (e->smart_mode > 1)  e->smart_mode = 1;
+}
+
+static bool read_ext_slot(uint16_t mem_addr, ext_record_t *rec) {
+    uint8_t addr[2] = {(uint8_t)(mem_addr >> 8), (uint8_t)(mem_addr & 0xFFu)};
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, addr, 2, true,
+                             RTC_I2C_TIMEOUT_US) != 2 ||
+        i2c_read_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, (uint8_t *)rec,
+                            sizeof(*rec), false, RTC_I2C_TIMEOUT_US) != (int)sizeof(*rec)) {
+        return false;
+    }
+    uint16_t expected = calc_crc16((const uint8_t *)rec, offsetof(ext_record_t, crc));
+    return (rec->magic == EXT_MAGIC && rec->crc == expected && rec->seq > 0);
+}
+
+void settings_load_ext_defaults(ext_settings_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->al3_en         = 0;
+    out->al3_hour       = 8;
+    out->al3_min        = 0;
+    out->al3_mode       = AL3_MODE_WEEKLY;
+    out->al3_gentle     = 1;
+    out->al3_anchor_day = 0;
+    out->temp_offset_q2 = 0;
+    out->desk_lock      = 0;
+    out->clock_face     = 0;
+    out->smart_mode     = 1; // Default ON
+}
+
+bool settings_load_ext(ext_settings_t *out) {
+    if (!out) return false;
+    ext_record_t rec_a = {0};
+    ext_record_t rec_b = {0};
+    bool valid_a = read_ext_slot(EXT_SLOT_A_ADDR, &rec_a);
+    bool valid_b = read_ext_slot(EXT_SLOT_B_ADDR, &rec_b);
+
+    if (valid_a && (!valid_b || rec_a.seq >= rec_b.seq)) {
+        *out = rec_a.ext;
+        clamp_ext(out);
+        s_ext_active_slot = 0;
+        s_ext_last_seq    = rec_a.seq;
+        s_ext_last_saved  = *out;
+        return true;
+    }
+    if (valid_b) {
+        *out = rec_b.ext;
+        clamp_ext(out);
+        s_ext_active_slot = 1;
+        s_ext_last_seq    = rec_b.seq;
+        s_ext_last_saved  = *out;
+        return true;
+    }
+
+    settings_load_ext_defaults(out);
+    s_ext_active_slot = 0;
+    s_ext_last_seq    = 0;
+    s_ext_last_saved  = *out;
+    return false;
+}
+
+bool settings_save_ext(const ext_settings_t *in) {
+    if (!in) return false;
+    if (s_ext_last_seq > 0 && memcmp(in, &s_ext_last_saved, sizeof(*in)) == 0) {
+        return true;
+    }
+
+    uint8_t target_slot = (s_ext_last_seq == 0) ? 0u : (uint8_t)(s_ext_active_slot ^ 1u);
+    uint16_t target_addr = target_slot ? EXT_SLOT_B_ADDR : EXT_SLOT_A_ADDR;
+
+    ext_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = EXT_MAGIC;
+    rec.seq   = s_ext_last_seq + 1u;
+    rec.ext   = *in;
+    rec.crc   = calc_crc16((const uint8_t *)&rec, offsetof(ext_record_t, crc));
+
+    uint8_t pkt[2 + sizeof(ext_record_t)];
+    pkt[0] = (uint8_t)(target_addr >> 8);
+    pkt[1] = (uint8_t)(target_addr & 0xFFu);
+    memcpy(&pkt[2], &rec, sizeof(rec));
+
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, pkt, sizeof(pkt),
+                             false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
+        return false;
+    }
+    sleep_ms(10);
+
+    s_ext_active_slot = target_slot;
+    s_ext_last_seq    = rec.seq;
+    s_ext_last_saved  = *in;
+    return true;
+}
+
+// ============================================================================
+// Monotonic Calendar Math (Zero Float, Exact Leap Years)
+// ============================================================================
+static bool is_leap_year(uint16_t y) {
+    return (y % 4u == 0u && y % 100u != 0u) || (y % 400u == 0u);
+}
+
+static uint8_t dim_for_month(uint16_t y, uint8_t m) {
+    static const uint8_t dm[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (m < 1 || m > 12) return 31;
+    if (m == 2 && is_leap_year(y)) return 29;
+    return dm[m - 1];
+}
+
+uint16_t days_since_2000(uint8_t y00_99, uint8_t m, uint8_t d) {
+    if (m < 1) m = 1;
+    if (m > 12) m = 12;
+    uint16_t y_full = (uint16_t)(2000u + y00_99);
+    uint16_t days = 0;
+    for (uint16_t y = 2000u; y < y_full; y++) {
+        days = (uint16_t)(days + (is_leap_year(y) ? 366u : 365u));
+    }
+    for (uint8_t mo = 1; mo < m; mo++) {
+        days = (uint16_t)(days + dim_for_month(y_full, mo));
+    }
+    uint8_t max_d = dim_for_month(y_full, m);
+    if (d < 1) d = 1;
+    if (d > max_d) d = max_d;
+    days = (uint16_t)(days + (uint16_t)(d - 1u));
+    return days;
+}
+
+// ============================================================================
+// Telemetry Log (TKT1) — A/B Ping-Pong at 0x0080 / 0x00A0
+// ============================================================================
+#define TEL_SLOT_A_ADDR 0x0080u
+#define TEL_SLOT_B_ADDR 0x00A0u
+#define TEL_MAGIC       0x544B5431u // "TKT1"
+
+typedef struct {
+    uint32_t          magic;
+    uint32_t          seq;
+    telemetry_store_t tel;
+    uint16_t          crc;
+} tel_record_t;
+
+_Static_assert(sizeof(tel_record_t) <= 32, "AT24C32 tel page overflow");
+
+static uint8_t           s_tel_active_slot = 0;
+static uint32_t          s_tel_last_seq    = 0;
+static telemetry_store_t s_tel_last_saved  = {0};
+
+static bool read_tel_slot(uint16_t mem_addr, tel_record_t *rec) {
+    uint8_t addr[2] = {(uint8_t)(mem_addr >> 8), (uint8_t)(mem_addr & 0xFFu)};
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, addr, 2, true,
+                             RTC_I2C_TIMEOUT_US) != 2 ||
+        i2c_read_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, (uint8_t *)rec,
+                            sizeof(*rec), false, RTC_I2C_TIMEOUT_US) != (int)sizeof(*rec)) {
+        return false;
+    }
+    uint16_t expected = calc_crc16((const uint8_t *)rec, offsetof(tel_record_t, crc));
+    return (rec->magic == TEL_MAGIC && rec->crc == expected && rec->seq > 0);
+}
+
+bool telemetry_load(telemetry_store_t *out) {
+    if (!out) return false;
+    tel_record_t rec_a = {0};
+    tel_record_t rec_b = {0};
+    bool valid_a = read_tel_slot(TEL_SLOT_A_ADDR, &rec_a);
+    bool valid_b = read_tel_slot(TEL_SLOT_B_ADDR, &rec_b);
+
+    if (valid_a && (!valid_b || rec_a.seq >= rec_b.seq)) {
+        *out = rec_a.tel;
+        s_tel_active_slot = 0;
+        s_tel_last_seq    = rec_a.seq;
+        s_tel_last_saved  = *out;
+        return true;
+    }
+    if (valid_b) {
+        *out = rec_b.tel;
+        s_tel_active_slot = 1;
+        s_tel_last_seq    = rec_b.seq;
+        s_tel_last_saved  = *out;
+        return true;
+    }
+    memset(out, 0, sizeof(*out));
+    s_tel_active_slot = 0;
+    s_tel_last_seq    = 0;
+    s_tel_last_saved  = *out;
+    return false;
+}
+
+bool telemetry_save(const telemetry_store_t *in) {
+    if (!in) return false;
+    if (s_tel_last_seq > 0 && memcmp(in, &s_tel_last_saved, sizeof(*in)) == 0) {
+        return true;
+    }
+    uint8_t target_slot = (s_tel_last_seq == 0) ? 0u : (uint8_t)(s_tel_active_slot ^ 1u);
+    uint16_t target_addr = target_slot ? TEL_SLOT_B_ADDR : TEL_SLOT_A_ADDR;
+
+    tel_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = TEL_MAGIC;
+    rec.seq   = s_tel_last_seq + 1u;
+    rec.tel   = *in;
+    rec.crc   = calc_crc16((const uint8_t *)&rec, offsetof(tel_record_t, crc));
+
+    uint8_t pkt[2 + sizeof(tel_record_t)];
+    pkt[0] = (uint8_t)(target_addr >> 8);
+    pkt[1] = (uint8_t)(target_addr & 0xFFu);
+    memcpy(&pkt[2], &rec, sizeof(rec));
+
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, pkt, sizeof(pkt),
+                             false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
+        return false;
+    }
+    sleep_ms(10);
+
+    s_tel_active_slot = target_slot;
+    s_tel_last_seq    = rec.seq;
+    s_tel_last_saved  = *in;
+    return true;
+}
+
+// ============================================================================
+// Special Dates Table (8 x 32-byte slots at 0x0100..0x01FF)
+// ============================================================================
+#define EVT_BASE_ADDR 0x0100u
+#define EVT_MAGIC     0x45565431u // "EVT1"
+
+typedef struct {
+    uint32_t magic;
+    uint8_t  month;
+    uint8_t  day;
+    uint8_t  show_id;
+    char     label[16];
+    uint16_t crc;
+} evt_record_t;
+
+_Static_assert(sizeof(evt_record_t) <= 32, "AT24C32 event page overflow");
+
+bool event_load(uint8_t idx, special_event_t *out) {
+    if (!out || idx >= MAX_SPECIAL_EVENTS) return false;
+    uint16_t mem_addr = (uint16_t)(EVT_BASE_ADDR + (uint16_t)idx * 32u);
+    uint8_t addr[2] = {(uint8_t)(mem_addr >> 8), (uint8_t)(mem_addr & 0xFFu)};
+    evt_record_t rec = {0};
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, addr, 2, true,
+                             RTC_I2C_TIMEOUT_US) != 2 ||
+        i2c_read_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, (uint8_t *)&rec,
+                            sizeof(rec), false, RTC_I2C_TIMEOUT_US) != (int)sizeof(rec)) {
+        return false;
+    }
+    uint16_t expected = calc_crc16((const uint8_t *)&rec, offsetof(evt_record_t, crc));
+    if (rec.magic != EVT_MAGIC || rec.crc != expected || rec.month < 1 || rec.month > 12) {
+        memset(out, 0, sizeof(*out));
+        return false;
+    }
+    out->month   = rec.month;
+    out->day     = rec.day;
+    out->show_id = rec.show_id;
+    memcpy(out->label, rec.label, sizeof(out->label));
+    out->label[15] = '\0';
+    return true;
+}
+
+bool event_save(uint8_t idx, const special_event_t *in) {
+    if (!in || idx >= MAX_SPECIAL_EVENTS) return false;
+    uint16_t mem_addr = (uint16_t)(EVT_BASE_ADDR + (uint16_t)idx * 32u);
+    evt_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.magic   = EVT_MAGIC;
+    rec.month   = in->month;
+    rec.day     = in->day;
+    rec.show_id = in->show_id;
+    memcpy(rec.label, in->label, sizeof(rec.label));
+    rec.label[15] = '\0';
+    rec.crc = calc_crc16((const uint8_t *)&rec, offsetof(evt_record_t, crc));
+
+    uint8_t pkt[2 + sizeof(evt_record_t)];
+    pkt[0] = (uint8_t)(mem_addr >> 8);
+    pkt[1] = (uint8_t)(mem_addr & 0xFFu);
+    memcpy(&pkt[2], &rec, sizeof(rec));
+
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, pkt, sizeof(pkt),
+                             false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
+        return false;
+    }
+    sleep_ms(10);
+    return true;
+}
+
+bool event_delete(uint8_t idx) {
+    if (idx >= MAX_SPECIAL_EVENTS) return false;
+    special_event_t empty = {0};
+    return event_save(idx, &empty);
+}
 ```
 
 ## `src/power_mgr.h`
 
-```c
+```h
 #ifndef POWER_MGR_H
 #define POWER_MGR_H
 
@@ -1475,7 +2094,7 @@ void power_mgr_ip5306_pulse(uint32_t ms) {
 
 ## `src/keypad_adc.h`
 
-```c
+```h
 #ifndef KEYPAD_ADC_H
 #define KEYPAD_ADC_H
 
