@@ -23,6 +23,8 @@ static void fb_set(uint8_t fb[MAX7219_NUM_MODULES][8], int x, int y) {
 
 static uint32_t s_next_ms = 0;
 static uint16_t s_tick = 0;
+#define STAR_N 18
+static uint8_t star_x[STAR_N], star_y[STAR_N], star_ph[STAR_N];
 
 // Rain (Q8 fixed point y for silky 60 FPS motion)
 static int32_t rain_y_q8[W];
@@ -210,6 +212,12 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         memset(st_y, 0, sizeof(st_y));
         memset(st_v, 0, sizeof(st_v));
         st_y[20] = 600;
+    } else if (id == SHOW_STARS) {
+        for (int i = 0; i < STAR_N; i++) {
+            star_x[i] = (uint8_t)(next_rng() % W);
+            star_y[i] = (uint8_t)(next_rng() % H);
+            star_ph[i] = (uint8_t)(next_rng() & 63u);
+        }
     }
 }
 
@@ -823,6 +831,14 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             if (e > z[m]) z[m] = (uint8_t)(e > 15 ? 15 : e);
         }
         max7219_set_module_intensities(z);
+    } else if (id == SHOW_STARS) {
+        s_next_ms = now_ms + 40u;
+        max7219_set_intensity(3);
+        for (int i = 0; i < STAR_N; i++) {
+            uint8_t p = (uint8_t)((s_tick + star_ph[i]) & 63u);
+            if (p < 40u) fb_set(fb, star_x[i], star_y[i]);
+            if (p == 63u) { star_x[i] = (uint8_t)(next_rng() % W); star_y[i] = (uint8_t)(next_rng() % H); }
+        }
     } else {
         s_next_ms = now_ms + 40u;
         max7219_set_intensity(BREATH_32[(s_tick / 2u) & 31u]);

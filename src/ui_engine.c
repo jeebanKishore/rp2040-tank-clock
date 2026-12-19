@@ -292,7 +292,7 @@ static void draw_digit_fx(uint8_t mod_fb[8], int start_col,
     const uint8_t *old_cols = (old_d >= 0) ? font_bold7x8_digit((uint8_t)old_d) : NULL;
     const uint8_t *new_cols = (new_d >= 0) ? font_bold7x8_digit((uint8_t)new_d) : NULL;
 
-    if (step == 0 || step >= 8 || fx == 0) {
+    if (step == 0 || fx == 0 || (fx != 2 && step >= 8) || step >= 11) {
         draw_digit_slide(mod_fb, start_col, old_d, new_d, step);
         return;
     }
@@ -1593,7 +1593,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     for (int i = 0; i < 4; i++) {
                         old_d[i] = -1;
                         if (st.usb_present) {
-                            anim_tween_start(&digit_tw[i], 0, 8, 340u, (uint16_t)(i * 75u), EASE_OUT_BACK, now_ms);
+                            anim_tween_start(&digit_tw[i], 0, (EXT_GET_DIGIT_FX(st.ext) == 2u) ? 11 : 8, 340u, (uint16_t)(i * 75u), EASE_OUT_BACK, now_ms);
                             slide_step[i] = 1;
                         } else {
                             digit_tw[i].active = false;
@@ -1610,7 +1610,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                             if (st.usb_present) {
                                 old_d[i] = cur_d[i];
                                 cur_d[i] = target_d[i];
-                                anim_tween_start(&digit_tw[i], 0, 8, 340u, 0u, EASE_IN_OUT_SINE, now_ms);
+                                anim_tween_start(&digit_tw[i], 0, (EXT_GET_DIGIT_FX(st.ext) == 2u) ? 11 : 8, 340u, 0u, EASE_IN_OUT_SINE, now_ms);
                                 slide_step[i] = 1;
                             } else {
                                 old_d[i] = target_d[i];
@@ -1626,7 +1626,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     for (int i = 0; i < 4; i++) {
                         if (digit_tw[i].active) {
                             int32_t px = anim_tween_eval_px(&digit_tw[i], now_ms);
-                            if (!digit_tw[i].active || px >= 8) {
+                            if (!digit_tw[i].active || px >= ((EXT_GET_DIGIT_FX(st.ext) == 2u) ? 11 : 8)) {
                                 slide_step[i] = 0;
                                 old_d[i] = cur_d[i];
                             } else {
