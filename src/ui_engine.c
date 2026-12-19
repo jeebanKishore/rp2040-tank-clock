@@ -1031,8 +1031,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         if (press_origin != VIEW_CLOCK) { tap = BTN_NONE; hold = BTN_NONE; }
         if (swallow) { tap = BTN_NONE; hold = BTN_NONE; }
         if (st.usb_present && user_sleep && !disp_sleep && peek_until_ms != 0 &&
-            (int32_t)(now_ms - peek_until_ms) >= 0 && screen == VIEW_CLOCK) {
+            (int32_t)(now_ms - peek_until_ms) >= 0 && st.alarm_ringing == 0 && !tmr_done) {
             peek_until_ms = 0;
+            screen = VIEW_CLOCK;
             fader_set_target(&fader, 0, 20u, true, now_ms);
             if (fader.cur == 0) disp_sleep = true;
         }
@@ -1603,7 +1604,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         if (screen != VIEW_PLAY_SHOW && !brt_dirty &&
             (int32_t)(now_ms - next_emi_ms) >= 0) {
             uint8_t brt = st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS;
-            if (st.usb_present && !disp_sleep && !sunrise_active && !fader.pending_shutdown && fader.cur == fader.target && screen != VIEW_EDIT_BRT && st.alarm_ringing == 0) {
+            if (st.usb_present && !disp_sleep && !sunrise_active && !fader.pending_shutdown && fader.cur == fader.target && screen != VIEW_EDIT_BRT && st.alarm_ringing == 0 && peek_until_ms == 0) {
                 fader_set_target(&fader, brt, 1500u, false, now_ms);
             }
             max7219_refresh_registers_per_mod(active_mod_brt, disp_sleep);
