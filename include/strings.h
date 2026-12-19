@@ -76,6 +76,7 @@
 #define STR_SET_SMART_MODE   "SMART CLOCK"
 #define STR_SET_ANIM_SPEED   "ANIM SPEED"
 #define STR_SET_DIGIT_FX     "DIGIT FX"
+#define STR_SET_RESET        "RESET"
 #define STR_SET_HWTEST       "HARDWARE TEST"
 
 // Status / Feedback banners
@@ -110,6 +111,12 @@
 #define STR_FX_DROP          "DROP"
 #define STR_FX_RAIN          "RAIN"
 #define STR_FX_WIPE          "WIPE"
+#define STR_RST_SETTINGS     "RESET SETTINGS"
+#define STR_RST_ALARMS       "RESET ALARMS"
+#define STR_RST_SCORES       "RESET SCORES"
+#define STR_RST_TELEM        "RESET TELEMETRY"
+#define STR_RST_FACTORY      "FACTORY RESET"
+#define STR_RST_DONE         "RESET DONE"
 #define STR_FX_ODOMETER      "ODOMETER"
 #define STR_LOCKED           "LOCKED"
 #define STR_UNLOCKED         "UNLOCKED"

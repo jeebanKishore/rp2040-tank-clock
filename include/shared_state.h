@@ -67,9 +67,18 @@ typedef enum {
     CORE_CMD_SAVE_SETTINGS,
     CORE_CMD_SAVE_EXT,
     CORE_CMD_SAVE_SCORES,
+    CORE_CMD_RESET,
     CORE_CMD_STOP_ALARM,
     CORE_CMD_SNOOZE_ALARM
 } core_cmd_type_t;
+
+// Bitmask for CORE_CMD_RESET (p1)
+#define RESET_MASK_SETTINGS  (1u << 0)
+#define RESET_MASK_ALARMS    (1u << 1)
+#define RESET_MASK_SCORES    (1u << 2)
+#define RESET_MASK_TELEMETRY (1u << 3)
+#define RESET_MASK_EVENTS    (1u << 4)
+#define RESET_MASK_FACTORY   (0x1Fu)
 
 typedef enum {
     AUDIO_CUE_NONE = 0,

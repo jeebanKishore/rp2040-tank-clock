@@ -252,10 +252,15 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                     int16_t q2 = g_shared.temp_c_q2;
                     bool neg = (q2 < 0);
                     int16_t aq = neg ? (int16_t)(-q2) : q2;
-                    printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) WD=%u\n",
+                    uint8_t hw_brt = (cfg->brightness > 0) ? (uint8_t)(cfg->brightness - 1u) :
+                                     (cfg->brightness == 0 && !g_shared.ext.smart_mode) ? APP_AUTO_BRT_DAY :
+                                     ((rtc->hour >= APP_NIGHT_START_HOUR || rtc->hour < APP_NIGHT_END_HOUR ||
+                                       (rtc->hour == APP_NIGHT_END_HOUR && rtc->min < APP_NIGHT_END_MIN)) ? APP_AUTO_BRT_NIGHT : APP_AUTO_BRT_DAY);
+                    printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u BRT=%u(HW=%u) AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) WD=%u\n",
                            rtc->year, rtc->month, rtc->date, rtc->hour, rtc->min, rtc->sec,
                            neg ? "-" : "", aq / 4, ((aq % 4) * 25 + 5) / 10,
                            stable_usb ? 1u : 0u, g_shared.sqw_locked ? 1u : 0u,
+                           cfg->brightness, hw_brt,
                            cfg->al1_en, cfg->al1_hour, cfg->al1_min,
                            cfg->al2_en, cfg->al2_hour, cfg->al2_min,
                            watchdog_caused_reboot() ? 1u : 0u);
@@ -677,6 +682,82 @@ int main(void) {
                     spin_unlock(g_lock, irq);
                     (void)settings_save_scores(&msg.scores);
                     break;
+                case CORE_CMD_RESET: {
+                    uint8_t mask = msg.p1;
+                    clock_settings_t def_cfg;
+                    ext_settings_t   def_ext;
+                    settings_load_defaults(&def_cfg);
+                    settings_load_ext_defaults(&def_ext);
+
+                    irq = spin_lock_blocking(g_lock);
+                    clock_settings_t cur_cfg = g_shared.settings;
+                    ext_settings_t   cur_ext = g_shared.ext;
+                    game_scores_t    cur_sc  = g_shared.scores;
+                    spin_unlock(g_lock, irq);
+
+                    bool save_cfg = false, save_ext = false, save_sc = false;
+                    if (mask & RESET_MASK_SETTINGS) {
+                        cur_cfg.fmt_24h    = def_cfg.fmt_24h;
+                        cur_cfg.brightness = def_cfg.brightness;
+                        cur_cfg.sound_en   = def_cfg.sound_en;
+                        cur_cfg.chime_en   = def_cfg.chime_en;
+                        cur_ext.temp_offset_q2 = def_ext.temp_offset_q2;
+                        cur_ext.desk_lock      = def_ext.desk_lock;
+                        cur_ext.clock_face     = def_ext.clock_face;
+                        cur_ext.smart_mode     = def_ext.smart_mode;
+                        cur_ext.anim_cfg       = def_ext.anim_cfg;
+                        save_cfg = true;
+                        save_ext = true;
+                    }
+                    if (mask & RESET_MASK_ALARMS) {
+                        cur_cfg.al1_en   = 0; cur_cfg.al1_hour = 7; cur_cfg.al1_min = 0; cur_cfg.al1_mode = 0;
+                        cur_cfg.al2_en   = 0; cur_cfg.al2_hour = 8; cur_cfg.al2_min = 0; cur_cfg.al2_mode = 0;
+                        cur_ext.al3_en   = 0; cur_ext.al3_hour = 8; cur_ext.al3_min = 0;
+                        cur_ext.al3_mode = AL3_MODE_WEEKLY; cur_ext.al3_gentle = 1; cur_ext.al3_anchor_day = 0;
+                        save_cfg = true;
+                        save_ext = true;
+                    }
+                    if (mask & RESET_MASK_SCORES) {
+                        cur_cfg.snake_hi = 0;
+                        memset(&cur_sc, 0, sizeof(cur_sc));
+                        save_cfg = true;
+                        save_sc  = true;
+                    }
+                    if (mask & RESET_MASK_TELEMETRY) {
+                        tel.last_outage_min = 0;
+                        tel.cum_bat_min     = 0;
+                        (void)telemetry_save(&tel);
+                        irq = spin_lock_blocking(g_lock);
+                        g_shared.last_outage_min = 0;
+                        g_shared.cum_bat_min     = 0;
+                        spin_unlock(g_lock, irq);
+                    }
+                    if (mask & RESET_MASK_EVENTS) {
+                        for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
+                            (void)event_delete(i);
+                        }
+                    }
+                    if (save_cfg) {
+                        irq = spin_lock_blocking(g_lock);
+                        g_shared.settings = cur_cfg;
+                        spin_unlock(g_lock, irq);
+                        (void)settings_save_eeprom(&cur_cfg);
+                        if (!stable_usb) sync_ds3231_irq_mode(false, &cur_cfg, false, 0, 0);
+                    }
+                    if (save_ext) {
+                        irq = spin_lock_blocking(g_lock);
+                        g_shared.ext = cur_ext;
+                        spin_unlock(g_lock, irq);
+                        (void)settings_save_ext(&cur_ext);
+                    }
+                    if (save_sc) {
+                        irq = spin_lock_blocking(g_lock);
+                        g_shared.scores = cur_sc;
+                        spin_unlock(g_lock, irq);
+                        (void)settings_save_scores(&cur_sc);
+                    }
+                    break;
+                }
                 case CORE_CMD_STOP_ALARM:
                     irq = spin_lock_blocking(g_lock);
                     g_shared.alarm_ringing = 0;
