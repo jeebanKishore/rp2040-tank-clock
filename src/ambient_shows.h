@@ -39,6 +39,8 @@ typedef enum {
     SHOW_ANT,
     SHOW_MAZE,
     SHOW_SORT,
+    SHOW_HEART,
+    SHOW_ECG,
     SHOW_COUNT
 } show_id_t;
 

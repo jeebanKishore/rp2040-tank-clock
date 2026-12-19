@@ -64,6 +64,8 @@
 #define STR_SHOW_ANT         "LANGTON ANT"
 #define STR_SHOW_MAZE        "MAZE"
 #define STR_SHOW_SORT        "SORTING"
+#define STR_SHOW_HEART       "HEART"
+#define STR_SHOW_ECG         "ECG"
 
 // Settings submenu
 #define STR_SET_TIME         "SET TIME"

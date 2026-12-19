@@ -1193,6 +1193,67 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             int bh = (srt_phase == 1 && x == (int)srt_i) ? H : (int)srt_v[x];
             for (int y = H - bh; y < H; y++) fb_set(fb, x, y);
         }
+    } else if (id == SHOW_HEART) {
+        // Classic betel-leaf heart with lub-dub heartbeat pulse + radiating waves
+        s_next_ms = now_ms + 16u;
+        static const uint8_t HEART_BIG[8] = {
+            0x66, 0xFF, 0xFF, 0xFF, 0x7E, 0x3C, 0x18, 0x00
+        };
+        static const uint8_t HEART_SML[8] = {
+            0x00, 0x66, 0x7E, 0x7E, 0x3C, 0x18, 0x00, 0x00
+        };
+        uint32_t hb = now_ms % 1000u;
+        bool beat = (hb < 110u) || (hb >= 210u && hb < 320u); // lub-dub double pulse
+        uint8_t c_brt = beat ? 0x0Bu : (uint8_t)(2u + (SINE_32[(hb * 32u / 1000u) & 31u] >> 1));
+        uint8_t mid_b = (c_brt > 3u) ? (uint8_t)(c_brt - 3u) : 1u;
+        uint8_t out_b = (c_brt > 6u) ? (uint8_t)(c_brt - 6u) : 1u;
+        uint8_t z[MAX7219_NUM_MODULES] = {out_b, mid_b, c_brt, mid_b, out_b};
+        max7219_set_module_intensities(z);
+
+        draw_8x8_at(fb, 16, beat ? HEART_BIG : HEART_SML);
+        // Radiating side pulse arcs across [1|0] and [3|4]
+        int w = (int)((hb * 14u) / 1000u);
+        if (w < 14) {
+            fb_set(fb, 14 - w, 3); fb_set(fb, 14 - w, 4);
+            fb_set(fb, 25 + w, 3); fb_set(fb, 25 + w, 4);
+            if (w >= 2 && w < 12) {
+                fb_set(fb, 15 - w, 2); fb_set(fb, 15 - w, 5);
+                fb_set(fb, 24 + w, 2); fb_set(fb, 24 + w, 5);
+            }
+        }
+    } else if (id == SHOW_ECG) {
+        // Live cardiac monitor P-Q-R-S-T sweep with erase gap & bright R-wave spotlight
+        s_next_ms = now_ms + 8u;
+        // 20-column repeating P-Q-R-S-T waveform (row 0 = top, row 7 = bottom)
+        static const uint8_t ECG_WAVE[20] = {
+            5, 5, 4, 4, 5, 5, 6, 1, 7, 5, 5, 4, 3, 4, 5, 5, 5, 5, 5, 5
+        };
+        int head = (int)((now_ms / 48u) % W);
+        int hm = head / 8;
+        uint8_t head_y = ECG_WAVE[head % 20];
+        uint8_t z[MAX7219_NUM_MODULES];
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            if (m == hm) z[m] = (head_y <= 2) ? 0x0Fu : 0x0Au; // Flash bright on R-peak
+            else {
+                int dist = (hm - m + MAX7219_NUM_MODULES) % MAX7219_NUM_MODULES;
+                z[m] = (dist == 1) ? 0x06u : (dist == 2 ? 0x04u : (dist == 3 ? 0x02u : 0x01u));
+            }
+        }
+        max7219_set_module_intensities(z);
+        for (int x = 0; x < W; x++) {
+            // 5-pixel moving erase gap just ahead of the stylus
+            int ahead = (x - head + W) % W;
+            if (ahead >= 1 && ahead <= 5) continue;
+            uint8_t y = ECG_WAVE[x % 20];
+            uint8_t yp = ECG_WAVE[(x + 19) % 20];
+            fb_set(fb, x, y);
+            // Connect steep QRS vertical strokes cleanly
+            int lo = (y < yp) ? y : yp;
+            int hi = (y < yp) ? yp : y;
+            if (ahead != 6 && hi - lo > 1) {
+                for (int r = lo; r <= hi; r++) fb_set(fb, x, r);
+            }
+        }
     } else {
         s_next_ms = now_ms + 40u;
         max7219_set_intensity(BREATH_32[(s_tick / 2u) & 31u]);
