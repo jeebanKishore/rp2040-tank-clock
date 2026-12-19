@@ -123,7 +123,7 @@ typedef struct {
 } sys_stats_t;
 
 typedef struct {
-    // Core 0 -> Core 1
+    // Core 0 -> Core 1 (copied atomically as ui_snapshot_t each UI frame)
     uint8_t  sec;
     uint8_t  min;
     uint8_t  hour;              // 0..23
@@ -152,6 +152,10 @@ typedef struct {
     ext_settings_t   ext;
     game_scores_t    scores;
     sys_stats_t      sys;
+} ui_snapshot_t;
+
+typedef struct {
+    ui_snapshot_t snap;
 
     // Core 0 <-> Core 1 bus-yield handshake for hw_selftest_run()
     volatile bool     core1_req_bus_yield; // Core 1 requests exclusive I2C0/GP7/GP8

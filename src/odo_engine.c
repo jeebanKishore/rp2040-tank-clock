@@ -39,6 +39,10 @@ void odo_row_set(odo_row_t *r, const char *s, int8_t dir, uint32_t now,
     uint32_t k = 0;                         // Counter of changed cells for stagger
     for (int i = (int)r->n - 1; i >= 0; i--) {
         odo_cell_t *c = &r->c[i];
+        if (c->from != c->to && (c->dur == 0 || (int32_t)(now - c->t0) >= (int32_t)c->dur)) {
+            c->from = c->to;                // Finalize completed roll to prevent 24.85d wraparound
+            c->dur = 0;
+        }
         if (c->to != s[i]) {
             if (dur == 0) {
                 c->from = s[i];             // Zero duration -> immediate snap

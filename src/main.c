@@ -213,7 +213,7 @@ static uint32_t epoch_from_ymdhms(uint8_t y00, uint8_t mo, uint8_t dy,
 
 // Non-blocking USB CDC Serial CLI: SYNC, STAT, TEST, AL, SYS, EVENT ADD/LIST/DEL.
 static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
-                         clock_settings_t *cfg, telemetry_store_t *tel) {
+                         telemetry_store_t *tel) {
     static char line[96];
     static uint8_t pos = 0;
 
@@ -229,10 +229,12 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                         yr >= 2000 && yr <= 2099 && mo >= 1 && mo <= 12 &&
                         dy >= 1 && dy <= 31 && hh >= 0 && hh <= 23 &&
                         mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59) {
+                        ds3231_state_t live_rtc = *rtc;
+                        (void)ds3231_read_state(&live_rtc);
                         uint32_t new_ep = epoch_from_ymdhms((uint8_t)(yr - 2000), (uint8_t)mo,
                                                             (uint8_t)dy, (uint8_t)hh, (uint8_t)mm, (uint8_t)ss);
-                        uint32_t rtc_ep = epoch_from_ymdhms(rtc->year, rtc->month, rtc->date,
-                                                            rtc->hour, rtc->min, rtc->sec);
+                        uint32_t rtc_ep = epoch_from_ymdhms(live_rtc.year, live_rtc.month, live_rtc.date,
+                                                            live_rtc.hour, live_rtc.min, live_rtc.sec);
                         bool trimmed = false;
                         if (tel->last_sync_epoch_s > 0 && new_ep > tel->last_sync_epoch_s) {
                             uint32_t elapsed_s = new_ep - tel->last_sync_epoch_s;
@@ -265,20 +267,36 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                         printf("ERR FMT\n");
                     }
                 } else if (strcmp(line, "STAT") == 0) {
-                    int16_t q2 = g_shared.temp_c_q2;
+                    uint32_t irq = spin_lock_blocking(g_lock);
+                    int16_t q2 = g_shared.snap.temp_c_q2;
+                    uint8_t smart = g_shared.snap.ext.smart_mode;
+                    bool sqw_lck = g_shared.snap.sqw_locked;
+                    clock_settings_t cfg_snap = g_shared.snap.settings;
+                    spin_unlock(g_lock, irq);
+
                     bool neg = (q2 < 0);
                     int16_t aq = neg ? (int16_t)(-q2) : q2;
-                    uint8_t hw_brt = (cfg->brightness > 0) ? (uint8_t)(cfg->brightness - 1u) :
-                                     (cfg->brightness == 0 && !g_shared.ext.smart_mode) ? APP_AUTO_BRT_DAY :
-                                     ((rtc->hour >= APP_NIGHT_START_HOUR || rtc->hour < APP_NIGHT_END_HOUR ||
-                                       (rtc->hour == APP_NIGHT_END_HOUR && rtc->min < APP_NIGHT_END_MIN)) ? APP_AUTO_BRT_NIGHT : APP_AUTO_BRT_DAY);
+                    uint8_t hw_brt;
+                    if (!stable_usb) {
+                        hw_brt = APP_BAT_FIXED_BRIGHTNESS;
+                    } else if (cfg_snap.brightness > 0) {
+                        hw_brt = (uint8_t)(cfg_snap.brightness - 1u);
+                    } else if (!smart) {
+                        hw_brt = APP_AUTO_BRT_DAY;
+                    } else {
+                        uint16_t hm = (uint16_t)rtc->hour * 60u + rtc->min;
+                        if (hm >= 23u * 60u || hm < 6u * 60u + 30u) hw_brt = APP_AUTO_BRT_NIGHT;
+                        else if (hm < 9u * 60u)                      hw_brt = APP_AUTO_BRT_DAWN;
+                        else if (hm < 19u * 60u + 30u)               hw_brt = APP_AUTO_BRT_DAY;
+                        else                                         hw_brt = APP_AUTO_BRT_EVENING;
+                    }
                     printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u BRT=%u(HW=%u) AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) WD=%u\n",
                            rtc->year, rtc->month, rtc->date, rtc->hour, rtc->min, rtc->sec,
                            neg ? "-" : "", aq / 4, ((aq % 4) * 25 + 5) / 10,
-                           stable_usb ? 1u : 0u, g_shared.sqw_locked ? 1u : 0u,
-                           cfg->brightness, hw_brt,
-                           cfg->al1_en, cfg->al1_hour, cfg->al1_min,
-                           cfg->al2_en, cfg->al2_hour, cfg->al2_min,
+                           stable_usb ? 1u : 0u, sqw_lck ? 1u : 0u,
+                           cfg_snap.brightness, hw_brt,
+                           cfg_snap.al1_en, cfg_snap.al1_hour, cfg_snap.al1_min,
+                           cfg_snap.al2_en, cfg_snap.al2_hour, cfg_snap.al2_min,
                            watchdog_caused_reboot() ? 1u : 0u);
                 } else if (strncmp(line, "AL ", 3) == 0) {
                     int id = 0, hh = 0, mm = 0, en = 1;
@@ -287,17 +305,17 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                         hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && (en == 0 || en == 1)) {
                         uint32_t irq = spin_lock_blocking(g_lock);
                         if (id == 1) {
-                            cfg->al1_en = (uint8_t)en;
-                            cfg->al1_hour = (uint8_t)hh;
-                            cfg->al1_min = (uint8_t)mm;
-                            cfg->al1_mode = 0; // DAILY
+                            g_shared.snap.settings.al1_en = (uint8_t)en;
+                            g_shared.snap.settings.al1_hour = (uint8_t)hh;
+                            g_shared.snap.settings.al1_min = (uint8_t)mm;
+                            g_shared.snap.settings.al1_mode = 0; // DAILY
                         } else {
-                            cfg->al2_en = (uint8_t)en;
-                            cfg->al2_hour = (uint8_t)hh;
-                            cfg->al2_min = (uint8_t)mm;
-                            cfg->al2_mode = 0; // DAILY
+                            g_shared.snap.settings.al2_en = (uint8_t)en;
+                            g_shared.snap.settings.al2_hour = (uint8_t)hh;
+                            g_shared.snap.settings.al2_min = (uint8_t)mm;
+                            g_shared.snap.settings.al2_mode = 0; // DAILY
                         }
-                        clock_settings_t copy = *cfg;
+                        clock_settings_t copy = g_shared.snap.settings;
                         spin_unlock(g_lock, irq);
                         bool ok = settings_save_eeprom(&copy);
                         if (!stable_usb) sync_ds3231_irq_mode(false, &copy, false, 0, 0);
@@ -311,17 +329,17 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                                    &cpu, &rp, &rum, &rtm, &dp, &dug, &dtg, &dn, &up, &gpu);
                     if (n == 9 || n == 10) {
                         uint32_t irq = spin_lock_blocking(g_lock);
-                        g_shared.sys.cpu_pct       = (cpu > 100u) ? 100u : (uint8_t)cpu;
-                        g_shared.sys.gpu_pct       = (n == 10) ? ((gpu > 100u) ? 100u : (uint8_t)gpu) : 0u;
-                        g_shared.sys.ram_pct       = (rp  > 100u) ? 100u : (uint8_t)rp;
-                        g_shared.sys.ram_used_mb   = (uint32_t)rum;
-                        g_shared.sys.ram_total_mb  = (uint32_t)rtm;
-                        g_shared.sys.disk_pct      = (dp  > 100u) ? 100u : (uint8_t)dp;
-                        g_shared.sys.disk_used_gb  = (uint32_t)dug;
-                        g_shared.sys.disk_total_gb = (uint32_t)dtg;
-                        g_shared.sys.down_kbps     = (uint32_t)dn;
-                        g_shared.sys.up_kbps       = (uint32_t)up;
-                        g_shared.sys.last_ms       = to_ms_since_boot(get_absolute_time());
+                        g_shared.snap.sys.cpu_pct       = (cpu > 100u) ? 100u : (uint8_t)cpu;
+                        g_shared.snap.sys.gpu_pct       = (n == 10) ? ((gpu > 100u) ? 100u : (uint8_t)gpu) : 0u;
+                        g_shared.snap.sys.ram_pct       = (rp  > 100u) ? 100u : (uint8_t)rp;
+                        g_shared.snap.sys.ram_used_mb   = (uint32_t)rum;
+                        g_shared.snap.sys.ram_total_mb  = (uint32_t)rtm;
+                        g_shared.snap.sys.disk_pct      = (dp  > 100u) ? 100u : (uint8_t)dp;
+                        g_shared.snap.sys.disk_used_gb  = (uint32_t)dug;
+                        g_shared.snap.sys.disk_total_gb = (uint32_t)dtg;
+                        g_shared.snap.sys.down_kbps     = (uint32_t)dn;
+                        g_shared.snap.sys.up_kbps       = (uint32_t)up;
+                        g_shared.snap.sys.last_ms       = to_ms_since_boot(get_absolute_time());
                         spin_unlock(g_lock, irq);
                         printf("OK SYS\n");
                     } else {
@@ -329,7 +347,7 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                     }
                 } else if (strcmp(line, "TEST") == 0) {
                     uint32_t irq = spin_lock_blocking(g_lock);
-                    g_shared.boot_eng_mode = true;
+                    g_shared.snap.boot_eng_mode = true;
                     spin_unlock(g_lock, irq);
                     printf("OK TEST\n");
                 } else if (strcmp(line, "EVENT LIST") == 0) {
@@ -391,52 +409,56 @@ int main(void) {
     stdio_init_all();
 
     rtc_i2c_init();
+    // Pin clk_peri to 48 MHz PLL_USB so SPI0 stays at steady 8.0 MHz across 48<->125 MHz sysclk switches
+    clock_configure_undivided(clk_peri, 0,
+                              CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB,
+                              USB_CLK_HZ);
 
     // 2. Boot POST & initial state
-    g_shared.usb_present   = power_mgr_usb_present();
-    g_shared.boot_eng_mode = power_mgr_diag_strap_active();
-    g_shared.adc_key1_raw  = 4095u;
-    g_shared.adc_key2_raw  = 4095u;
-    (void)settings_load_eeprom(&g_shared.settings);
-    (void)settings_load_ext(&g_shared.ext);
-    (void)settings_load_scores(&g_shared.scores);
+    g_shared.snap.usb_present   = power_mgr_usb_present();
+    g_shared.snap.boot_eng_mode = power_mgr_diag_strap_active();
+    g_shared.snap.adc_key1_raw  = 4095u;
+    g_shared.snap.adc_key2_raw  = 4095u;
+    (void)settings_load_eeprom(&g_shared.snap.settings);
+    (void)settings_load_ext(&g_shared.snap.ext);
+    (void)settings_load_scores(&g_shared.snap.scores);
     telemetry_store_t tel = {0};
     (void)telemetry_load(&tel);
-    g_shared.last_outage_min = tel.last_outage_min;
-    g_shared.cum_bat_min     = tel.cum_bat_min;
+    g_shared.snap.last_outage_min = tel.last_outage_min;
+    g_shared.snap.cum_bat_min     = tel.cum_bat_min;
 
     ds3231_state_t rtc = {0};
     if (!ds3231_read_state(&rtc)) {
         rtc_i2c_recover();
         (void)ds3231_read_state(&rtc);
     }
-    g_shared.sec       = rtc.sec;
-    g_shared.min       = rtc.min;
-    g_shared.hour      = rtc.hour;
-    g_shared.day       = rtc.day;
-    g_shared.date      = rtc.date;
-    g_shared.month     = rtc.month;
-    g_shared.year      = rtc.year;
-    int16_t init_cal_q2 = (int16_t)(rtc.temp_c_q2 + (int16_t)g_shared.ext.temp_offset_q2);
-    g_shared.temp_c_q2  = init_cal_q2;
-    g_shared.temp_hi_q2 = init_cal_q2;
-    g_shared.temp_lo_q2 = init_cal_q2;
-    g_shared.temp_trend = 0;
-    g_shared.rtc_osf   = rtc.osf;
-    g_shared.rtc_ok    = (rtc.month >= 1 && rtc.month <= 12);
+    g_shared.snap.sec       = rtc.sec;
+    g_shared.snap.min       = rtc.min;
+    g_shared.snap.hour      = rtc.hour;
+    g_shared.snap.day       = rtc.day;
+    g_shared.snap.date      = rtc.date;
+    g_shared.snap.month     = rtc.month;
+    g_shared.snap.year      = rtc.year;
+    int16_t init_cal_q2 = (int16_t)(rtc.temp_c_q2 + (int16_t)g_shared.snap.ext.temp_offset_q2);
+    g_shared.snap.temp_c_q2  = init_cal_q2;
+    g_shared.snap.temp_hi_q2 = init_cal_q2;
+    g_shared.snap.temp_lo_q2 = init_cal_q2;
+    g_shared.snap.temp_trend = 0;
+    g_shared.snap.rtc_osf   = rtc.osf;
+    g_shared.snap.rtc_ok    = (rtc.month >= 1 && rtc.month <= 12);
 
     printf("[POST] WD=%u | RTC=%u OSF=%u | USB=%u | ENG=%u\n",
            watchdog_caused_reboot() ? 1u : 0u,
-           g_shared.rtc_ok ? 1u : 0u,
-           g_shared.rtc_osf ? 1u : 0u,
-           g_shared.usb_present ? 1u : 0u,
-           g_shared.boot_eng_mode ? 1u : 0u);
+           g_shared.snap.rtc_ok ? 1u : 0u,
+           g_shared.snap.rtc_osf ? 1u : 0u,
+           g_shared.snap.usb_present ? 1u : 0u,
+           g_shared.snap.boot_eng_mode ? 1u : 0u);
 
     // 3. Register GP23 falling-edge IRQ (1 Hz SQW on USB / hardware alarm INT on battery)
-    sync_ds3231_irq_mode(g_shared.usb_present, &g_shared.settings, false, 0, 0);
+    sync_ds3231_irq_mode(g_shared.snap.usb_present, &g_shared.snap.settings, false, 0, 0);
     gpio_set_irq_enabled_with_callback(PIN_RTC_SQW_INT, GPIO_IRQ_EDGE_FALL, true, &gp23_irq_cb);
 
-    // 4. Launch Core 1 (UI + SPI0 + ADC keypad)
+    // 4. Launch Core 1 (UI + SPI0)
     int lock_num = spin_lock_claim_unused(true);
     g_lock = spin_lock_init((uint)lock_num);
     multicore_launch_core1(core1_entry);
@@ -449,8 +471,10 @@ int main(void) {
     uint32_t next_rtc_ms = 0;
     uint32_t next_keepalive_ms = 0;
     uint32_t gp7_off_ms = 0;
+    bool gp7_active = false;
+    bool keepalive_armed = false;
 
-    bool stable_usb = g_shared.usb_present;
+    bool stable_usb = g_shared.snap.usb_present;
     bool cand_usb = stable_usb;
     uint8_t usb_cnt = 0;
     uint8_t i2c_err_cnt = 0;
@@ -462,17 +486,27 @@ int main(void) {
     uint8_t snooze_alarm_id = 0;
     uint32_t alarm_start_ms = 0;
     uint32_t next_gentle_ms = 0;
+    bool on_outage = false;
     uint32_t outage_start_ms = 0;
+    uint16_t outage_committed_min = 0;
     uint32_t next_tel_commit_ms = 0;
     uint32_t usb_resume_ms = to_ms_since_boot(get_absolute_time());
     uint8_t  last_temp_day = rtc.date;
 
-    // M1.1: Arm IP5306 keep-alive immediately if booting or WD-resetting on battery
+    // M1.1: Arm IP5306 keep-alive, 48 MHz clock, and outage telemetry if booting on battery
     uint32_t boot_ms = to_ms_since_boot(get_absolute_time());
     if (!stable_usb) {
+        (void)set_sys_clock_khz(48000, false);
+        (void)i2c_set_baudrate(RTC_I2C_PORT, RTC_I2C_BAUD_HZ);
+        on_outage = true;
+        outage_start_ms = boot_ms;
+        outage_committed_min = 0;
+        next_tel_commit_ms = boot_ms + (30u * 60000u);
         gpio_put(PIN_IP5306_KEY, 1);
         gp7_off_ms = boot_ms + IP5306_KEY_PULSE_MS;
+        gp7_active = true;
         next_keepalive_ms = boot_ms + IP5306_KEEPALIVE_MS;
+        keepalive_armed = true;
     }
 
     while (true) {
@@ -486,7 +520,7 @@ int main(void) {
         if (req_yield) {
             gpio_put(PIN_IP5306_KEY, 0);
             cue_cancel();
-            gp7_off_ms = 0;
+            gp7_active = false;
             irq = spin_lock_blocking(g_lock);
             g_shared.core0_bus_yielded = true;
             spin_unlock(g_lock, irq);
@@ -500,17 +534,17 @@ int main(void) {
         }
 
         // Non-blocking pulse off timer (GP7)
-        if (gp7_off_ms != 0 && (int32_t)(now_ms - gp7_off_ms) >= 0) {
+        if (gp7_active && (int32_t)(now_ms - gp7_off_ms) >= 0) {
             gpio_put(PIN_IP5306_KEY, 0);
-            gp7_off_ms = 0;
+            gp7_active = false;
         }
 
         // Core 0 owns ADC0/ADC2 keypad sampling (publish raw values to Core 1)
         uint16_t k1_raw = keypad_adc_read_raw(KEY1_ADC_CH);
         uint16_t k2_raw = keypad_adc_read_raw(KEY2_ADC_CH);
         irq = spin_lock_blocking(g_lock);
-        g_shared.adc_key1_raw = k1_raw;
-        g_shared.adc_key2_raw = k2_raw;
+        g_shared.snap.adc_key1_raw = k1_raw;
+        g_shared.snap.adc_key2_raw = k2_raw;
         spin_unlock(g_lock, irq);
 
         // Debounce GP22 USB 5V sense (~30 ms)
@@ -520,36 +554,44 @@ int main(void) {
                 stable_usb = cur_usb;
                 usb_cnt = 0;
                 irq = spin_lock_blocking(g_lock);
-                g_shared.usb_present = stable_usb;
+                g_shared.snap.usb_present = stable_usb;
+                clock_settings_t cfg_copy = g_shared.snap.settings;
                 spin_unlock(g_lock, irq);
 
                 if (!stable_usb) {
                     (void)set_sys_clock_khz(48000, false); // Lower sysclk on battery backup
                     (void)i2c_set_baudrate(RTC_I2C_PORT, RTC_I2C_BAUD_HZ);
+                    on_outage = true;
                     outage_start_ms = now_ms;
+                    outage_committed_min = 0;
                     next_tel_commit_ms = now_ms + (30u * 60000u);
                     gpio_put(PIN_IP5306_KEY, 1);
                     gp7_off_ms = now_ms + IP5306_KEY_PULSE_MS;
+                    gp7_active = true;
                     next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
+                    keepalive_armed = true;
                 } else {
                     (void)set_sys_clock_khz(125000, false); // Restore full 125 MHz on USB
                     (void)i2c_set_baudrate(RTC_I2C_PORT, RTC_I2C_BAUD_HZ);
-                    if (outage_start_ms != 0) {
+                    if (on_outage) {
                         uint16_t mins = (uint16_t)((now_ms - outage_start_ms) / 60000u);
-                        tel.last_outage_min = mins;
-                        tel.cum_bat_min = (uint16_t)(tel.cum_bat_min + mins);
+                        uint16_t delta = (mins > outage_committed_min) ? (uint16_t)(mins - outage_committed_min) : 0u;
+                        if (mins > 0 || tel.last_outage_min == 0) {
+                            tel.last_outage_min = mins;
+                        }
+                        tel.cum_bat_min = (uint16_t)(tel.cum_bat_min + delta);
                         (void)telemetry_save(&tel);
                         irq = spin_lock_blocking(g_lock);
-                        g_shared.last_outage_min = tel.last_outage_min;
-                        g_shared.cum_bat_min     = tel.cum_bat_min;
+                        g_shared.snap.last_outage_min = tel.last_outage_min;
+                        g_shared.snap.cum_bat_min     = tel.cum_bat_min;
                         spin_unlock(g_lock, irq);
-                        outage_start_ms = 0;
+                        on_outage = false;
                     }
                     usb_resume_ms = now_ms;
-                    next_keepalive_ms = 0;
+                    keepalive_armed = false;
                     next_rtc_ms = now_ms;
                 }
-                sync_ds3231_irq_mode(stable_usb, &g_shared.settings,
+                sync_ds3231_irq_mode(stable_usb, &cfg_copy,
                                      snooze_active, snooze_h, snooze_m);
             } else if (cur_usb != cand_usb) {
                 cand_usb = cur_usb;
@@ -560,19 +602,27 @@ int main(void) {
         }
 
         // Periodic IP5306 keep-alive ONLY when USB is absent
-        if (!stable_usb && next_keepalive_ms != 0 &&
+        if (!stable_usb && keepalive_armed &&
             (int32_t)(now_ms - next_keepalive_ms) >= 0) {
             gpio_put(PIN_IP5306_KEY, 1);
             gp7_off_ms = now_ms + IP5306_KEY_PULSE_MS;
+            gp7_active = true;
             next_keepalive_ms = now_ms + IP5306_KEEPALIVE_MS;
         }
 
         // Wear-safe telemetry commit every 30 min during extended blackouts
-        if (!stable_usb && outage_start_ms != 0 && (int32_t)(now_ms - next_tel_commit_ms) >= 0) {
+        if (!stable_usb && on_outage && (int32_t)(now_ms - next_tel_commit_ms) >= 0) {
             next_tel_commit_ms = now_ms + (30u * 60000u);
             uint16_t mins = (uint16_t)((now_ms - outage_start_ms) / 60000u);
+            uint16_t delta = (mins > outage_committed_min) ? (uint16_t)(mins - outage_committed_min) : 0u;
             tel.last_outage_min = mins;
+            tel.cum_bat_min = (uint16_t)(tel.cum_bat_min + delta);
+            outage_committed_min = mins;
             (void)telemetry_save(&tel);
+            irq = spin_lock_blocking(g_lock);
+            g_shared.snap.last_outage_min = tel.last_outage_min;
+            g_shared.snap.cum_bat_min     = tel.cum_bat_min;
+            spin_unlock(g_lock, irq);
         }
 
         // Reset cumulative battery runtime after 6 continuous hours on USB
@@ -581,7 +631,7 @@ int main(void) {
             tel.cum_bat_min = 0;
             (void)telemetry_save(&tel);
             irq = spin_lock_blocking(g_lock);
-            g_shared.cum_bat_min = 0;
+            g_shared.snap.cum_bat_min = 0;
             spin_unlock(g_lock, irq);
         }
 
@@ -589,8 +639,11 @@ int main(void) {
         // - USB: read immediately on GP23 1 Hz SQW edge (1.5 s fallback to 200 ms poll)
         // - Battery: IRQ-driven alarm wake + 5 s sync (no 200 ms I2C polling)
         uint32_t cur_edges = g_gp23_edges;
+        uint32_t edge_ms = g_gp23_edge_ms;
+        int32_t edge_age = (int32_t)(now_ms - edge_ms);
+        if (edge_age < 0) edge_age = 0;
         bool edge_fired = (cur_edges != last_edges);
-        bool sqw_alive = stable_usb && ((uint32_t)(now_ms - g_gp23_edge_ms) <= 1500u);
+        bool sqw_alive = stable_usb && ((uint32_t)edge_age <= 1500u);
         bool should_read_rtc = edge_fired || (int32_t)(now_ms - next_rtc_ms) >= 0;
 
         if (should_read_rtc) {
@@ -608,95 +661,92 @@ int main(void) {
                 clock_settings_t once_cfg;
 
                 irq = spin_lock_blocking(g_lock);
-                g_shared.sec         = rtc.sec;
-                g_shared.min         = rtc.min;
-                g_shared.hour        = rtc.hour;
-                g_shared.day         = rtc.day;
-                g_shared.date        = rtc.date;
-                g_shared.month       = rtc.month;
-                g_shared.year        = rtc.year;
-                int16_t cal_q2 = (int16_t)(rtc.temp_c_q2 + (int16_t)g_shared.ext.temp_offset_q2);
-                g_shared.temp_c_q2   = cal_q2;
+                g_shared.snap.sec         = rtc.sec;
+                g_shared.snap.min         = rtc.min;
+                g_shared.snap.hour        = rtc.hour;
+                g_shared.snap.day         = rtc.day;
+                g_shared.snap.date        = rtc.date;
+                g_shared.snap.month       = rtc.month;
+                g_shared.snap.year        = rtc.year;
+                int16_t cal_q2 = (int16_t)(rtc.temp_c_q2 + (int16_t)g_shared.snap.ext.temp_offset_q2);
+                g_shared.snap.temp_c_q2   = cal_q2;
                 if (rtc.date != last_temp_day) {
                     last_temp_day = rtc.date;
-                    g_shared.temp_hi_q2 = cal_q2;
-                    g_shared.temp_lo_q2 = cal_q2;
+                    g_shared.snap.temp_hi_q2 = cal_q2;
+                    g_shared.snap.temp_lo_q2 = cal_q2;
                 } else {
-                    if (cal_q2 > g_shared.temp_hi_q2) g_shared.temp_hi_q2 = cal_q2;
-                    if (cal_q2 < g_shared.temp_lo_q2) g_shared.temp_lo_q2 = cal_q2;
+                    if (cal_q2 > g_shared.snap.temp_hi_q2) g_shared.snap.temp_hi_q2 = cal_q2;
+                    if (cal_q2 < g_shared.snap.temp_lo_q2) g_shared.snap.temp_lo_q2 = cal_q2;
                 }
-                g_shared.rtc_osf     = rtc.osf;
-                g_shared.rtc_ok      = true;
-                g_shared.sqw_edge_ms = g_gp23_edge_ms;
-                g_shared.sqw_locked  = sqw_alive;
+                g_shared.snap.rtc_osf     = rtc.osf;
+                g_shared.snap.rtc_ok      = true;
+                g_shared.snap.sqw_edge_ms = edge_ms;
+                g_shared.snap.sqw_locked  = sqw_alive;
 
                 // Update snooze remaining minutes
                 if (snooze_active) {
                     int32_t cur_m = (int32_t)rtc.hour * 60 + rtc.min;
                     int32_t snz_m = (int32_t)snooze_h * 60 + snooze_m;
                     int32_t diff  = (snz_m - cur_m + 1440) % 1440;
-                    g_shared.snooze_rem_min = (uint8_t)((diff > 60) ? 0 : diff);
+                    g_shared.snap.snooze_rem_min = (uint8_t)((diff > 60) ? 0 : diff);
                 } else {
-                    g_shared.snooze_rem_min = 0;
+                    g_shared.snap.snooze_rem_min = 0;
                 }
 
                 // Check Alarms & Snooze on minute boundary
                 if (rtc.min != last_trig_min) {
                     last_trig_min = rtc.min;
-                    if (g_shared.settings.al1_en &&
-                        rtc.hour == g_shared.settings.al1_hour &&
-                        rtc.min == g_shared.settings.al1_min &&
-                        alarm_day_matches(g_shared.settings.al1_mode, rtc.day)) {
-                        g_shared.alarm_ringing = 1;
+                    bool al1_hit = g_shared.snap.settings.al1_en &&
+                                   rtc.hour == g_shared.snap.settings.al1_hour &&
+                                   rtc.min == g_shared.snap.settings.al1_min &&
+                                   alarm_day_matches(g_shared.snap.settings.al1_mode, rtc.day);
+                    bool al2_hit = g_shared.snap.settings.al2_en &&
+                                   rtc.hour == g_shared.snap.settings.al2_hour &&
+                                   rtc.min == g_shared.snap.settings.al2_min &&
+                                   alarm_day_matches(g_shared.snap.settings.al2_mode, rtc.day);
+
+                    if (al1_hit && g_shared.snap.settings.al1_mode == 3) {
+                        g_shared.snap.settings.al1_en = 0;
+                        once_cfg = g_shared.snap.settings;
+                        save_once_disable = true;
+                    }
+                    if (al2_hit && g_shared.snap.settings.al2_mode == 3) {
+                        g_shared.snap.settings.al2_en = 0;
+                        once_cfg = g_shared.snap.settings;
+                        save_once_disable = true;
+                    }
+
+                    if (al1_hit || al2_hit) {
+                        g_shared.snap.alarm_ringing = al1_hit ? 1u : 2u;
                         alarm_start_ms = now_ms;
                         snooze_active = false;
                         snooze_alarm_id = 0;
-                        g_shared.snooze_alarm_id = 0;
-                        g_shared.snooze_rem_min = 0;
-                        if (g_shared.settings.al1_mode == 3) {
-                            g_shared.settings.al1_en = 0;
-                            once_cfg = g_shared.settings;
-                            save_once_disable = true;
-                        }
-                    } else if (g_shared.settings.al2_en &&
-                               rtc.hour == g_shared.settings.al2_hour &&
-                               rtc.min == g_shared.settings.al2_min &&
-                               alarm_day_matches(g_shared.settings.al2_mode, rtc.day)) {
-                        g_shared.alarm_ringing = 2;
-                        alarm_start_ms = now_ms;
-                        snooze_active = false;
-                        snooze_alarm_id = 0;
-                        g_shared.snooze_alarm_id = 0;
-                        g_shared.snooze_rem_min = 0;
-                        if (g_shared.settings.al2_mode == 3) {
-                            g_shared.settings.al2_en = 0;
-                            once_cfg = g_shared.settings;
-                            save_once_disable = true;
-                        }
+                        g_shared.snap.snooze_alarm_id = 0;
+                        g_shared.snap.snooze_rem_min = 0;
                     } else if (snooze_active &&
                                rtc.hour == snooze_h && rtc.min == snooze_m) {
-                        g_shared.alarm_ringing = snooze_alarm_id ? snooze_alarm_id : 1u;
+                        g_shared.snap.alarm_ringing = snooze_alarm_id ? snooze_alarm_id : 1u;
                         alarm_start_ms = now_ms;
                         snooze_active = false;
                         snooze_alarm_id = 0;
-                        g_shared.snooze_alarm_id = 0;
-                        g_shared.snooze_rem_min = 0;
-                    } else if (g_shared.alarm_ringing == 0 &&
-                               g_shared.ext.al3_en &&
-                               rtc.hour == g_shared.ext.al3_hour &&
-                               rtc.min == g_shared.ext.al3_min &&
-                               al3_day_matches(&g_shared.ext, rtc.year, rtc.month, rtc.date)) {
-                        g_shared.alarm_ringing = 3;
+                        g_shared.snap.snooze_alarm_id = 0;
+                        g_shared.snap.snooze_rem_min = 0;
+                    } else if (g_shared.snap.alarm_ringing == 0 &&
+                               g_shared.snap.ext.al3_en &&
+                               rtc.hour == g_shared.snap.ext.al3_hour &&
+                               rtc.min == g_shared.snap.ext.al3_min &&
+                               al3_day_matches(&g_shared.snap.ext, rtc.year, rtc.month, rtc.date)) {
+                        g_shared.snap.alarm_ringing = 3;
                         alarm_start_ms = now_ms;
                         next_gentle_ms = now_ms;
                     }
                 }
 
                 // Daytime hourly chime (twin-pip)
-                if (g_shared.settings.chime_en && stable_usb &&
+                if (g_shared.snap.settings.chime_en && stable_usb &&
                     rtc.min == 0 && rtc.sec < 2 && rtc.hour != last_chime_hr &&
                     rtc.hour >= APP_CHIME_START_HOUR && rtc.hour <= APP_CHIME_END_HOUR &&
-                    g_shared.alarm_ringing == 0) {
+                    g_shared.snap.alarm_ringing == 0) {
                     last_chime_hr = rtc.hour;
                     g_shared.pending_cue = AUDIO_CUE_CHIME;
                 }
@@ -732,17 +782,21 @@ int main(void) {
             switch (msg.cmd) {
                 case CORE_CMD_SET_TIME:
                     (void)ds3231_set_time(msg.p1, msg.p2, 0);
+                    tel.last_sync_epoch_s = 0;
+                    (void)telemetry_save(&tel);
                     next_rtc_ms = now_ms;
                     break;
                 case CORE_CMD_SET_DATE: {
                     uint8_t dow = calc_dow_ds3231((uint16_t)(2000u + msg.p1), msg.p2, msg.p3);
                     (void)ds3231_set_date(msg.p1, msg.p2, msg.p3, dow);
+                    tel.last_sync_epoch_s = 0;
+                    (void)telemetry_save(&tel);
                     next_rtc_ms = now_ms;
                     break;
                 }
                 case CORE_CMD_SAVE_SETTINGS:
                     irq = spin_lock_blocking(g_lock);
-                    g_shared.settings = msg.settings;
+                    g_shared.snap.settings = msg.settings;
                     spin_unlock(g_lock, irq);
                     (void)settings_save_eeprom(&msg.settings);
                     if (!stable_usb) {
@@ -751,13 +805,13 @@ int main(void) {
                     break;
                 case CORE_CMD_SAVE_EXT:
                     irq = spin_lock_blocking(g_lock);
-                    g_shared.ext = msg.ext;
+                    g_shared.snap.ext = msg.ext;
                     spin_unlock(g_lock, irq);
                     (void)settings_save_ext(&msg.ext);
                     break;
                 case CORE_CMD_SAVE_SCORES:
                     irq = spin_lock_blocking(g_lock);
-                    g_shared.scores = msg.scores;
+                    g_shared.snap.scores = msg.scores;
                     spin_unlock(g_lock, irq);
                     (void)settings_save_scores(&msg.scores);
                     break;
@@ -769,9 +823,9 @@ int main(void) {
                     settings_load_ext_defaults(&def_ext);
 
                     irq = spin_lock_blocking(g_lock);
-                    clock_settings_t cur_cfg = g_shared.settings;
-                    ext_settings_t   cur_ext = g_shared.ext;
-                    game_scores_t    cur_sc  = g_shared.scores;
+                    clock_settings_t cur_cfg = g_shared.snap.settings;
+                    ext_settings_t   cur_ext = g_shared.snap.ext;
+                    game_scores_t    cur_sc  = g_shared.snap.scores;
                     spin_unlock(g_lock, irq);
 
                     bool save_cfg = false, save_ext = false, save_sc = false;
@@ -807,8 +861,8 @@ int main(void) {
                         tel.cum_bat_min     = 0;
                         (void)telemetry_save(&tel);
                         irq = spin_lock_blocking(g_lock);
-                        g_shared.last_outage_min = 0;
-                        g_shared.cum_bat_min     = 0;
+                        g_shared.snap.last_outage_min = 0;
+                        g_shared.snap.cum_bat_min     = 0;
                         spin_unlock(g_lock, irq);
                     }
                     if (mask & RESET_MASK_EVENTS) {
@@ -818,52 +872,56 @@ int main(void) {
                     }
                     if (save_cfg) {
                         irq = spin_lock_blocking(g_lock);
-                        g_shared.settings = cur_cfg;
+                        g_shared.snap.settings = cur_cfg;
                         spin_unlock(g_lock, irq);
                         (void)settings_save_eeprom(&cur_cfg);
                         if (!stable_usb) sync_ds3231_irq_mode(false, &cur_cfg, false, 0, 0);
                     }
                     if (save_ext) {
                         irq = spin_lock_blocking(g_lock);
-                        g_shared.ext = cur_ext;
+                        g_shared.snap.ext = cur_ext;
                         spin_unlock(g_lock, irq);
                         (void)settings_save_ext(&cur_ext);
                     }
                     if (save_sc) {
                         irq = spin_lock_blocking(g_lock);
-                        g_shared.scores = cur_sc;
+                        g_shared.snap.scores = cur_sc;
                         spin_unlock(g_lock, irq);
                         (void)settings_save_scores(&cur_sc);
                     }
                     break;
                 }
-                case CORE_CMD_STOP_ALARM:
+                case CORE_CMD_STOP_ALARM: {
                     irq = spin_lock_blocking(g_lock);
-                    g_shared.alarm_ringing = 0;
-                    g_shared.snooze_alarm_id = 0;
-                    g_shared.snooze_rem_min = 0;
+                    g_shared.snap.alarm_ringing = 0;
+                    g_shared.snap.snooze_alarm_id = 0;
+                    g_shared.snap.snooze_rem_min = 0;
+                    clock_settings_t cfg_copy = g_shared.snap.settings;
                     spin_unlock(g_lock, irq);
                     snooze_active = false;
                     snooze_alarm_id = 0;
                     cue_cancel();
                     if (!stable_usb) {
-                        sync_ds3231_irq_mode(false, &g_shared.settings, false, 0, 0);
+                        sync_ds3231_irq_mode(false, &cfg_copy, false, 0, 0);
                     }
                     break;
-                case CORE_CMD_SNOOZE_ALARM:
+                }
+                case CORE_CMD_SNOOZE_ALARM: {
                     irq = spin_lock_blocking(g_lock);
-                    snooze_alarm_id = g_shared.alarm_ringing ? g_shared.alarm_ringing : 1u;
-                    g_shared.alarm_ringing = 0;
-                    g_shared.snooze_alarm_id = snooze_alarm_id;
-                    g_shared.snooze_rem_min = SNOOZE_MIN;
-                    add_minutes(g_shared.hour, g_shared.min, SNOOZE_MIN, &snooze_h, &snooze_m);
+                    snooze_alarm_id = g_shared.snap.alarm_ringing ? g_shared.snap.alarm_ringing : 1u;
+                    g_shared.snap.alarm_ringing = 0;
+                    g_shared.snap.snooze_alarm_id = snooze_alarm_id;
+                    g_shared.snap.snooze_rem_min = SNOOZE_MIN;
+                    add_minutes(g_shared.snap.hour, g_shared.snap.min, SNOOZE_MIN, &snooze_h, &snooze_m);
+                    clock_settings_t cfg_copy = g_shared.snap.settings;
                     spin_unlock(g_lock, irq);
                     snooze_active = true;
                     cue_cancel();
                     if (!stable_usb) {
-                        sync_ds3231_irq_mode(false, &g_shared.settings, true, snooze_h, snooze_m);
+                        sync_ds3231_irq_mode(false, &cfg_copy, true, snooze_h, snooze_m);
                     }
                     break;
+                }
                 default:
                     break;
             }
@@ -874,7 +932,9 @@ int main(void) {
         audio_cue_t cue = g_shared.pending_cue;
         g_shared.pending_cue = AUDIO_CUE_NONE;
         uint32_t c1_hb = g_shared.core1_heartbeat;
-        uint8_t al_ring = g_shared.alarm_ringing;
+        uint8_t al_ring = g_shared.snap.alarm_ringing;
+        uint8_t al3_gentle = g_shared.snap.ext.al3_gentle;
+        clock_settings_t cfg_copy = g_shared.snap.settings;
         spin_unlock(g_lock, irq);
 
         if (cue != AUDIO_CUE_NONE && al_ring == 0) {
@@ -885,12 +945,15 @@ int main(void) {
         // Or gentle Alarm 3 reminder (soft double-pip every 30 s, 5-min max)
         if (al_ring != 0) {
             uint32_t elapsed = (uint32_t)(now_ms - alarm_start_ms);
-            if (al_ring == 3 && g_shared.ext.al3_gentle) {
+            if (al_ring == 3 && al3_gentle) {
                 if (elapsed >= 300000u) {
                     irq = spin_lock_blocking(g_lock);
-                    g_shared.alarm_ringing = 0;
+                    g_shared.snap.alarm_ringing = 0;
                     spin_unlock(g_lock, irq);
                     cue_cancel();
+                    if (!stable_usb) {
+                        sync_ds3231_irq_mode(false, &cfg_copy, false, 0, 0);
+                    }
                 } else if ((int32_t)(now_ms - next_gentle_ms) >= 0) {
                     next_gentle_ms = now_ms + 30000u;
                     cue_start(AUDIO_CUE_CONFIRM);
@@ -899,9 +962,12 @@ int main(void) {
                 if (g_cue_tid >= 0) cue_cancel();
                 if (elapsed >= ALARM_MAX_DUR_MS) {
                     irq = spin_lock_blocking(g_lock);
-                    g_shared.alarm_ringing = 0;
+                    g_shared.snap.alarm_ringing = 0;
                     spin_unlock(g_lock, irq);
                     gpio_put(PIN_BUZZER, 0);
+                    if (!stable_usb) {
+                        sync_ds3231_irq_mode(false, &cfg_copy, false, 0, 0);
+                    }
                 } else {
                     bool buzz_on = false;
                     if (elapsed < APP_ALARM_STAGE1_END_MS) {
@@ -927,7 +993,7 @@ int main(void) {
         }
 
         // Poll non-blocking USB CDC CLI
-        poll_usb_cli(stable_usb, &rtc, &g_shared.settings, &tel);
+        poll_usb_cli(stable_usb, &rtc, &tel);
 
         sleep_ms(stable_usb ? 10 : 20);
     }

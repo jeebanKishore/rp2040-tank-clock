@@ -48,6 +48,10 @@ target_include_directories(tank_clock PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/include
 )
 
+target_compile_definitions(tank_clock PRIVATE
+    PICO_CORE1_STACK_SIZE=0x1000
+)
+
 target_compile_options(tank_clock PRIVATE
     -Wall
     -Wextra

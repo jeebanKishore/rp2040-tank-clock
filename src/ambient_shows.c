@@ -33,6 +33,7 @@ static void fb_set(uint8_t fb[MAX7219_NUM_MODULES][8], int x, int y) {
 }
 
 static uint32_t s_next_ms = 0;
+static bool     s_started = false;
 static uint16_t s_tick = 0;
 #define STAR_N 18
 static uint8_t star_x[STAR_N], star_y[STAR_N], star_ph[STAR_N];
@@ -219,6 +220,7 @@ static void seed_life(void) {
 void ambient_shows_start(show_id_t id, uint32_t seed) {
     s_rng = seed ? seed : 0xCAFEBABEu;
     s_next_ms = 0;
+    s_started = false;
     s_tick = 0;
 
     switch (id) {
@@ -358,6 +360,11 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
     if (id >= SHOW_AI_SNAKE && id <= SHOW_AI_DINO) {
         mini_games_ai_step(now_ms);
         return;
+    }
+    if (!s_started) {
+        s_started = true;
+        s_next_ms = now_ms;
+        sb_flash_ms = now_ms;
     }
     if ((int32_t)(now_ms - s_next_ms) < 0) return;
 

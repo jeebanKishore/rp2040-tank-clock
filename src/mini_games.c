@@ -33,8 +33,11 @@ static void fb_set(uint8_t fb[MAX7219_NUM_MODULES][8], int x, int y) {
 
 static game_id_t g_game = GAME_SNAKE;
 static bool g_game_over = false;
+static bool g_tick_init = false;
 static uint16_t g_score = 0;
 static uint32_t g_next_tick_ms = 0;
+static uint32_t g_ai_p_ms = 0;
+static uint32_t g_ai_s_ms = 0;
 
 // Snake state
 static int8_t sn_x[SNAKE_MAX], sn_y[SNAKE_MAX];
@@ -126,6 +129,7 @@ void mini_games_start(game_id_t id, uint32_t seed) {
     g_game = id;
     g_rng = seed ? seed : 0xA5A55A5Au;
     g_game_over = false;
+    g_tick_init = false;
     g_score = 0;
     g_next_tick_ms = 0;
 
@@ -223,6 +227,16 @@ bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
         } else if (btn == GB_DOWN && dino_y_q8 < 6 * 256) {
             dino_vy_q8 += 180; // fast drop
         }
+    }
+
+    if (!g_tick_init) {
+        g_tick_init = true;
+        g_next_tick_ms = now_ms;
+        g_flash_decay_ms = now_ms;
+        sp_spawn_ms = now_ms;
+        dino_spawn_ms = now_ms;
+        g_ai_p_ms = now_ms;
+        g_ai_s_ms = now_ms;
     }
 
     if ((int32_t)(now_ms - g_next_tick_ms) < 0) {
@@ -544,9 +558,9 @@ void mini_games_ai_step(uint32_t now_ms) {
             btn = GB_UP;
         }
     } else if (g_game == GAME_PONG) {
-        static uint32_t next_p_ms = 0;
-        if ((int32_t)(now_ms - next_p_ms) >= 0) {
-            next_p_ms = now_ms + 45u;
+        if (!g_tick_init) g_ai_p_ms = now_ms;
+        if ((int32_t)(now_ms - g_ai_p_ms) >= 0) {
+            g_ai_p_ms = now_ms + 45u;
             int target = ball_y - 1;
             if (target < 0) target = 0;
             if (target > 5) target = 5;
@@ -554,15 +568,15 @@ void mini_games_ai_step(uint32_t now_ms) {
             else if (p1_y > target) btn = GB_UP;
         }
     } else if (g_game == GAME_SPACE) {
-        static uint32_t next_s_ms = 0;
+        if (!g_tick_init) g_ai_s_ms = now_ms;
         int best_x = 999, tgt_y = sp_ship_y;
         for (int i = 0; i < 6; i++) {
             if (!sp_en_type[i]) continue;
             int ex = (int)(sp_en_x_q8[i] >> 8);
             if (ex >= 0 && ex < best_x) { best_x = ex; tgt_y = sp_en_y[i]; }
         }
-        if ((int32_t)(now_ms - next_s_ms) >= 0) {
-            next_s_ms = now_ms + 55u;
+        if ((int32_t)(now_ms - g_ai_s_ms) >= 0) {
+            g_ai_s_ms = now_ms + 55u;
             if (best_x < 999) {
                 if (sp_ship_y < tgt_y) btn = GB_DOWN;
                 else if (sp_ship_y > tgt_y) btn = GB_UP;

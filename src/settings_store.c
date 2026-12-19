@@ -183,7 +183,7 @@ static void clamp_ext(ext_settings_t *e) {
     if (e->temp_offset_q2 < -20) e->temp_offset_q2 = -20;
     if (e->temp_offset_q2 > 20)  e->temp_offset_q2 = 20;
     if (e->desk_lock > 1)   e->desk_lock = 0;
-    if ((e->clock_face & 0x07u) > 2u) e->clock_face &= 0xF8u;
+    // All 8 watch faces (0..7) and extended FX (0..17) are valid
     if (((e->clock_face >> 3) & 0x1Fu) > 17u) e->clock_face &= 0x07u;
     if (e->smart_mode > 1)  e->smart_mode = 1;
     if (EXT_GET_DIGIT_FX(*e) > 4u) EXT_SET_DIGIT_FX(*e, 4u);
@@ -252,7 +252,22 @@ bool settings_load_ext(ext_settings_t *out) {
 // Persist extended settings to the inactive A/B TKX1 slot with CRC16.
 bool settings_save_ext(const ext_settings_t *in) {
     if (!in) return false;
-    if (s_ext_last_seq > 0 && memcmp(in, &s_ext_last_saved, sizeof(*in)) == 0) {
+    // Copy field-by-field into a zeroed struct so alignment padding is always 0
+    ext_settings_t clean;
+    memset(&clean, 0, sizeof(clean));
+    clean.al3_en         = in->al3_en;
+    clean.al3_hour       = in->al3_hour;
+    clean.al3_min        = in->al3_min;
+    clean.al3_mode       = in->al3_mode;
+    clean.al3_gentle     = in->al3_gentle;
+    clean.al3_anchor_day = in->al3_anchor_day;
+    clean.temp_offset_q2 = in->temp_offset_q2;
+    clean.desk_lock      = in->desk_lock;
+    clean.clock_face     = in->clock_face;
+    clean.smart_mode     = in->smart_mode;
+    clean.anim_cfg       = in->anim_cfg;
+
+    if (s_ext_last_seq > 0 && memcmp(&clean, &s_ext_last_saved, sizeof(clean)) == 0) {
         return true;
     }
 
@@ -263,7 +278,7 @@ bool settings_save_ext(const ext_settings_t *in) {
     memset(&rec, 0, sizeof(rec));
     rec.magic = EXT_MAGIC;
     rec.seq   = s_ext_last_seq + 1u;
-    rec.ext   = *in;
+    rec.ext   = clean;
     rec.crc   = calc_crc16((const uint8_t *)&rec, offsetof(ext_record_t, crc));
 
     uint8_t pkt[2 + sizeof(ext_record_t)];
@@ -279,7 +294,7 @@ bool settings_save_ext(const ext_settings_t *in) {
 
     s_ext_active_slot = target_slot;
     s_ext_last_seq    = rec.seq;
-    s_ext_last_saved  = *in;
+    s_ext_last_saved  = clean;
     return true;
 }
 
