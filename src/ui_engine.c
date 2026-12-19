@@ -869,6 +869,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     };
 
     bool swallow = false;
+    ui_screen_t press_origin = VIEW_CLOCK;
     while (true) {
         uint32_t now_ms = to_ms_since_boot(get_absolute_time());
 
@@ -936,6 +937,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         uint8_t key_step = 1u;
         ui_btn_t tap = BTN_NONE, hold = BTN_NONE;
         ui_btn_t btn = poll_keypad(now_ms, &is_rep, &power_held, &menu_held, &input_held, &key_step, &tap, &hold);
+        if (btn != BTN_NONE && !is_rep) press_origin = screen;
         if (btn != BTN_NONE && !is_rep) swallow = false;
         if (btn != BTN_NONE) {
             if (peek_until_ms != 0) peek_until_ms = now_ms + 3000u;
@@ -1019,6 +1021,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         }
 
         // Manual Sleep 3 s peek auto-return
+        if (press_origin != VIEW_CLOCK) { tap = BTN_NONE; hold = BTN_NONE; }
         if (swallow) { tap = BTN_NONE; hold = BTN_NONE; }
         if (st.usb_present && user_sleep && !disp_sleep && peek_until_ms != 0 &&
             (int32_t)(now_ms - peek_until_ms) >= 0 && screen == VIEW_CLOCK) {
