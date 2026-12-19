@@ -40,6 +40,7 @@ add_executable(tank_clock
     src/ambient_shows.c
     src/anim_engine.c
     src/odo_engine.c
+    src/fx_engine.c
     src/hw_selftest.c
 )
 
