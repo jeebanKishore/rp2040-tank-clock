@@ -278,6 +278,60 @@ static void run_selftest_with_yield(shared_state_t *shared, spin_lock_t *lock) {
     spin_unlock(lock, irq);
 }
 
+// Renders a 7x8 thick clock digit using selectable FX (0=ROLL, 1=DROP, 2=RAIN, 3=WIPE)
+static void draw_digit_fx(uint8_t mod_fb[8], int start_col,
+                          int8_t old_d, int8_t new_d, uint8_t step, uint8_t fx) {
+    const uint8_t *old_cols = (old_d >= 0) ? font_bold7x8_digit((uint8_t)old_d) : NULL;
+    const uint8_t *new_cols = (new_d >= 0) ? font_bold7x8_digit((uint8_t)new_d) : NULL;
+
+    if (step == 0 || step >= 8 || fx == 0) {
+        draw_digit_slide(mod_fb, start_col, old_d, new_d, step);
+        return;
+    }
+    if (fx == 1) { // DROP: old falls out down, new drops in from top
+        for (int c = 0; c < 7; c++) {
+            for (int r = 0; r < 8; r++) {
+                if (step < 4) {
+                    int nr = r + (int)step * 2;
+                    if (nr < 8 && old_cols && (old_cols[c] & (1u << r))) set_px(mod_fb, start_col + c, nr);
+                } else {
+                    int nr = r - (8 - (int)step) * 2;
+                    if (nr >= 0 && nr < 8 && new_cols && (new_cols[c] & (1u << r))) set_px(mod_fb, start_col + c, nr);
+                }
+            }
+        }
+    } else if (fx == 2) { // RAIN: staggered column curtain
+        for (int c = 0; c < 7; c++) {
+            int cs = (int)step - (c >> 1);
+            if (cs < 0) cs = 0;
+            if (cs > 8) cs = 8;
+            int split = 8 - cs;
+            for (int r = 0; r < 8; r++) {
+                bool px = false;
+                if (r < split) {
+                    int sr = r + cs;
+                    px = old_cols && (sr < 8) && ((old_cols[c] & (1u << sr)) != 0);
+                } else {
+                    int sr = r - split;
+                    px = new_cols && (sr >= 0) && ((new_cols[c] & (1u << sr)) != 0);
+                }
+                if (px) set_px(mod_fb, start_col + c, r);
+            }
+        }
+    } else { // WIPE: horizontal scanline curtain with bright leading column
+        int cut = (int)step;
+        if (cut > 7) cut = 7;
+        for (int c = 0; c < 7; c++) {
+            const uint8_t *src = (c < cut) ? new_cols : old_cols;
+            if (c == cut) {
+                for (int r = 1; r < 7; r++) set_px(mod_fb, start_col + c, r);
+            } else if (src) {
+                for (int r = 0; r < 8; r++) if (src[c] & (1u << r)) set_px(mod_fb, start_col + c, r);
+            }
+        }
+    }
+}
+
 static void render_clock_screen(const shared_state_t *st,
                                 const int8_t old_d[4], const int8_t new_d[4],
                                 const uint8_t slide_step[4],
@@ -328,8 +382,9 @@ static void render_clock_screen(const shared_state_t *st,
     }
 
     // Modules [1..4]: 7x8 thick digits with lub-dub heartbeat colon across [2|3]
-    draw_digit_slide(fb[1], 0, old_d[0], new_d[0], slide_step[0]);
-    draw_digit_slide(fb[2], 0, old_d[1], new_d[1], slide_step[1]);
+    uint8_t dfx = (uint8_t)(EXT_GET_DIGIT_FX(st->ext) & 3u);
+    draw_digit_fx(fb[1], 0, old_d[0], new_d[0], slide_step[0], dfx);
+    draw_digit_fx(fb[2], 0, old_d[1], new_d[1], slide_step[1], dfx);
 
     bool top_outer = true, top_inner = true, bot_inner = true, bot_outer = true;
     if (st->usb_present) {
@@ -356,8 +411,8 @@ static void render_clock_screen(const shared_state_t *st,
     if (bot_inner) { set_px(fb[2], 7, 5); set_px(fb[3], 0, 5); }
     if (bot_outer) { set_px(fb[2], 7, 6); set_px(fb[3], 0, 6); }
 
-    draw_digit_slide(fb[3], 1, old_d[2], new_d[2], slide_step[2]);
-    draw_digit_slide(fb[4], 1, old_d[3], new_d[3], slide_step[3]);
+    draw_digit_fx(fb[3], 1, old_d[2], new_d[2], slide_step[2], dfx);
+    draw_digit_fx(fb[4], 1, old_d[3], new_d[3], slide_step[3], dfx);
 
     max7219_flush(fb);
 }
@@ -672,7 +727,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     int8_t cur_d[4] = {-1, -1, -1, -1};
     int8_t old_d[4] = {-1, -1, -1, -1};
     uint8_t slide_step[4] = {0, 0, 0, 0};
-    uint32_t slide_start_ms[4] = {0, 0, 0, 0};
+    anim_tween_t digit_tw[4] = {0};
 
     brt_fader_t fader = { .cur = 0, .target = 0, .step_ms = 20, .next_ms = 0, .pending_shutdown = false };
     uint32_t next_tmr_beep_ms = 0;
@@ -1547,13 +1602,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 };
 
                 if (first_frame) {
+                    anim_set_global_speed((anim_speed_t)EXT_GET_ANIM_SPEED(st.ext));
                     memcpy(cur_d, target_d, sizeof(cur_d));
                     for (int i = 0; i < 4; i++) {
                         old_d[i] = -1;
                         if (st.usb_present) {
-                            slide_start_ms[i] = now_ms + (uint32_t)i * 70u;
+                            anim_tween_start(&digit_tw[i], 0, 8, 340u, (uint16_t)(i * 75u), EASE_OUT_BACK, now_ms);
                             slide_step[i] = 1;
                         } else {
+                            digit_tw[i].active = false;
                             slide_step[i] = 0;
                         }
                     }
@@ -1567,11 +1624,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                             if (st.usb_present) {
                                 old_d[i] = cur_d[i];
                                 cur_d[i] = target_d[i];
-                                slide_start_ms[i] = now_ms;
+                                anim_tween_start(&digit_tw[i], 0, 8, 340u, 0u, EASE_IN_OUT_SINE, now_ms);
                                 slide_step[i] = 1;
                             } else {
                                 old_d[i] = target_d[i];
                                 cur_d[i] = target_d[i];
+                                digit_tw[i].active = false;
                                 slide_step[i] = 0;
                             }
                         }
@@ -1580,18 +1638,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
                 if (st.usb_present) {
                     for (int i = 0; i < 4; i++) {
-                        if (slide_step[i] > 0) {
-                            if ((int32_t)(now_ms - slide_start_ms[i]) < 0) {
-                                slide_step[i] = 1;
+                        if (digit_tw[i].active) {
+                            int32_t px = anim_tween_eval_px(&digit_tw[i], now_ms);
+                            if (!digit_tw[i].active || px >= 8) {
+                                slide_step[i] = 0;
+                                old_d[i] = cur_d[i];
                             } else {
-                                uint32_t el = now_ms - slide_start_ms[i];
-                                uint8_t px = ease_out_px(el, 280u, 8u);
-                                if (px >= 8u) {
-                                    slide_step[i] = 0;
-                                    old_d[i] = cur_d[i];
-                                } else {
-                                    slide_step[i] = px;
-                                }
+                                slide_step[i] = (uint8_t)((px < 1) ? 1 : px);
                             }
                         }
                     }
