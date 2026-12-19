@@ -920,7 +920,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 tmr_run = false;
                 tmr_done = true;
                 tmr_done_ms = now_ms;
-                screen = VIEW_TIMER;
+                if (screen != VIEW_PLAY_GAME && !(screen >= VIEW_EDIT_TIME && screen <= VIEW_EDIT_DIGIT_FX)) screen = VIEW_TIMER;
+                if (!st.usb_present) bat_wake_until_ms = now_ms + 60000u;
                 if (disp_sleep) { disp_sleep = false; max7219_set_shutdown(false); }
             } else {
                 tmr_rem_ms -= dt;
@@ -1045,7 +1046,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         }
 
         // Battery sleep policy (4s)
-        if (!st.usb_present && st.alarm_ringing == 0 && screen == VIEW_CLOCK) {
+        if (!st.usb_present && st.alarm_ringing == 0 && !tmr_done) {
             bool awake_key = (bat_wake_until_ms != 0) &&
                              ((int32_t)(bat_wake_until_ms - now_ms) > 0);
             bool should_sleep = !awake_key &&
@@ -1664,8 +1665,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             char line[48];
             bool toast_cancel = cancel_hud_until_ms != 0 && (int32_t)(cancel_hud_until_ms - now_ms) > 0;
             bool toast_lock   = lock_hud_until_ms != 0 && (int32_t)(lock_hud_until_ms - now_ms) > 0;
-            if (screen != VIEW_CLOCK && (toast_cancel || toast_lock)) {
-                if (toast_cancel) max7219_draw_text(STR_CANCEL); else draw_or_scroll(lock_hud_str, now_ms);
+            bool toast_tmr    = tmr_done && screen != VIEW_TIMER && screen != VIEW_PLAY_GAME && ((now_ms / 500u) & 1u);
+            if (screen != VIEW_CLOCK && (toast_cancel || toast_lock || toast_tmr)) {
+                if (toast_cancel) max7219_draw_text(STR_CANCEL);
+                else if (toast_lock) draw_or_scroll(lock_hud_str, now_ms);
+                else max7219_draw_text(STR_TIMER_DONE);
             } else if (screen == VIEW_CLOCK) {
                 uint8_t disp_hr = st.hour;
                 if (!st.settings.fmt_24h) {
