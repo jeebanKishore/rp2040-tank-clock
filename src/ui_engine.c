@@ -1668,6 +1668,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     uint8_t show_b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
                     render_brt_hud(b_old_t, b_cur_t, b_step_t,
                                    b_old_o, b_cur_o, b_step_o, show_b);
+                } else if (st.rtc_osf && ((now_ms / 1000u) & 1u)) {
+                    draw_or_scroll(STR_SET_TIME, now_ms);
                 } else if (st.ext.clock_face == 1u) {
                     snprintf(line, sizeof(line), "%02u:%02u:%02u", disp_hr, st.min, st.sec);
                     max7219_draw_text(line);
@@ -1677,7 +1679,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                            snprintf(line, sizeof(line), "%s%d.%dC", (q < 0) ? "-" : "", a / 4, ((a % 4) * 25 + 5) / 10); }
                     max7219_draw_text(line);
                 } else if (st.ext.clock_face == 0u && st.ext.smart_mode &&
-                           is_night_window(st.hour, st.min)) {
+                           is_night_window(st.hour, st.min) && st.alarm_ringing == 0 && st.snooze_alarm_id == 0) {
                     // Smart Clock Anti-Burn-In Night Face: thin 5x7 digits
                     if (!st.settings.fmt_24h) {
                         snprintf(line, sizeof(line), "%2u:%02u%c",

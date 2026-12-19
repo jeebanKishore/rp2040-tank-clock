@@ -370,7 +370,7 @@ int main(void) {
     uint8_t usb_cnt = 0;
     uint8_t i2c_err_cnt = 0;
 
-    uint8_t last_trig_min = 0xFF;
+    uint8_t last_trig_min = rtc.min;
     uint8_t last_chime_hr = 0xFF;
     bool snooze_active = false;
     uint8_t snooze_h = 0, snooze_m = 0;
@@ -544,7 +544,7 @@ int main(void) {
                 }
 
                 // Check Alarms & Snooze on minute boundary
-                if (rtc.min != last_trig_min && rtc.sec < 2) {
+                if (rtc.min != last_trig_min) {
                     last_trig_min = rtc.min;
                     if (g_shared.settings.al1_en &&
                         rtc.hour == g_shared.settings.al1_hour &&
