@@ -716,6 +716,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
     // Timer & Stopwatch state
     uint32_t tmr_set_sec = 300u, tmr_rem_ms = 300000u, tmr_last_ms = 0;
+    uint32_t tmr_done_ms = 0;
     bool tmr_run = false, tmr_done = false;
     uint32_t sw_elap_ms = 0, sw_last_ms = 0;
     bool sw_run = false;
@@ -828,12 +829,14 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 tmr_rem_ms = 0;
                 tmr_run = false;
                 tmr_done = true;
+                tmr_done_ms = now_ms;
                 screen = VIEW_TIMER;
                 if (disp_sleep) { disp_sleep = false; max7219_set_shutdown(false); }
             } else {
                 tmr_rem_ms -= dt;
             }
         }
+        if (tmr_done && (uint32_t)(now_ms - tmr_done_ms) >= 60000u) { tmr_done = false; tmr_rem_ms = tmr_set_sec * 1000u; }
         if (tmr_done && (int32_t)(now_ms - next_tmr_beep_ms) >= 0) {
             next_tmr_beep_ms = now_ms + 1000u;
             send_audio_cue(shared, lock, AUDIO_CUE_TIMER_DONE);
@@ -852,9 +855,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         ui_btn_t btn = poll_keypad(now_ms, &is_rep, &power_held, &menu_held, &input_held, &key_step, &tap, &hold);
         if (btn != BTN_NONE && !is_rep) swallow = false;
         if (btn != BTN_NONE) {
+            if (peek_until_ms != 0) peek_until_ms = now_ms + 3000u;
             last_input_ms = now_ms;
             if (tmr_done) {
                 tmr_done = false;
+                tmr_rem_ms = tmr_set_sec * 1000u;
                 btn = BTN_NONE; swallow = true;
             } else if (!is_rep && st.settings.sound_en &&
                        screen != VIEW_PLAY_GAME) {
@@ -933,7 +938,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         // Manual Sleep 3 s peek auto-return
         if (swallow) { tap = BTN_NONE; hold = BTN_NONE; }
         if (st.usb_present && user_sleep && !disp_sleep && peek_until_ms != 0 &&
-            (int32_t)(now_ms - peek_until_ms) >= 0) {
+            (int32_t)(now_ms - peek_until_ms) >= 0 && screen == VIEW_CLOCK) {
             peek_until_ms = 0;
             fader_set_target(&fader, 0, 20u, true, now_ms);
             if (fader.cur == 0) disp_sleep = true;
@@ -1230,7 +1235,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 case VIEW_PLAY_SHOW:
                     if (btn == BTN_POWER || btn == BTN_MENU) {
                         show_shuffle = false;
-                        fader_set_target(&fader, compute_usb_brightness(&st), 0, false, now_ms);
+                        fader_set_target(&fader, (st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS), 0, false, now_ms);
                         screen = VIEW_SUB_SHOW;
                     } else if (btn == BTN_AUTO) {
                         show_shuffle = !show_shuffle;
@@ -1504,7 +1509,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         if (screen != VIEW_PLAY_SHOW && !brt_dirty &&
             (int32_t)(now_ms - next_emi_ms) >= 0) {
             uint8_t brt = st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS;
-            if (st.usb_present && !disp_sleep && !sunrise_active && !fader.pending_shutdown && fader.cur == fader.target) {
+            if (st.usb_present && !disp_sleep && !sunrise_active && !fader.pending_shutdown && fader.cur == fader.target && screen != VIEW_EDIT_BRT && st.alarm_ringing == 0) {
                 fader_set_target(&fader, brt, 1500u, false, now_ms);
             }
             max7219_refresh_registers_per_mod(active_mod_brt, disp_sleep);
@@ -1707,7 +1712,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                             send_scores_cmd(shared, lock, &ns);
                         }
                     }
-                    fader_set_target(&fader, compute_usb_brightness(&st), 0, false, now_ms);
+                    fader_set_target(&fader, (st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS), 0, false, now_ms);
                     screen = VIEW_SUB_GAMES;
                 } else if (eat && st.settings.sound_en) {
                     send_audio_cue(shared, lock, AUDIO_CUE_TICK);

@@ -156,7 +156,7 @@ void mini_games_start(game_id_t id, uint32_t seed) {
 
 bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool *eat_chirp) {
     *eat_chirp = false;
-    if (btn == GB_BACK) return false;
+    if (btn == GB_BACK) { *out_score = g_score; return false; }
 
     if (g_game_over) {
         char buf[16];
