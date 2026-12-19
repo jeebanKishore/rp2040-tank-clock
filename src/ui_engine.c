@@ -869,6 +869,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t peek_until_ms = 0;
     uint32_t shimmer_start_ms = 0;
     uint8_t  last_shimmer_hr = 0xFF;
+    uint32_t lp_pulse_until_ms = 0;
     // 1-touch Quick Timer (long-press INPUT on VIEW_CLOCK)
     static const uint16_t QT_PRESETS_SEC[5] = {300u, 600u, 900u, 1500u, 2700u};
     bool     qt_active = false;
@@ -1050,7 +1051,17 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 btn = BTN_NONE; swallow = true;
             } else if (!is_rep && st.settings.sound_en &&
                        screen != VIEW_PLAY_GAME) {
-                send_audio_cue(shared, lock, AUDIO_CUE_TICK);
+                audio_cue_t kcue = AUDIO_CUE_TICK;
+                switch (btn) {
+                    case BTN_MENU:  kcue = AUDIO_CUE_KEY_MENU;  break;
+                    case BTN_UP:    kcue = AUDIO_CUE_KEY_UP;    break;
+                    case BTN_DOWN:  kcue = AUDIO_CUE_KEY_DOWN;  break;
+                    case BTN_INPUT: kcue = AUDIO_CUE_KEY_INPUT; break;
+                    case BTN_AUTO:  kcue = AUDIO_CUE_KEY_AUTO;  break;
+                    case BTN_POWER: kcue = AUDIO_CUE_KEY_POWER; break;
+                    default: break;
+                }
+                send_audio_cue(shared, lock, kcue);
             }
             if (!st.usb_present) {
                 bat_wake_until_ms = now_ms + BAT_KEY_WAKE_MS;
@@ -1181,6 +1192,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
         }
 
+        if (hold != BTN_NONE) {
+            if (st.settings.sound_en && screen != VIEW_PLAY_GAME) {
+                send_audio_cue(shared, lock, AUDIO_CUE_LONG_PRESS);
+            }
+            lp_pulse_until_ms = now_ms + 120u;
+        }
         // Desk Lock 2 s INPUT hold detector for guarded submenus
         bool input_long_fired = false;
         if ((screen == VIEW_SUB_ALRMS || screen == VIEW_SUB_SETUP) && st.ext.desk_lock && input_held) {
@@ -1768,7 +1785,14 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 max7219_set_module_intensities(active_mod_brt);
             } else {
                 for (int m = 0; m < MAX7219_NUM_MODULES; m++) active_mod_brt[m] = fader.cur;
-                max7219_set_intensity(fader.cur);
+                if (lp_pulse_until_ms != 0 && (int32_t)(lp_pulse_until_ms - now_ms) > 0) {
+                    uint8_t pv = (uint8_t)(fader.cur + 3u);
+                    if (pv > 15u) pv = 15u;
+                    for (int m = 0; m < MAX7219_NUM_MODULES; m++) active_mod_brt[m] = pv;
+                    max7219_set_intensity(pv);
+                } else {
+                    max7219_set_intensity(fader.cur);
+                }
             }
         }
 

@@ -77,7 +77,14 @@ typedef enum {
     AUDIO_CUE_CONFIRM,    // Double-tap save confirm
     AUDIO_CUE_BACK,       // 16 ms soft back tap
     AUDIO_CUE_CHIME,      // Twin-pip hourly chime
-    AUDIO_CUE_TIMER_DONE  // 1 Hz double-beep
+    AUDIO_CUE_TIMER_DONE, // 1 Hz double-beep
+    AUDIO_CUE_KEY_MENU,   // Crisp medium tap
+    AUDIO_CUE_KEY_UP,     // Rising double-tick (short -> longer)
+    AUDIO_CUE_KEY_DOWN,   // Falling double-tick (longer -> short)
+    AUDIO_CUE_KEY_INPUT,  // Solid enter click
+    AUDIO_CUE_KEY_AUTO,   // Quick bright pip
+    AUDIO_CUE_KEY_POWER,  // Firm long tap
+    AUDIO_CUE_LONG_PRESS  // Distinct triple chirp for long-press
 } audio_cue_t;
 
 typedef struct {
