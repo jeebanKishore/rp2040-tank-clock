@@ -42,6 +42,17 @@
 #define STR_SHOW_TRISHUL     "TRISHUL"
 #define STR_SHOW_DIYA        "DIYA"
 #define STR_SHOW_BREATHE     "BREATHE"
+#define STR_SHOW_BREAKOUT    "BREAKOUT"
+#define STR_SHOW_BOUNCE      "BOUNCE"
+#define STR_SHOW_HORIZON     "HORIZON"
+#define STR_SHOW_SCANNER     "SCANNER"
+#define STR_SHOW_EQUALIZER   "EQUALIZER"
+#define STR_SHOW_FIREWORKS   "FIREWORKS"
+#define STR_SHOW_WARP        "WARP"
+#define STR_SHOW_PENDULUM    "PENDULUM"
+#define STR_SHOW_HELIX       "HELIX"
+#define STR_SHOW_RIPPLES     "RIPPLES"
+#define STR_SHOW_FIREFLIES   "FIREFLIES"
 
 // Settings submenu
 #define STR_SET_TIME         "SET TIME"
