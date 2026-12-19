@@ -425,9 +425,33 @@ static void render_clock_screen(const shared_state_t *st,
     }
 
     // Modules [1..4]: 7x8 thick digits with lub-dub heartbeat colon across [2|3]
-    uint8_t dfx = (uint8_t)(EXT_GET_DIGIT_FX(st->ext) & 3u);
-    draw_digit_fx(fb[1], 0, old_d[0], new_d[0], slide_step[0], dfx);
-    draw_digit_fx(fb[2], 0, old_d[1], new_d[1], slide_step[1], dfx);
+    uint8_t raw_dfx = (uint8_t)EXT_GET_DIGIT_FX(st->ext);
+    static odo_row_t clk_odo;
+    static bool clk_odo_init = false;
+    static uint8_t clk_odo_face = 0xFF;
+    if (raw_dfx == 4u) {
+        char cs[5];
+        for (int i = 0; i < 4; i++) {
+            cs[i] = (new_d[i] >= 0 && new_d[i] <= 9) ? (char)('0' + new_d[i]) : ' ';
+        }
+        cs[4] = '\0';
+        uint16_t dur = st->usb_present ? anim_scale_dur(ODO_DUR_MS) : 0u;
+        if (!clk_odo_init || clk_odo_face != st->ext.clock_face || !st->usb_present) {
+            odo_row_init(&clk_odo, cs);
+            clk_odo_init = true;
+            clk_odo_face = st->ext.clock_face;
+        } else {
+            odo_row_set(&clk_odo, cs, 1, now_ms, dur, anim_scale_dur(ODO_STAGGER_MS), true);
+        }
+        const int dx[4] = {8, 16, 25, 33};
+        odo_cell_draw(&clk_odo.c[0], dx[0], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+        odo_cell_draw(&clk_odo.c[1], dx[1], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+    } else {
+        clk_odo_init = false;
+        uint8_t dfx = raw_dfx & 3u;
+        draw_digit_fx(fb[1], 0, old_d[0], new_d[0], slide_step[0], dfx);
+        draw_digit_fx(fb[2], 0, old_d[1], new_d[1], slide_step[1], dfx);
+    }
 
     bool top_outer = true, top_inner = true, bot_inner = true, bot_outer = true;
     if (st->usb_present) {
@@ -454,8 +478,14 @@ static void render_clock_screen(const shared_state_t *st,
     if (bot_inner) { set_px(fb[2], 7, 5); set_px(fb[3], 0, 5); }
     if (bot_outer) { set_px(fb[2], 7, 6); set_px(fb[3], 0, 6); }
 
-    draw_digit_fx(fb[3], 1, old_d[2], new_d[2], slide_step[2], dfx);
-    draw_digit_fx(fb[4], 1, old_d[3], new_d[3], slide_step[3], dfx);
+    if (raw_dfx == 4u) {
+        odo_cell_draw(&clk_odo.c[2], 25, 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+        odo_cell_draw(&clk_odo.c[3], 33, 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+    } else {
+        uint8_t dfx = raw_dfx & 3u;
+        draw_digit_fx(fb[3], 1, old_d[2], new_d[2], slide_step[2], dfx);
+        draw_digit_fx(fb[4], 1, old_d[3], new_d[3], slide_step[3], dfx);
+    }
 
     max7219_flush(fb);
 }
@@ -1474,8 +1504,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         cancel_hud_until_ms = now_ms + 500u;
                         screen = VIEW_SUB_SETUP;
                     } else if (btn == BTN_UP || btn == BTN_DOWN) {
-                        int d = (btn == BTN_UP) ? 1 : 3;
-                        uint8_t f = (uint8_t)((EXT_GET_DIGIT_FX(ed_ext) + d) & 0x03u);
+                        int d = (btn == BTN_UP) ? 1 : 4;
+                        uint8_t f = (uint8_t)((EXT_GET_DIGIT_FX(ed_ext) + d) % 5u);
                         EXT_SET_DIGIT_FX(ed_ext, f);
                     } else if (btn == BTN_INPUT) {
                         send_ext_cmd(shared, lock, &ed_ext);
@@ -1967,10 +1997,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 };
                 draw_or_scroll(SPD_NAMES[EXT_GET_ANIM_SPEED(ed_ext)], now_ms);
             } else if (screen == VIEW_EDIT_DIGIT_FX) {
-                static const char *const FX_NAMES[4] = {
-                    STR_FX_ROLL, STR_FX_DROP, STR_FX_RAIN, STR_FX_WIPE
+                static const char *const FX_NAMES[5] = {
+                    STR_FX_ROLL, STR_FX_DROP, STR_FX_RAIN, STR_FX_WIPE, STR_FX_ODOMETER
                 };
-                draw_or_scroll(FX_NAMES[EXT_GET_DIGIT_FX(ed_ext) & 3u], now_ms);
+                uint8_t fi = EXT_GET_DIGIT_FX(ed_ext);
+                draw_or_scroll(FX_NAMES[(fi < 5u) ? fi : 0u], now_ms);
             } else if (screen == VIEW_EDIT_CHIME) {
                 draw_or_scroll(ed_cfg.chime_en ? STR_CHIME_ON : STR_CHIME_OFF, now_ms);
             } else if (screen == VIEW_EDIT_FMT) {

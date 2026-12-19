@@ -105,6 +105,7 @@
 #define STR_FX_DROP          "DROP"
 #define STR_FX_RAIN          "RAIN"
 #define STR_FX_WIPE          "WIPE"
+#define STR_FX_ODOMETER      "ODOMETER"
 #define STR_LOCKED           "LOCKED"
 #define STR_UNLOCKED         "UNLOCKED"
 #define STR_HOLD_INPUT       "HOLD INP"
