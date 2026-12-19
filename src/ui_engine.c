@@ -685,6 +685,14 @@ static game_btn_t map_game_btn(ui_btn_t b) {
     }
 }
 
+static uint32_t info_show(const char *s, uint32_t now_ms) {
+    draw_or_scroll(s, now_ms);
+    int w = font5x7_measure_text(s);
+    if (w <= 40) return 4000u;
+    uint32_t sc = (uint32_t)(w - 40) * APP_SCROLL_PX_MS;
+    return APP_SCROLL_LEAD_MS + sc + APP_SCROLL_TAIL_MS + sc;
+}
+
 void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     max7219_init(0x01);
     keypad_adc_init();
@@ -1752,14 +1760,14 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"
                 };
                 // 4 interactive pages (auto-cycle every 10s/4s/4s/4s or UP/DOWN)
-                uint32_t el = now_ms - info_enter_ms;
-                uint8_t pg = (uint8_t)((info_page + (el / 6000u)) % 4u);
+                uint8_t pg = info_page;
+                uint32_t info_dur = 4000u;
                 if (pg == 0) {
                     const char *dow_str = (st.day >= 1 && st.day <= 7) ? DOW_NAMES[st.day] : DOW_NAMES[0];
                     const char *mon_str = (st.month >= 1 && st.month <= 12) ? MON_NAMES[st.month] : MON_NAMES[0];
                     snprintf(line, sizeof(line), "%s %02u %s 20%02u",
                              dow_str, st.date, mon_str, st.year);
-                    draw_or_scroll(line, now_ms);
+                    info_dur = info_show(line, now_ms);
                 } else if (pg == 1) {
                     int16_t q2 = st.temp_c_q2;
                     int16_t hi = st.temp_hi_q2;
@@ -1771,7 +1779,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                              (q2 < 0) ? "-" : "", aq / 4, ((aq % 4) * 25 + 5) / 10,
                              (hi < 0) ? "-" : "", ah / 4, ((ah % 4) * 25 + 5) / 10,
                              (lo < 0) ? "-" : "", al / 4, ((al % 4) * 25 + 5) / 10);
-                    draw_or_scroll(line, now_ms);
+                    info_dur = info_show(line, now_ms);
                 } else if (pg == 2) {
                     if (st.snooze_alarm_id != 0) {
                         snprintf(line, sizeof(line), "SNOOZE %02uM", st.snooze_rem_min);
@@ -1794,16 +1802,17 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     } else {
                         snprintf(line, sizeof(line), "ALARMS OFF");
                     }
-                    draw_or_scroll(line, now_ms);
+                    info_dur = info_show(line, now_ms);
                 } else {
                     if (st.last_outage_min > 0 || st.cum_bat_min > 0) {
                         snprintf(line, sizeof(line), "CUT %02uM  BAT %02uH%02uM",
                                  st.last_outage_min, st.cum_bat_min / 60u, st.cum_bat_min % 60u);
-                        draw_or_scroll(line, now_ms);
+                        info_dur = info_show(line, now_ms);
                     } else {
-                        draw_or_scroll(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
+                        info_dur = info_show(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
                     }
                 }
+                if ((uint32_t)(now_ms - info_enter_ms) >= info_dur) { info_page = (uint8_t)((info_page + 1u) % 4u); info_enter_ms = now_ms; }
             } else if (menu_slide_step > 0 &&
                        (screen == VIEW_TOP_MENU || screen == VIEW_SUB_ALRMS ||
                         screen == VIEW_SUB_GAMES || screen == VIEW_SUB_SHOW ||
