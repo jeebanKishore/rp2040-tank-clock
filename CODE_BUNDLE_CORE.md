@@ -196,7 +196,7 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 #define APP_AUTO_REPEAT_RATE_MS     150u
 #define APP_SHOW_CAP_MIN            0x03u
 #define APP_SHOW_CAP_SPAN           0x02u
-#define APP_ULTRADIM_DUTY_Q4        2u
+#define APP_ULTRADIM_DUTY_Q4        0u
 #define APP_FX_IN_MENUS             0
 
 // --- Odometer Roll Engine ---
@@ -366,7 +366,14 @@ typedef enum {
     AUDIO_CUE_CONFIRM,    // Double-tap save confirm
     AUDIO_CUE_BACK,       // 16 ms soft back tap
     AUDIO_CUE_CHIME,      // Twin-pip hourly chime
-    AUDIO_CUE_TIMER_DONE  // 1 Hz double-beep
+    AUDIO_CUE_TIMER_DONE, // 1 Hz double-beep
+    AUDIO_CUE_KEY_MENU,   // Crisp medium tap
+    AUDIO_CUE_KEY_UP,     // Rising double-tick (short -> longer)
+    AUDIO_CUE_KEY_DOWN,   // Falling double-tick (longer -> short)
+    AUDIO_CUE_KEY_INPUT,  // Solid enter click
+    AUDIO_CUE_KEY_AUTO,   // Quick bright pip
+    AUDIO_CUE_KEY_POWER,  // Firm long tap
+    AUDIO_CUE_LONG_PRESS  // Distinct triple chirp for long-press
 } audio_cue_t;
 
 typedef struct {
@@ -594,6 +601,13 @@ static const cue_step_t CUE_BACK[]       = {{16, 1}};
 static const cue_step_t CUE_CONFIRM[]    = {{12, 1}, {35, 0}, {22, 1}};
 static const cue_step_t CUE_CHIME[]      = {{22, 1}, {85, 0}, {45, 1}};
 static const cue_step_t CUE_TIMER_DONE[] = {{40, 1}, {70, 0}, {40, 1}};
+static const cue_step_t CUE_KEY_MENU[]   = {{16, 1}};
+static const cue_step_t CUE_KEY_UP[]     = {{8, 1}, {35, 0}, {14, 1}}; // Distinct double-pip
+static const cue_step_t CUE_KEY_DOWN[]   = {{14, 1}};                   // Clean single tap
+static const cue_step_t CUE_KEY_INPUT[]  = {{22, 1}};
+static const cue_step_t CUE_KEY_AUTO[]   = {{9, 1}};
+static const cue_step_t CUE_KEY_POWER[]  = {{32, 1}};
+static const cue_step_t CUE_LONG_PRESS[] = {{10, 1}, {20, 0}, {10, 1}, {20, 0}, {24, 1}};
 
 static const cue_step_t *volatile g_cue_steps = NULL;
 static volatile uint8_t  g_cue_len   = 0;
@@ -633,6 +647,13 @@ static void cue_start(audio_cue_t cue) {
         case AUDIO_CUE_CONFIRM:    steps = CUE_CONFIRM;    len = 3; break;
         case AUDIO_CUE_CHIME:      steps = CUE_CHIME;      len = 3; break;
         case AUDIO_CUE_TIMER_DONE: steps = CUE_TIMER_DONE; len = 3; break;
+        case AUDIO_CUE_KEY_MENU:   steps = CUE_KEY_MENU;   len = 1; break;
+        case AUDIO_CUE_KEY_UP:     steps = CUE_KEY_UP;     len = 3; break;
+        case AUDIO_CUE_KEY_DOWN:   steps = CUE_KEY_DOWN;   len = 1; break;
+        case AUDIO_CUE_KEY_INPUT:  steps = CUE_KEY_INPUT;  len = 1; break;
+        case AUDIO_CUE_KEY_AUTO:   steps = CUE_KEY_AUTO;   len = 1; break;
+        case AUDIO_CUE_KEY_POWER:  steps = CUE_KEY_POWER;  len = 1; break;
+        case AUDIO_CUE_LONG_PRESS: steps = CUE_LONG_PRESS; len = 5; break;
         default: return;
     }
     cue_cancel();
@@ -828,7 +849,7 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                     int mo = 0, dy = 0, sh = 0;
                     char lbl[16] = {0};
                     if (sscanf(line + 10, "%d-%d %d %15[^\r\n]", &mo, &dy, &sh, lbl) == 4 &&
-                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh <= 15) {
+                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh < 35) {
                         uint8_t slot = MAX_SPECIAL_EVENTS;
                         for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
                             special_event_t tmp = {0};
@@ -877,7 +898,6 @@ int main(void) {
     (void)telemetry_load(&tel);
     g_shared.last_outage_min = tel.last_outage_min;
     g_shared.cum_bat_min     = tel.cum_bat_min;
-    (void)settings_load_ext(&g_shared.ext);
 
     ds3231_state_t rtc = {0};
     if (!ds3231_read_state(&rtc)) {
@@ -1194,10 +1214,12 @@ int main(void) {
             switch (msg.cmd) {
                 case CORE_CMD_SET_TIME:
                     (void)ds3231_set_time(msg.p1, msg.p2, 0);
+                    next_rtc_ms = now_ms;
                     break;
                 case CORE_CMD_SET_DATE: {
                     uint8_t dow = calc_dow_ds3231((uint16_t)(2000u + msg.p1), msg.p2, msg.p3);
                     (void)ds3231_set_date(msg.p1, msg.p2, msg.p3, dow);
+                    next_rtc_ms = now_ms;
                     break;
                 }
                 case CORE_CMD_SAVE_SETTINGS:
@@ -1815,6 +1837,7 @@ static void clamp_ext(ext_settings_t *e) {
     if ((e->clock_face & 0x07u) > 2u) e->clock_face &= 0xF8u;
     if (((e->clock_face >> 3) & 0x1Fu) > 17u) e->clock_face &= 0x07u;
     if (e->smart_mode > 1)  e->smart_mode = 1;
+    if (EXT_GET_DIGIT_FX(*e) > 4u) EXT_SET_DIGIT_FX(*e, 4u);
 }
 
 static bool read_ext_slot(uint16_t mem_addr, ext_record_t *rec) {

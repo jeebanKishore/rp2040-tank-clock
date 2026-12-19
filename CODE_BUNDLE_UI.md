@@ -535,7 +535,7 @@ static bool is_pre_alarm_sunrise(const shared_state_t *st) {
 
 // Polls ADC0/ADC2 with debounce, deadband hold, and hold-to-repeat + velocity on UP/DOWN/AUTO
 static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held,
-                            bool *menu_held, bool *input_held, uint8_t *step_size,
+                            bool *menu_held, bool *input_held, bool *down_held, uint8_t *step_size,
                             ui_btn_t *tap, ui_btn_t *hold) {
     static ui_btn_t stable = BTN_NONE, cand = BTN_NONE;
     static uint8_t cnt = 0;
@@ -597,6 +597,7 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held,
     *power_held = (stable == BTN_POWER);
     *menu_held  = (stable == BTN_MENU);
     *input_held = (stable == BTN_INPUT);
+    *down_held  = (stable == BTN_DOWN);
     return evt;
 }
 
@@ -655,6 +656,7 @@ static void send_audio_cue(shared_state_t *shared, spin_lock_t *lock, audio_cue_
 
 // Handshakes exclusive ownership of I2C0/GP7/GP8 from Core 0 during hw_selftest_run()
 static void run_selftest_with_yield(shared_state_t *shared, spin_lock_t *lock) {
+    max7219_set_intensity_cap(0x0Fu);
     uint32_t irq = spin_lock_blocking(lock);
     shared->core1_req_bus_yield = true;
     spin_unlock(lock, irq);
@@ -1159,6 +1161,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t peek_until_ms = 0;
     uint32_t shimmer_start_ms = 0;
     uint8_t  last_shimmer_hr = 0xFF;
+    uint32_t lp_pulse_until_ms = 0;
     // 1-touch Quick Timer (long-press INPUT on VIEW_CLOCK)
     static const uint16_t QT_PRESETS_SEC[5] = {300u, 600u, 900u, 1500u, 2700u};
     bool     qt_active = false;
@@ -1177,6 +1180,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     bool sw_run = false;
 
     game_id_t active_game = GAME_SNAKE;
+    uint16_t  game_session_best = 0;
     show_id_t active_show = SHOW_RAIN;
 
     int8_t cur_d[4] = {-1, -1, -1, -1};
@@ -1322,10 +1326,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         }
 
         // Poll keypad
-        bool is_rep = false, power_held = false, menu_held = false, input_held = false;
+        bool is_rep = false, power_held = false, menu_held = false, input_held = false, down_held = false;
         uint8_t key_step = 1u;
         ui_btn_t tap = BTN_NONE, hold = BTN_NONE;
-        ui_btn_t btn = poll_keypad(now_ms, &is_rep, &power_held, &menu_held, &input_held, &key_step, &tap, &hold);
+        ui_btn_t btn = poll_keypad(now_ms, &is_rep, &power_held, &menu_held, &input_held, &down_held, &key_step, &tap, &hold);
         if (btn != BTN_NONE && !is_rep) press_origin = screen;
         if (btn == BTN_UP) edit_dir = 1; else if (btn == BTN_DOWN) edit_dir = -1;
         if (is_rep) last_rep_ms = now_ms;
@@ -1339,7 +1343,17 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 btn = BTN_NONE; swallow = true;
             } else if (!is_rep && st.settings.sound_en &&
                        screen != VIEW_PLAY_GAME) {
-                send_audio_cue(shared, lock, AUDIO_CUE_TICK);
+                audio_cue_t kcue = AUDIO_CUE_TICK;
+                switch (btn) {
+                    case BTN_MENU:  kcue = AUDIO_CUE_KEY_MENU;  break;
+                    case BTN_UP:    kcue = AUDIO_CUE_KEY_UP;    break;
+                    case BTN_DOWN:  kcue = AUDIO_CUE_KEY_DOWN;  break;
+                    case BTN_INPUT: kcue = AUDIO_CUE_KEY_INPUT; break;
+                    case BTN_AUTO:  kcue = AUDIO_CUE_KEY_AUTO;  break;
+                    case BTN_POWER: kcue = AUDIO_CUE_KEY_POWER; break;
+                    default: break;
+                }
+                send_audio_cue(shared, lock, kcue);
             }
             if (!st.usb_present) {
                 bat_wake_until_ms = now_ms + BAT_KEY_WAKE_MS;
@@ -1470,6 +1484,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
         }
 
+        if (hold != BTN_NONE) {
+            if (st.settings.sound_en && screen != VIEW_PLAY_GAME) {
+                send_audio_cue(shared, lock, AUDIO_CUE_LONG_PRESS);
+            }
+            lp_pulse_until_ms = now_ms + 120u;
+        }
         // Desk Lock 2 s INPUT hold detector for guarded submenus
         bool input_long_fired = false;
         if ((screen == VIEW_SUB_ALRMS || screen == VIEW_SUB_SETUP) && st.ext.desk_lock && input_held) {
@@ -1629,6 +1649,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_INPUT) {
                         active_game = (game_id_t)sub_idx; menu_slide_step = 0;
+                        game_session_best = 0;
                         mini_games_start(active_game, now_ms);
                         screen = VIEW_PLAY_GAME;
                     }
@@ -2056,7 +2077,14 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 max7219_set_module_intensities(active_mod_brt);
             } else {
                 for (int m = 0; m < MAX7219_NUM_MODULES; m++) active_mod_brt[m] = fader.cur;
-                max7219_set_intensity(fader.cur);
+                if (lp_pulse_until_ms != 0 && (int32_t)(lp_pulse_until_ms - now_ms) > 0) {
+                    uint8_t pv = (uint8_t)(fader.cur + 3u);
+                    if (pv > 15u) pv = 15u;
+                    for (int m = 0; m < MAX7219_NUM_MODULES; m++) active_mod_brt[m] = pv;
+                    max7219_set_intensity(pv);
+                } else {
+                    max7219_set_intensity(fader.cur);
+                }
             }
         }
 
@@ -2196,15 +2224,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 } else if (al_eta_until_ms != 0 && (int32_t)(al_eta_until_ms - now_ms) > 0) {
                     draw_or_scroll(al_eta_buf, now_ms);
                 } else if (brt_hud_until_ms != 0 && (int32_t)(brt_hud_until_ms - now_ms) > 0) {
+                    uint16_t bdur = anim_scale_dur(180u);
                     if (b_step_t > 0) {
-                        uint8_t px = ease_out_px(now_ms - b_slide_start_t_ms, anim_scale_dur(180u), 8u);
-                        if (px >= 8u) { b_step_t = 0; b_old_t = b_cur_t; }
-                        else b_step_t = px;
+                        uint32_t el = now_ms - b_slide_start_t_ms;
+                        if (el >= bdur) { b_step_t = 0; b_old_t = b_cur_t; }
+                        else { uint8_t px = ease_out_px(el, bdur, 8u); b_step_t = (px < 1u) ? 1u : px; }
                     }
                     if (b_step_o > 0) {
-                        uint8_t px = ease_out_px(now_ms - b_slide_start_o_ms, anim_scale_dur(180u), 8u);
-                        if (px >= 8u) { b_step_o = 0; b_old_o = b_cur_o; }
-                        else b_step_o = px;
+                        uint32_t el = now_ms - b_slide_start_o_ms;
+                        if (el >= bdur) { b_step_o = 0; b_old_o = b_cur_o; }
+                        else { uint8_t px = ease_out_px(el, bdur, 8u); b_step_o = (px < 1u) ? 1u : px; }
                     }
                     uint8_t show_b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
                     render_brt_hud(b_old_t, b_cur_t, b_step_t,
@@ -2242,7 +2271,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             } else if (screen == VIEW_PLAY_GAME) {
                 uint16_t sc = 0;
                 bool eat = false;
-                if (!mini_games_step(map_game_btn(btn), now_ms, &sc, &eat)) {
+                if (!mini_games_step(map_game_btn(btn), down_held, now_ms, &sc, &eat)) {
+                    if (game_session_best > sc) sc = game_session_best;
                     if (active_game == GAME_SNAKE && sc > st.settings.snake_hi) {
                         clock_settings_t out = st.settings;
                         out.snake_hi = sc;
@@ -2263,8 +2293,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     }
                     fader_set_target(&fader, (st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS), 0, false, now_ms);
                     screen = VIEW_SUB_GAMES;
-                } else if (eat && st.settings.sound_en) {
-                    send_audio_cue(shared, lock, AUDIO_CUE_TICK);
+                } else {
+                    if (sc > game_session_best) game_session_best = sc;
+                    if (eat && st.settings.sound_en) {
+                        send_audio_cue(shared, lock, AUDIO_CUE_TICK);
+                    }
                 }
             } else if (screen == VIEW_PLAY_SHOW) {
                 if (shuffle_hud_until_ms != 0 && (int32_t)(shuffle_hud_until_ms - now_ms) > 0) {
@@ -2529,7 +2562,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         if (absolute_time_diff_us(now_abs, next_frame) < 0) {
             next_frame = delayed_by_us(now_abs, frame_us);
         }
-        bool ud = (APP_ULTRADIM_DUTY_Q4 > 0u) && !disp_sleep && fader.cur == 0u &&
+#if APP_ULTRADIM_DUTY_Q4 > 0u
+        bool ud = !disp_sleep && fader.cur == 0u &&
                   screen != VIEW_PLAY_SHOW && screen != VIEW_PLAY_GAME &&
                   st.alarm_ringing == 0 && !pwr_stopping &&
                   (!st.usb_present || (st.settings.brightness == 0u && st.ext.smart_mode && is_night_window(st.hour, st.min)));
@@ -2543,10 +2577,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 }
                 max7219_set_shutdown(false);
             }
-            sleep_until(next_frame);
-        } else {
-            sleep_until(next_frame);
         }
+#endif
+        sleep_until(next_frame);
     }
 }
 ```
@@ -3318,7 +3351,7 @@ void fx_render(uint8_t fx, const uint8_t *old_cols, const uint8_t *new_cols,
             if (p < 128u) {
                 int h = 4 - (int)((ease_q8(p * 2u) * 4u) / 256u);
                 for (int c = 0; c < FX_W; c++) {
-                    for (int r = 0; r < 4; r++) { if (N(c, r)) PUT(c, r); }
+                    for (int r = 0; r < 4 - h; r++) { if (N(c, r)) PUT(c, r); }
                     if (h > 0) {
                         for (int d = 4 - h; d < 4; d++) {
                             int sr = ((d - (4 - h)) * 4) / h;
@@ -3331,7 +3364,7 @@ void fx_render(uint8_t fx, const uint8_t *old_cols, const uint8_t *new_cols,
                 int h = (int)((ease_q8((p - 128u) * 2u) * 4u) / 256u);
                 for (int c = 0; c < FX_W; c++) {
                     for (int r = 0; r < 4; r++) { if (N(c, r)) PUT(c, r); }
-                    for (int r = 4; r < 8; r++) { if (O(c, r)) PUT(c, r); }
+                    for (int r = 4 + h; r < 8; r++) { if (O(c, r)) PUT(c, r); }
                     if (h > 0) {
                         for (int d = 4; d < 4 + h; d++) {
                             int sr = 4 + ((d - 4) * 4) / h;
@@ -3659,8 +3692,24 @@ static const uint8_t BNC_SHADES[6] = {0x01, 0x04, 0x08, 0x02, 0x06, 0x0C};
 
 // Breakout demo state
 static int32_t sb_bx_q8 = 8 * 256, sb_by_q8 = 4 * 256, sb_dx_q8 = 100, sb_dy_q8 = 65;
+static int8_t  sb_py = 3;
 static uint8_t sb_bricks[15];
 static uint8_t sb_stage = 0;
+static uint8_t sb_charge_cnt = 0;
+static bool    sb_blaster = false;
+static int8_t  sb_bolt_x = -1, sb_bolt_y = 0;
+static uint8_t sb_flash[MAX7219_NUM_MODULES] = {3, 3, 3, 3, 3};
+static uint32_t sb_flash_ms = 0;
+
+static void sb_load_stage(uint8_t stg) {
+    uint8_t s = stg & 3u;
+    for (int i = 0; i < 15; i++) {
+        if (s == 0)      sb_bricks[i] = (i & 1) ? 0xAAu : 0x55u;         // Checkerboard
+        else if (s == 1) sb_bricks[i] = (i % 2 == 0) ? 0xFFu : 0x00u;    // Vertical walls
+        else if (s == 2) sb_bricks[i] = (i < 8) ? (uint8_t)(0xFFu >> i) : 0x3Cu; // Chevron
+        else             sb_bricks[i] = 0xFFu;                           // Full solid wall
+    }
+}
 
 // Equalizer state
 static uint8_t eq_peak[13];
@@ -3777,9 +3826,15 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         neko_x_q8 = -8 * 256;
     } else if (id == SHOW_BOUNCE) {
         bnc_x = 0; bnc_y = 0; bnc_dx = 1; bnc_dy = 1; bnc_shade_idx = 0; bnc_corner_until_ms = 0;
+        max7219_set_intensity(BNC_SHADES[0]);
     } else if (id == SHOW_BREAKOUT) {
-        sb_bx_q8 = 8 * 256; sb_by_q8 = 4 * 256; sb_dx_q8 = 100; sb_dy_q8 = 65; sb_stage = 0;
-        for (int i = 0; i < 15; i++) sb_bricks[i] = (i & 1) ? 0xAAu : 0x55u;
+        sb_bx_q8 = 6 * 256; sb_by_q8 = 4 * 256;
+        sb_dx_q8 = 54; sb_dy_q8 = 36;
+        sb_py = 3; sb_stage = 0; sb_charge_cnt = 0;
+        sb_blaster = false; sb_bolt_x = -1;
+        sb_load_stage(0);
+        memset(sb_flash, 3, sizeof(sb_flash));
+        sb_flash_ms = 0;
     } else if (id == SHOW_EQUALIZER) {
         memset(eq_peak, 0, sizeof(eq_peak));
     } else if (id == SHOW_FIREWORKS) {
@@ -3815,9 +3870,9 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         memset(sand_grid, 0, sizeof(sand_grid));
         sand_drain = false;
     } else if (id == SHOW_ORBIT) {
-        ob_x[0] = 8 * 256;  ob_y[0] = 4 * 256; ob_vx[0] = 0;  ob_vy[0] = 42;
-        ob_x[1] = 32 * 256; ob_y[1] = 4 * 256; ob_vx[1] = 0;  ob_vy[1] = -38;
-        ob_x[2] = 20 * 256; ob_y[2] = 1 * 256; ob_vx[2] = 52; ob_vy[2] = 0;
+        ob_x[0] = 8 * 256;  ob_y[0] = 4 * 256; ob_vx[0] = 0;  ob_vy[0] = 16;
+        ob_x[1] = 32 * 256; ob_y[1] = 4 * 256; ob_vx[1] = 0;  ob_vy[1] = -15;
+        ob_x[2] = 20 * 256; ob_y[2] = 1 * 256; ob_vx[2] = 36; ob_vy[2] = 0;
     } else if (id == SHOW_STRING) {
         memset(st_y, 0, sizeof(st_y));
         memset(st_v, 0, sizeof(st_v));
@@ -4103,27 +4158,133 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         }
     } else if (id == SHOW_BREAKOUT) {
         s_next_ms = now_ms + 8u;
-        sb_bx_q8 += sb_dx_q8; sb_by_q8 += sb_dy_q8;
-        int bx = (int)(sb_bx_q8 >> 8), by = (int)(sb_by_q8 >> 8);
-        if (by <= 0) { sb_by_q8 = 0; sb_dy_q8 = (sb_dy_q8 < 0) ? -sb_dy_q8 : sb_dy_q8; }
-        if (by >= 7) { sb_by_q8 = 7 * 256; sb_dy_q8 = (sb_dy_q8 > 0) ? -sb_dy_q8 : sb_dy_q8; }
-        if (bx >= 39) { sb_bx_q8 = 39 * 256; sb_dx_q8 = -sb_dx_q8; }
-        int py = by - 1 + (int)((s_tick >> 7) % 3u) - 1;
-        if (py < 0) py = 0;
-        if (py > 5) py = 5;
-        if (bx <= 1) { sb_bx_q8 = 2 * 256; sb_dx_q8 = (sb_dx_q8 < 0) ? -sb_dx_q8 : sb_dx_q8; }
-        uint8_t z[MAX7219_NUM_MODULES] = {2, 2, 2, 2, 2};
+        // Smooth decaying 5-zone impact flash
+        if ((int32_t)(now_ms - sb_flash_ms) >= 0) {
+            sb_flash_ms = now_ms + 16u;
+            for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+                if (sb_flash[m] > 3u) sb_flash[m]--;
+            }
+            max7219_set_module_intensities(sb_flash);
+        }
+
+        int prev_bx = (int)(sb_bx_q8 >> 8);
+        sb_bx_q8 += sb_dx_q8;
+        sb_by_q8 += sb_dy_q8;
+        int bx = (int)(sb_bx_q8 >> 8);
+        int by = (int)(sb_by_q8 >> 8);
+
+        // Top, bottom, and right wall bounces
+        if (sb_by_q8 <= 0) {
+            sb_by_q8 = 0;
+            sb_dy_q8 = (sb_dy_q8 < 0) ? -sb_dy_q8 : sb_dy_q8;
+            if (sb_dy_q8 < 18) sb_dy_q8 = 18;
+        } else if (sb_by_q8 >= 7 * 256) {
+            sb_by_q8 = 7 * 256;
+            sb_dy_q8 = (sb_dy_q8 > 0) ? -sb_dy_q8 : sb_dy_q8;
+            if (sb_dy_q8 > -18) sb_dy_q8 = -18;
+        }
+        if (sb_bx_q8 >= 39 * 256) {
+            sb_bx_q8 = 39 * 256;
+            sb_dx_q8 = (sb_dx_q8 > 0) ? -sb_dx_q8 : sb_dx_q8;
+        }
+        bx = (int)(sb_bx_q8 >> 8);
+        by = (int)(sb_by_q8 >> 8);
+
+        // Predictive AI paddle tracking with oscillating aim offset (hits all 3 zones)
+        if ((s_tick % 4u) == 0) {
+            int aim = by - 1;
+            if (sb_dx_q8 < 0) {
+                int off = (int)((s_tick >> 6) % 3u) - 1; // -1, 0, +1
+                aim = by - 1 + off;
+            }
+            if (aim < 0) aim = 0;
+            if (aim > 5) aim = 5;
+            if (sb_py < aim) sb_py++;
+            else if (sb_py > aim) sb_py--;
+        }
+
+        // Paddle bounce with realistic variable deflection angles
+        if (bx <= 1) {
+            sb_bx_q8 = 2 * 256;
+            sb_dx_q8 = 46 + (int32_t)(next_rng() % 16u);
+            if (by <= sb_py) {
+                sb_dy_q8 = -(56 + (int32_t)(next_rng() % 26u));
+            } else if (by >= sb_py + 2) {
+                sb_dy_q8 = (56 + (int32_t)(next_rng() % 26u));
+            } else {
+                int32_t mag = 22 + (int32_t)(next_rng() % 26u);
+                sb_dy_q8 = (next_rng() & 1u) ? mag : -mag;
+            }
+            sb_flash[0] = 12u;
+        }
+
+        // Brick collision (handles horizontal & vertical faces + jitter to prevent loops)
         if (bx >= 24 && bx <= 38 && by >= 0 && by < 8 && (sb_bricks[bx - 24] & (1u << by))) {
             sb_bricks[bx - 24] &= (uint8_t)~(1u << by);
-            sb_dx_q8 = -sb_dx_q8;
-            z[bx / 8] = 0x0F;
+            if (prev_bx != bx) sb_dx_q8 = -sb_dx_q8;
+            else               sb_dy_q8 = -sb_dy_q8;
+            sb_dy_q8 += (int32_t)((int)(next_rng() % 11u) - 5);
+            if (sb_dy_q8 > 85) sb_dy_q8 = 85;
+            if (sb_dy_q8 < -85) sb_dy_q8 = -85;
+            if (sb_dy_q8 >= 0 && sb_dy_q8 < 18) sb_dy_q8 = 18;
+            if (sb_dy_q8 < 0 && sb_dy_q8 > -18) sb_dy_q8 = -18;
+            sb_flash[bx / 8] = 0x0Fu;
+            if (++sb_charge_cnt >= 5u) {
+                sb_charge_cnt = 0;
+                sb_blaster = true;
+            }
         }
+
+        // Auto-fire charged blaster at a row containing bricks
+        if (sb_blaster && sb_bolt_x < 0) {
+            int row = sb_py + 1;
+            bool row_has_brick = false;
+            for (int i = 0; i < 15; i++) {
+                if (sb_bricks[i] & (1u << row)) { row_has_brick = true; break; }
+            }
+            if (row_has_brick) {
+                sb_blaster = false;
+                sb_bolt_x = 2;
+                sb_bolt_y = (int8_t)row;
+                sb_flash[0] = 11u;
+            }
+        }
+        if (sb_bolt_x >= 0) {
+            if ((s_tick & 1u) == 0) sb_bolt_x += 1; // Smooth readable bolt, every col 24..38
+            if (sb_bolt_x >= 24 && sb_bolt_x <= 38) {
+                int bi = sb_bolt_x - 24;
+                if (sb_bricks[bi] & (1u << sb_bolt_y)) {
+                    sb_bricks[bi] &= (uint8_t)~(1u << sb_bolt_y);
+                    sb_flash[sb_bolt_x / 8] = 0x0Fu;
+                    sb_bolt_x = -1;
+                }
+            }
+            if (sb_bolt_x > 39) sb_bolt_x = -1;
+        }
+
+        // Stage clear -> celebrate flash & load next layout
         bool any = false;
-        for (int i = 0; i < 15; i++) if (sb_bricks[i]) any = true;
-        if (!any) { sb_stage++; for (int i = 0; i < 15; i++) sb_bricks[i] = (sb_stage & 1) ? 0xFFu : ((i & 1) ? 0xAAu : 0x55u); }
-        max7219_set_module_intensities(z);
-        for (int r = 0; r < 3; r++) fb_set(fb, 1, py + r);
-        for (int i = 0; i < 15; i++) for (int y = 0; y < 8; y++) if (sb_bricks[i] & (1u << y)) fb_set(fb, 24 + i, y);
+        for (int i = 0; i < 15; i++) if (sb_bricks[i]) { any = true; break; }
+        if (!any) {
+            sb_stage++;
+            sb_load_stage(sb_stage);
+            sb_bx_q8 = 6 * 256;
+            sb_by_q8 = (int32_t)((1 + (next_rng() % 6u)) * 256);
+            sb_dx_q8 = 54;
+            sb_dy_q8 = (next_rng() & 1u) ? 38 : -38;
+            sb_bolt_x = -1;
+            for (int m = 0; m < MAX7219_NUM_MODULES; m++) sb_flash[m] = 14u;
+        }
+
+        // Draw paddle (center blinks when blaster armed), bricks, bolt, ball
+        for (int r = 0; r < 3; r++) {
+            if (r == 1 && sb_blaster && ((now_ms / 83u) & 1u)) continue;
+            fb_set(fb, 1, sb_py + r);
+        }
+        for (int i = 0; i < 15; i++) {
+            for (int y = 0; y < 8; y++) if (sb_bricks[i] & (1u << y)) fb_set(fb, 24 + i, y);
+        }
+        if (sb_bolt_x >= 0) fb_set(fb, sb_bolt_x, sb_bolt_y);
         fb_set(fb, bx, by);
     } else if (id == SHOW_BOUNCE) {
         s_next_ms = now_ms + 8u;
@@ -4131,15 +4292,19 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             uint8_t pulse = (((now_ms / 80u) & 1u) == 0) ? 0x0Fu : 0x00u;
             max7219_set_intensity(pulse);
         } else {
-            bnc_corner_until_ms = 0;
+            if (bnc_corner_until_ms != 0) {
+                bnc_corner_until_ms = 0;
+                max7219_set_intensity(BNC_SHADES[bnc_shade_idx]);
+            }
             if ((s_tick % 5u) == 0) {
-                int nx = bnc_x + bnc_dx, ny = bnc_y + bnc_dy;
-                bool hx = false, hy = false;
-                if (nx < 0) { nx = 0; bnc_dx = 1; hx = true; }
-                else if (nx >= W) { nx = W - 1; bnc_dx = -1; hx = true; }
-                if (ny < 0) { ny = 0; bnc_dy = 1; hy = true; }
-                else if (ny >= H) { ny = H - 1; bnc_dy = -1; hy = true; }
-                bnc_x = (int8_t)nx; bnc_y = (int8_t)ny;
+                bnc_x = (int8_t)(bnc_x + bnc_dx);
+                bnc_y = (int8_t)(bnc_y + bnc_dy);
+                bool hx = (bnc_x <= 0 || bnc_x >= W - 1);
+                bool hy = (bnc_y <= 0 || bnc_y >= H - 1);
+                if (bnc_x <= 0) { bnc_x = 0; bnc_dx = 1; }
+                else if (bnc_x >= W - 1) { bnc_x = W - 1; bnc_dx = -1; }
+                if (bnc_y <= 0) { bnc_y = 0; bnc_dy = 1; }
+                else if (bnc_y >= H - 1) { bnc_y = H - 1; bnc_dy = -1; }
                 if (hx && hy) {
                     bnc_corner_until_ms = now_ms + 400u;
                 } else if (hx || hy) {
@@ -4354,7 +4519,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         for (int x = 0; x < W; x++) {
             int16_t hl = (x > 0) ? wt_h[x - 1] : wt_h[0];
             int16_t hr = (x < W - 1) ? wt_h[x + 1] : wt_h[W - 1];
-            int32_t acc = ((int32_t)hl + hr - 2 * wt_h[x]) / 12 - wt_v[x] / 28;
+            int32_t acc = ((int32_t)hl + hr - 2 * wt_h[x]) / 12 - wt_v[x] / 28 - wt_h[x] / 64;
             wt_v[x] = (int16_t)(wt_v[x] + acc);
         }
         uint8_t z[MAX7219_NUM_MODULES] = {2, 2, 2, 2, 2};
@@ -4401,12 +4566,13 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         max7219_set_module_intensities(z);
     } else if (id == SHOW_CRADLE) {
         s_next_ms = now_ms + 8u;
+        static const uint8_t SWING_16[16] = {0, 1, 2, 2, 3, 3, 4, 4, 4, 4, 3, 3, 2, 2, 1, 0};
         uint16_t ph = (uint16_t)((s_tick >> 1) % 64u);
         uint8_t z[MAX7219_NUM_MODULES] = {3, 3, 3, 3, 3};
         int off_l = 0, off_r = 0;
-        if (ph < 16) off_l = (int)SINE_32[ph];
+        if (ph < 16) off_l = (int)SWING_16[ph];
         else if (ph < 32) { int s = (ph - 16) / 3; if (s < 5) z[s] = 0x0F; }
-        else if (ph < 48) off_r = (int)SINE_32[ph - 32];
+        else if (ph < 48) { int r = (int)SWING_16[ph - 32]; off_r = (r > 3) ? 3 : r; }
         else { int s = 4 - (ph - 48) / 3; if (s >= 0 && s < 5) z[s] = 0x0F; }
         max7219_set_module_intensities(z);
         for (int m = 0; m < 5; m++) {
@@ -4430,6 +4596,13 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             ob_x[i] += ob_vx[i];
             ob_y[i] += ob_vy[i];
             int cx = (int)(ob_x[i] >> 8), cy = (int)(ob_y[i] >> 8);
+            if (cx < -4 || cx > W + 3 || cy < -4 || cy > H + 3) {
+                ob_x[i] = (i == 0) ? 8 * 256 : (i == 1 ? 32 * 256 : 20 * 256);
+                ob_y[i] = (i == 2) ? 1 * 256 : 4 * 256;
+                ob_vx[i] = (i == 2) ? 36 : 0;
+                ob_vy[i] = (i == 0) ? 16 : (i == 1 ? -15 : 0);
+                continue;
+            }
             if (cx >= 0 && cx < W && cy >= 0 && cy < H) {
                 fb_set(fb, cx, cy);
                 int m = cx / 8;
@@ -4668,7 +4841,8 @@ void mini_games_start(game_id_t id, uint32_t seed);
 
 // Returns false if user pressed BACK (exit game), true otherwise.
 // Sets *new_score > 0 when a score event occurs (e.g. food eaten).
-bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool *eat_chirp);
+bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
+                     uint16_t *out_score, bool *eat_chirp);
 
 #endif // MINI_GAMES_H
 ```
@@ -4832,7 +5006,8 @@ void mini_games_start(game_id_t id, uint32_t seed) {
     }
 }
 
-bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool *eat_chirp) {
+bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
+                     uint16_t *out_score, bool *eat_chirp) {
     *eat_chirp = false;
     if (btn == GB_BACK) { *out_score = g_score; return false; }
 
@@ -4881,7 +5056,7 @@ bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool 
             }
         }
     } else if (g_game == GAME_DINO) {
-        dino_duck = (btn == GB_DOWN);
+        dino_duck = down_held;
         if ((btn == GB_UP || btn == GB_OK) && dino_y_q8 >= 6 * 256) {
             dino_vy_q8 = -310;
         } else if (btn == GB_DOWN && dino_y_q8 < 6 * 256) {
@@ -4987,7 +5162,7 @@ bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool 
             }
         }
         if (brk_bolt_x >= 0) {
-            brk_bolt_x += 2;
+            brk_bolt_x += 1;
             if (brk_bolt_x >= 24 && brk_bolt_x <= 38) {
                 int bi = brk_bolt_x - 24;
                 if (brk_bricks[bi] & (1u << brk_bolt_y)) {
@@ -5096,7 +5271,7 @@ bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool 
                 int f = ((now_ms / 140u) & 1u);
                 fb_set(fb, ox, py); fb_set(fb, ox + 1, py + f); fb_set(fb, ox + 2, py);
                 if (ox >= 2 && ox <= 6) {
-                    if (dino_otype[i] == 3 && !dino_duck && dy <= 5) { g_game_over = true; *out_score = g_score; return true; }
+                    if (dino_otype[i] == 3 && !dino_duck) { g_game_over = true; *out_score = g_score; return true; }
                     if (dino_otype[i] == 4 && dy >= 4) { g_game_over = true; *out_score = g_score; return true; }
                 }
             }
