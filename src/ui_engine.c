@@ -146,14 +146,18 @@ static bool is_pre_alarm_sunrise(const shared_state_t *st) {
 
 // Polls ADC0/ADC2 with debounce, deadband hold, and hold-to-repeat + velocity on UP/DOWN/AUTO
 static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held,
-                            bool *menu_held, bool *input_held, uint8_t *step_size) {
+                            bool *menu_held, bool *input_held, uint8_t *step_size,
+                            ui_btn_t *tap, ui_btn_t *hold) {
     static ui_btn_t stable = BTN_NONE, cand = BTN_NONE;
     static uint8_t cnt = 0;
     static uint32_t next_rep_ms = 0;
     static uint32_t press_start_ms = 0;
+    static bool hold_fired = false;
 
     *is_repeat = false;
     *step_size = 1u;
+    *tap = BTN_NONE;
+    *hold = BTN_NONE;
     uint16_t r1 = keypad_adc_read_raw(KEY1_ADC_CH);
     uint16_t r2 = keypad_adc_read_raw(KEY2_ADC_CH);
 
@@ -174,9 +178,11 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held,
     if (raw_btn != stable) {
         if (raw_btn == cand) {
             if (++cnt >= APP_KEY_DEBOUNCE_SAMPLES) {
+                if (stable != BTN_NONE && !hold_fired) *tap = stable;
                 stable = raw_btn;
                 cnt = 0;
                 press_start_ms = now_ms;
+                hold_fired = false;
                 next_rep_ms = now_ms + APP_KEY_REPEAT_DELAY_MS;
                 evt = stable;
             }
@@ -186,6 +192,8 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held,
         }
     } else {
         cnt = 0;
+        uint32_t hms = (stable == BTN_MENU) ? 2000u : (stable == BTN_INPUT) ? 1000u : (stable == BTN_UP) ? 800u : 0u;
+        if (hms && !hold_fired && (uint32_t)(now_ms - press_start_ms) >= hms) { hold_fired = true; *hold = stable; }
         if ((stable == BTN_UP || stable == BTN_DOWN || stable == BTN_AUTO) &&
             (int32_t)(now_ms - next_rep_ms) >= 0) {
             next_rep_ms = now_ms + ((stable == BTN_AUTO) ? APP_AUTO_REPEAT_RATE_MS : APP_KEY_REPEAT_RATE_MS);
@@ -692,8 +700,6 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint8_t ed_h = 12, ed_m = 0, ed_y = 26, ed_mo = 12, ed_d = 18;
     clock_settings_t ed_cfg = {0};
     ext_settings_t ed_ext = {0};
-    uint32_t menu_hold_start_ms = 0;
-    bool menu_hold_fired = false;
     uint32_t input_hold_start_ms = 0;
     bool input_hold_fired = false;
     uint32_t lock_hud_until_ms = 0;
@@ -708,8 +714,6 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     bool     qt_active = false;
     uint8_t  qt_idx = 0;
     uint32_t qt_commit_ms = 0;
-    uint32_t qt_hold_start_ms = 0;
-    bool     qt_hold_fired = false;
     char     qt_buf[12] = {0};
     bool     show_shuffle = false;
     uint32_t next_shuffle_ms = 0;
@@ -785,6 +789,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SET_ANIM_SPEED, STR_SET_DIGIT_FX, STR_SET_HWTEST
     };
 
+    bool swallow = false;
     while (true) {
         uint32_t now_ms = to_ms_since_boot(get_absolute_time());
 
@@ -848,12 +853,14 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         // Poll keypad
         bool is_rep = false, power_held = false, menu_held = false, input_held = false;
         uint8_t key_step = 1u;
-        ui_btn_t btn = poll_keypad(now_ms, &is_rep, &power_held, &menu_held, &input_held, &key_step);
+        ui_btn_t tap = BTN_NONE, hold = BTN_NONE;
+        ui_btn_t btn = poll_keypad(now_ms, &is_rep, &power_held, &menu_held, &input_held, &key_step, &tap, &hold);
+        if (btn != BTN_NONE && !is_rep) swallow = false;
         if (btn != BTN_NONE) {
             last_input_ms = now_ms;
             if (tmr_done) {
                 tmr_done = false;
-                btn = BTN_NONE;
+                btn = BTN_NONE; swallow = true;
             } else if (!is_rep && st.settings.sound_en &&
                        screen != VIEW_PLAY_GAME) {
                 send_audio_cue(shared, lock, AUDIO_CUE_TICK);
@@ -864,7 +871,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     disp_sleep = false;
                     max7219_set_shutdown(false);
                     fader_set_target(&fader, BAT_FIXED_BRIGHTNESS, 0, false, now_ms);
-                    btn = BTN_NONE;
+                    btn = BTN_NONE; swallow = true;
                 }
             } else if (user_sleep && disp_sleep && btn != BTN_POWER) {
                 // Manual Sleep 3 s peek without clearing user_sleep
@@ -872,7 +879,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 max7219_set_shutdown(false);
                 fader_set_target(&fader, 0x02u, 0, false, now_ms);
                 peek_until_ms = now_ms + 3000u;
-                btn = BTN_NONE;
+                btn = BTN_NONE; swallow = true;
             }
         }
 
@@ -890,7 +897,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 if (btn != BTN_NONE) {
                     send_cmd(shared, lock, CORE_CMD_STOP_ALARM, 0, 0, 0, NULL);
                     off_hud_until_ms = now_ms + APP_ALARM_OFF_HUD_MS;
-                    btn = BTN_NONE;
+                    btn = BTN_NONE; swallow = true;
                 }
             } else if (power_held) {
                 if (!pwr_stopping) {
@@ -902,15 +909,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     pwr_stopping = false;
                     off_hud_until_ms = now_ms + APP_ALARM_OFF_HUD_MS;
                 }
-                btn = BTN_NONE;
+                btn = BTN_NONE; swallow = true;
             } else {
                 pwr_stopping = false;
                 if (btn != BTN_NONE && btn != BTN_POWER) {
                     send_cmd(shared, lock, CORE_CMD_SNOOZE_ALARM, 0, 0, 0, NULL);
                     snooze_hud_until_ms = now_ms + SNOOZE_ANIM_MS;
-                    btn = BTN_NONE;
+                    btn = BTN_NONE; swallow = true;
                 } else if (btn == BTN_POWER) {
-                    btn = BTN_NONE; // Short POWER press does not stop alarm
+                    btn = BTN_NONE; swallow = true; // Short POWER press does not stop alarm
                 }
             }
         } else if (st.snooze_alarm_id != 0 && screen == VIEW_CLOCK && power_held) {
@@ -923,12 +930,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 pwr_stopping = false;
                 snz_off_until_ms = now_ms + APP_ALARM_OFF_HUD_MS;
             }
-            btn = BTN_NONE;
+            btn = BTN_NONE; swallow = true;
         } else {
             pwr_stopping = false;
         }
 
         // Manual Sleep 3 s peek auto-return
+        if (swallow) { tap = BTN_NONE; hold = BTN_NONE; }
         if (st.usb_present && user_sleep && !disp_sleep && peek_until_ms != 0 &&
             (int32_t)(now_ms - peek_until_ms) >= 0) {
             peek_until_ms = 0;
@@ -956,50 +964,22 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             }
         }
 
-        // Hold MENU 2 s on VIEW_CLOCK to toggle Desk Lock
-        if (screen == VIEW_CLOCK && menu_held) {
-            if (menu_hold_start_ms == 0) {
-                menu_hold_start_ms = now_ms;
-                menu_hold_fired = false;
-            } else if (!menu_hold_fired && (uint32_t)(now_ms - menu_hold_start_ms) >= 2000u) {
-                menu_hold_fired = true;
-                ed_ext = st.ext;
-                ed_ext.desk_lock = (uint8_t)!ed_ext.desk_lock;
-                st.ext.desk_lock = ed_ext.desk_lock;
-                send_ext_cmd(shared, lock, &ed_ext);
-                send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
-                lock_hud_str = ed_ext.desk_lock ? STR_LOCKED : STR_UNLOCKED;
-                lock_hud_until_ms = now_ms + 1500u;
-                btn = BTN_NONE;
-            }
-        } else {
-            menu_hold_start_ms = 0;
-            menu_hold_fired = false;
-        }
-
-        // 1-touch Quick Timer: long-press INPUT (1 s) on VIEW_CLOCK cycles presets
-        if (screen == VIEW_CLOCK && input_held && !st.alarm_ringing) {
-            if (qt_hold_start_ms == 0) {
-                qt_hold_start_ms = now_ms;
-                qt_hold_fired = false;
-            } else if (!qt_hold_fired && (uint32_t)(now_ms - qt_hold_start_ms) >= 1000u) {
-                qt_hold_fired = true;
-                if (!qt_active) {
-                    qt_active = true;
-                    qt_idx = 0;
-                } else {
-                    qt_idx = (uint8_t)((qt_idx + 1u) % 5u);
-                }
-                tmr_set_sec = QT_PRESETS_SEC[qt_idx];
-                tmr_rem_ms = tmr_set_sec * 1000u;
+        if (screen == VIEW_CLOCK && (btn == BTN_MENU || btn == BTN_UP || btn == BTN_DOWN || btn == BTN_INPUT)) btn = BTN_NONE;
+        if (screen == VIEW_CLOCK && st.alarm_ringing == 0) {
+            if (hold == BTN_MENU) {
+                ed_ext = st.ext; ed_ext.desk_lock = (uint8_t)!ed_ext.desk_lock; st.ext.desk_lock = ed_ext.desk_lock;
+                send_ext_cmd(shared, lock, &ed_ext); send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
+                lock_hud_str = ed_ext.desk_lock ? STR_LOCKED : STR_UNLOCKED; lock_hud_until_ms = now_ms + 1500u;
+            } else if (hold == BTN_INPUT) {
+                if (!qt_active) { qt_active = true; qt_idx = 0; } else { qt_idx = (uint8_t)((qt_idx + 1u) % 5u); }
+                tmr_set_sec = QT_PRESETS_SEC[qt_idx]; tmr_rem_ms = tmr_set_sec * 1000u;
                 snprintf(qt_buf, sizeof(qt_buf), "QT %02uM", (unsigned)(tmr_set_sec / 60u));
-                qt_commit_ms = now_ms + 1500u;
-                send_audio_cue(shared, lock, AUDIO_CUE_TICK);
-                btn = BTN_NONE;
-            }
-        } else {
-            qt_hold_start_ms = 0;
-            qt_hold_fired = false;
+                qt_commit_ms = now_ms + 1500u; send_audio_cue(shared, lock, AUDIO_CUE_TICK);
+            } else if (hold == BTN_UP) {
+                ed_ext = st.ext; ed_ext.clock_face = (uint8_t)((ed_ext.clock_face + 1u) % 3u); st.ext.clock_face = ed_ext.clock_face;
+                send_ext_cmd(shared, lock, &ed_ext); send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
+            } else if (tap == BTN_MENU) { screen = VIEW_TOP_MENU; top_idx = 0; }
+            else if (tap == BTN_UP || tap == BTN_DOWN || tap == BTN_INPUT) { screen = VIEW_INFO; info_enter_ms = now_ms; info_page = 0; }
         }
         if (qt_active && (int32_t)(now_ms - qt_commit_ms) >= 0) {
             qt_active = false;
@@ -1036,22 +1016,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         if (btn != BTN_NONE) {
             switch (screen) {
                 case VIEW_CLOCK:
-                    if (btn == BTN_MENU) { screen = VIEW_TOP_MENU; top_idx = 0; }
-                    else if (btn == BTN_UP && is_rep) {
-                        // Long-press UP cycles clock faces (0 -> 1 -> 2 -> 0)
-                        ed_ext = st.ext;
-                        ed_ext.clock_face = (uint8_t)((ed_ext.clock_face + 1u) % 3u);
-                        st.ext.clock_face = ed_ext.clock_face;
-                        send_ext_cmd(shared, lock, &ed_ext);
-                        send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
-                    }
-                    else if (btn == BTN_UP || btn == BTN_DOWN || btn == BTN_INPUT) { screen = VIEW_INFO; info_enter_ms = now_ms; }
-                    else if (btn == BTN_AUTO && st.usb_present) {
+                    if (btn == BTN_AUTO && st.usb_present) {
                         uint8_t prev_b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
                         uint8_t b = prev_b;
                         if (is_rep) {
                             if (b < 1 || b > 16) b = 1;
-                            else b = (uint8_t)(((b - 1u + 3u) % 16u) + 1u);
+                            else b = (uint8_t)((b + 3u > 16u) ? 16u : (b + 3u));
                         } else {
                             // Clean cycle: 0 (AUTO) -> 1 (0x00) -> 2 (0x01) ... -> 16 (0x0F) -> 0 (AUTO)
                             b = (uint8_t)((b >= 16u) ? 0u : (b + 1u));
@@ -1488,8 +1458,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (btn == BTN_MENU || btn == BTN_POWER) {
                         if (st.usb_present) fader_set_target(&fader, compute_usb_brightness(&st), 0, false, now_ms);
                         screen = VIEW_SUB_SETUP;
-                    } else if (btn == BTN_UP) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 1u) % 17u);
-                    else if (btn == BTN_DOWN) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 16u) % 17u);
+                    } else if (btn == BTN_UP) { if (ed_cfg.brightness < 16u) ed_cfg.brightness++; }
+                    else if (btn == BTN_DOWN) { if (ed_cfg.brightness > 0u) ed_cfg.brightness--; }
                     else if (btn == BTN_INPUT) {
                         send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
                         send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
