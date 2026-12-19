@@ -1,3 +1,14 @@
+// ============================================================================
+// settings_store.c — Fault-tolerant A/B ping-pong AT24C32 EEPROM persistence
+// ============================================================================
+// Partitions (CRC16-protected, dual-slot alternating writes for power-loss safety):
+//   0x0000 / 0x0020 : TKC4 — Core clock settings & Alarm 1/2
+//   0x0040 / 0x0060 : TKX1 — Extended UX settings, Alarm 3, font/FX/face
+//   0x0080 / 0x00A0 : TKT1 — Power-outage & cumulative battery telemetry
+//   0x00C0 / 0x00E0 : TKG1 — Arcade game high scores
+//   0x0100..0x01FF  : EVT1 — 8-slot Special Dates table
+// ============================================================================
+
 #include "settings_store.h"
 #include "config.h"
 #include "hardware/i2c.h"
@@ -33,6 +44,7 @@ static uint16_t calc_crc16(const uint8_t *data, size_t len) {
     return crc;
 }
 
+// Clamp core clock settings to safe hardware/UI ranges.
 static void clamp_settings(clock_settings_t *cfg) {
     if (cfg->fmt_24h > 1)    cfg->fmt_24h = 0;
     if (cfg->brightness > 16) cfg->brightness = 0;
@@ -56,6 +68,7 @@ static bool read_slot(uint16_t mem_addr, eeprom_record_t *rec) {
     return (rec->magic == SETTINGS_MAGIC && rec->crc == expected && rec->seq > 0);
 }
 
+// Populate out with factory-default core clock settings.
 void settings_load_defaults(clock_settings_t *out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
@@ -74,6 +87,7 @@ void settings_load_defaults(clock_settings_t *out) {
     out->snake_hi   = 0;
 }
 
+// Load the newest valid TKC4 core settings record (falls back to defaults).
 bool settings_load_eeprom(clock_settings_t *out) {
     if (!out) return false;
     eeprom_record_t rec_a = {0};
@@ -105,6 +119,7 @@ bool settings_load_eeprom(clock_settings_t *out) {
     return false;
 }
 
+// Persist core settings to the inactive A/B slot with incremented sequence & CRC16.
 bool settings_save_eeprom(const clock_settings_t *in) {
     if (!in) return false;
     // Skip redundant write if unchanged (wear leveling)
@@ -202,6 +217,7 @@ void settings_load_ext_defaults(ext_settings_t *out) {
     out->anim_cfg       = (4u << 2); // Default SMOOTH + ODOMETER
 }
 
+// Load the newest valid TKX1 extended settings record (falls back to defaults).
 bool settings_load_ext(ext_settings_t *out) {
     if (!out) return false;
     ext_record_t rec_a = {0};
@@ -233,6 +249,7 @@ bool settings_load_ext(ext_settings_t *out) {
     return false;
 }
 
+// Persist extended settings to the inactive A/B TKX1 slot with CRC16.
 bool settings_save_ext(const ext_settings_t *in) {
     if (!in) return false;
     if (s_ext_last_seq > 0 && memcmp(in, &s_ext_last_saved, sizeof(*in)) == 0) {
@@ -330,6 +347,7 @@ static bool read_tel_slot(uint16_t mem_addr, tel_record_t *rec) {
     return (rec->magic == TEL_MAGIC && rec->crc == expected && rec->seq > 0);
 }
 
+// Load the newest valid TKT1 outage/battery telemetry record.
 bool telemetry_load(telemetry_store_t *out) {
     if (!out) return false;
     tel_record_t rec_a = {0};
@@ -358,6 +376,7 @@ bool telemetry_load(telemetry_store_t *out) {
     return false;
 }
 
+// Persist outage/battery telemetry to the inactive A/B TKT1 slot with CRC16.
 bool telemetry_save(const telemetry_store_t *in) {
     if (!in) return false;
     if (s_tel_last_seq > 0 && memcmp(in, &s_tel_last_saved, sizeof(*in)) == 0) {
@@ -407,6 +426,7 @@ typedef struct {
 
 _Static_assert(sizeof(evt_record_t) <= 32, "AT24C32 event page overflow");
 
+// Load Special Date slot idx (0..MAX_SPECIAL_EVENTS-1); returns false if empty/bad CRC.
 bool event_load(uint8_t idx, special_event_t *out) {
     if (!out || idx >= MAX_SPECIAL_EVENTS) return false;
     uint16_t mem_addr = (uint16_t)(EVT_BASE_ADDR + (uint16_t)idx * 32u);
@@ -431,6 +451,7 @@ bool event_load(uint8_t idx, special_event_t *out) {
     return true;
 }
 
+// Write Special Date slot idx with magic header and CRC16.
 bool event_save(uint8_t idx, const special_event_t *in) {
     if (!in || idx >= MAX_SPECIAL_EVENTS) return false;
     uint16_t mem_addr = (uint16_t)(EVT_BASE_ADDR + (uint16_t)idx * 32u);
@@ -457,6 +478,7 @@ bool event_save(uint8_t idx, const special_event_t *in) {
     return true;
 }
 
+// Clear Special Date slot idx by invalidating its magic header.
 bool event_delete(uint8_t idx) {
     if (idx >= MAX_SPECIAL_EVENTS) return false;
     special_event_t empty = {0};
@@ -495,6 +517,7 @@ static bool read_scores_slot(uint16_t mem_addr, scores_record_t *rec) {
     return (rec->magic == SCORES_MAGIC && rec->crc == expected && rec->seq > 0);
 }
 
+// Load the newest valid TKG1 high-scores record (zero-initializes if missing).
 bool settings_load_scores(game_scores_t *out) {
     if (!out) return false;
     scores_record_t rec_a = {0};
@@ -523,6 +546,7 @@ bool settings_load_scores(game_scores_t *out) {
     return false;
 }
 
+// Persist arcade high scores to the inactive A/B TKG1 slot with CRC16.
 bool settings_save_scores(const game_scores_t *in) {
     if (!in) return false;
     if (s_sc_last_seq > 0 && memcmp(in, &s_sc_last_saved, sizeof(*in)) == 0) {

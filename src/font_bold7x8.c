@@ -1,6 +1,15 @@
+// ============================================================================
+// font_bold7x8.c — Selectable 7x8 bold clock-digit font sets + 4x5 AM/PM
+// ============================================================================
+// Each digit is stored as 7 column bytes (LSB = top row 0, bit 7 = bottom row 7).
+// Four selectable styles match SETTINGS -> FONT:
+//   0 = CLASSIC, 1 = IBM BIOS, 2 = ARCADE, 3 = SPECTRUM
+// ============================================================================
+
 #include "font_bold7x8.h"
 #include <stddef.h>
 
+// Currently active clock-digit style (0..3)
 static uint8_t s_font_style = 0;
 
 // 0: CLASSIC (bold 2-px rounded, senior-citizen friendly default)
@@ -59,14 +68,18 @@ static const uint8_t DIGITS_SPECTRUM[10][7] = {
     {0x00, 0x06, 0x49, 0x49, 0x49, 0x3E, 0x00}, // 9
 };
 
-static const uint8_t GLYPH_A[4] = {0x1E, 0x05, 0x05, 0x1E}; // 4x5 'A'
-static const uint8_t GLYPH_P[4] = {0x1F, 0x05, 0x05, 0x02}; // 4x5 'P'
-static const uint8_t GLYPH_SP[4] = {0x00, 0x00, 0x00, 0x00};
+// Compact 4x5 AM/PM glyphs (used when Module [0] has room for the larger badge)
+static const uint8_t GLYPH_A[4]  = {0x1E, 0x05, 0x05, 0x1E}; // 4x5 'A'
+static const uint8_t GLYPH_P[4]  = {0x1F, 0x05, 0x05, 0x02}; // 4x5 'P'
+static const uint8_t GLYPH_SP[4] = {0x00, 0x00, 0x00, 0x00}; // Blank fallback
 
+// Select the active clock-digit font style (masked to 0..3).
 void font_bold7x8_set_style(uint8_t style_id) {
     s_font_style = style_id & 0x03u;
 }
 
+// Return pointer to 7 column bytes for digit 0..9 in the active font style,
+// or NULL if digit is out of range.
 const uint8_t *font_bold7x8_digit(uint8_t digit) {
     if (digit > 9) return NULL;
     switch (s_font_style) {
@@ -77,6 +90,7 @@ const uint8_t *font_bold7x8_digit(uint8_t digit) {
     }
 }
 
+// Return pointer to 4 column bytes for 'A', 'P', or blank space.
 const uint8_t *font_bold7x8_ampm(char ch) {
     if (ch == 'A') return GLYPH_A;
     if (ch == 'P') return GLYPH_P;

@@ -1,3 +1,12 @@
+// ============================================================================
+// main.c — Core 0 entry point: inputs, RTC/EEPROM, power, alarms, audio, CLI
+// ============================================================================
+// Core 0 owns I2C0 (DS3231 + AT24C32), ADC0/ADC2 keypad sampling, GP7 (IP5306),
+// GP8 active buzzer sequencer, GP22 USB sense, GP23 1 Hz SQW/alarm IRQ,
+// USB CDC serial CLI, dynamic 48/125 MHz sysclk scaling, and 4 s watchdog.
+// Core 1 runs ui_engine_run() exclusively for SPI0 rendering at 120 Hz.
+// ============================================================================
+
 #include "config.h"
 #include "app_config.h"
 #include "ds3231.h"
@@ -49,6 +58,7 @@ static volatile uint8_t  g_cue_len   = 0;
 static volatile uint8_t  g_cue_idx   = 0;
 static volatile alarm_id_t g_cue_tid = -1;
 
+// Non-blocking hardware-alarm callback stepping the multi-stage buzzer cue sequencer.
 static int64_t cue_timer_cb(alarm_id_t id, void *user_data) {
     (void)id; (void)user_data;
     if (!g_cue_steps || g_cue_idx >= g_cue_len) {
@@ -62,6 +72,7 @@ static int64_t cue_timer_cb(alarm_id_t id, void *user_data) {
     return (int64_t)step->dur_ms * 1000; // microseconds to next step
 }
 
+// Cancel any active buzzer cue sequence and drive GP8 LOW immediately.
 static void cue_cancel(void) {
     if (g_cue_tid >= 0) {
         cancel_alarm(g_cue_tid);
@@ -73,6 +84,7 @@ static void cue_cancel(void) {
     gpio_put(PIN_BUZZER, 0);
 }
 
+// Start playing a distinct tactile/feedback buzzer pattern by audio_cue_t ID.
 static void cue_start(audio_cue_t cue) {
     const cue_step_t *steps = NULL;
     uint8_t len = 0;
@@ -102,6 +114,7 @@ static void cue_start(audio_cue_t cue) {
 static volatile uint32_t g_gp23_edge_ms = 0;
 static volatile uint32_t g_gp23_edges   = 0;
 
+// SRAM-resident GP23 falling-edge ISR for DS3231 1 Hz SQW / battery alarm IRQ.
 static void __not_in_flash_func(gp23_irq_cb)(uint gpio, uint32_t events) {
     if (gpio == PIN_RTC_SQW_INT && (events & GPIO_IRQ_EDGE_FALL)) {
         g_gp23_edge_ms = to_ms_since_boot(get_absolute_time());
@@ -126,6 +139,7 @@ static void core1_entry(void) {
     ui_engine_run(&g_shared, g_lock);
 }
 
+// Return true if repeat mode (0=DAILY, 1=WEEKDAYS, 2=WEEKENDS, 3=ONCE) matches dow.
 static bool alarm_day_matches(uint8_t mode, uint8_t dow) {
     // DS3231 DOW: 1=Sun, 2=Mon .. 6=Fri, 7=Sat
     if (mode == 1) return (dow >= 2 && dow <= 6); // WEEKDAYS
@@ -183,6 +197,7 @@ static bool al3_day_matches(const ext_settings_t *ext, uint8_t y00_99, uint8_t m
     }
 }
 
+// Add minutes to (h, m) wrapping modulo 24 hours.
 static void add_minutes(uint8_t h, uint8_t m, uint8_t add, uint8_t *oh, uint8_t *om) {
     uint16_t tot = (uint16_t)h * 60u + (uint16_t)m + add;
     tot %= (24u * 60u);
@@ -196,7 +211,7 @@ static uint32_t epoch_from_ymdhms(uint8_t y00, uint8_t mo, uint8_t dy,
     return d * 86400u + (uint32_t)hh * 3600u + (uint32_t)mm * 60u + (uint32_t)ss;
 }
 
-// Non-blocking USB CDC Serial CLI (SYNC, STAT, TEST, AL, EVENT ADD/LIST/DEL)
+// Non-blocking USB CDC Serial CLI: SYNC, STAT, TEST, AL, SYS, EVENT ADD/LIST/DEL.
 static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                          clock_settings_t *cfg, telemetry_store_t *tel) {
     static char line[96];
@@ -368,6 +383,7 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
     }
 }
 
+// Core 0 entry point: hardware init, Core 1 launch, and main supervisory loop.
 int main(void) {
     // 1. Safe output states first (GP7/GP8 LOW)
     power_mgr_init();

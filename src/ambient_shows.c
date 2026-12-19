@@ -1,3 +1,11 @@
+// ============================================================================
+// ambient_shows.c — 42 full-screen 120 Hz 5-zone ambient & AI demo shows
+// ============================================================================
+// Includes classic ambient effects, Hindu iconography, Q16 physics simulations
+// (LAVA, WATER, SAND, CRADLE, ORBIT, STRING), HEART/ECG, and AI auto-play demos
+// for all 6 arcade games. Uses switch(id) jump tables and zero heap allocation.
+// ============================================================================
+
 #include "ambient_shows.h"
 #include "anim_engine.h"
 #include "config.h"
@@ -9,6 +17,7 @@
 #define H 8
 
 static uint32_t s_rng = 0xCAFEBABEu;
+// Advance xorshift32 PRNG and return a pseudo-random 32-bit value.
 static uint32_t next_rng(void) {
     s_rng ^= s_rng << 13;
     s_rng ^= s_rng >> 17;
@@ -16,6 +25,7 @@ static uint32_t next_rng(void) {
     return s_rng;
 }
 
+// Safely set pixel (x, y) inside the 40x8 ambient show framebuffer.
 static void fb_set(uint8_t fb[MAX7219_NUM_MODULES][8], int x, int y) {
     if (x >= 0 && x < W && y >= 0 && y < H) {
         fb[x / 8][y] |= (uint8_t)(0x80u >> (x % 8));
@@ -195,6 +205,7 @@ static void draw_8x8_at(uint8_t fb[MAX7219_NUM_MODULES][8], int x_off, const uin
     }
 }
 
+// Seed Conway's Game of Life grid with pseudo-random live cells.
 static void seed_life(void) {
     life_gen = 0;
     for (int y = 0; y < H; y++) {
@@ -204,6 +215,7 @@ static void seed_life(void) {
     }
 }
 
+// Initialize internal state for ambient show id with deterministic seed.
 void ambient_shows_start(show_id_t id, uint32_t seed) {
     s_rng = seed ? seed : 0xCAFEBABEu;
     s_next_ms = 0;
@@ -341,6 +353,7 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
     }
 }
 
+// Advance and render one frame of ambient show id at timestamp now_ms.
 void ambient_shows_step(show_id_t id, uint32_t now_ms) {
     if (id >= SHOW_AI_SNAKE && id <= SHOW_AI_DINO) {
         mini_games_ai_step(now_ms);

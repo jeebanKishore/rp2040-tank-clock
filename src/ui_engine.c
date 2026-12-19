@@ -1,3 +1,12 @@
+// ============================================================================
+// ui_engine.c — Core 1 120 Hz display, menu, watch-face, and HUD engine
+// ============================================================================
+// Exclusively owns SPI0 (5x MAX7219 40x8 matrix). Reads Core 0's slimmed
+// shared_state_t snapshot via spinlock once per frame, handles keypad debounce
+// & repeat, renders 8 watch faces, menus, 15+ transition FX, odometer rolls,
+// retro USB plug/unplug animations, PC STATS dashboard, games, and 42 shows.
+// ============================================================================
+
 #include "ui_engine.h"
 #include "ambient_shows.h"
 #include "anim_engine.h"
@@ -100,6 +109,7 @@ static const uint8_t MINI_DIGIT_3X4[10][4] = {
     {0x07, 0x07, 0x01, 0x07}, // 9
 };
 
+// Check whether alarm id (1..3) is armed, snoozed, or currently ringing.
 static bool is_alarm_active(const shared_state_t *st, uint8_t id) {
     if (id == 1u) return (st->settings.al1_en != 0) || (st->snooze_alarm_id == 1u) || (st->alarm_ringing == 1u);
     if (id == 2u) return (st->settings.al2_en != 0) || (st->snooze_alarm_id == 2u) || (st->alarm_ringing == 2u);
@@ -107,6 +117,7 @@ static bool is_alarm_active(const shared_state_t *st, uint8_t id) {
     return false;
 }
 
+// Compute blink visibility for alarm id (fast=ringing, slow=snoozed, solid=armed).
 static bool is_alarm_vis(const shared_state_t *st, uint8_t id, uint32_t now_ms, bool blink_on) {
     if (st->alarm_ringing == id) return blink_on;
     if (st->snooze_alarm_id == id) return (((now_ms / 500u) & 1u) == 0);
@@ -193,6 +204,141 @@ static void draw_mini_lbl_3x4(uint8_t fb[MAX7219_NUM_MODULES][8], int x0, int y0
             if (rows[r] & (1u << (2 - c))) fb_put(fb, x0 + c, y0 + r);
         }
     }
+}
+
+static bool is_night_window(uint8_t hour, uint8_t min);
+static void fb_draw_char5x7(uint8_t fb[MAX7219_NUM_MODULES][8], int x0, int y0, char ch);
+static void text_to_fb(uint8_t fb[MAX7219_NUM_MODULES][8], const char *text);
+
+// Face 3: PROGRESS — HH:MM with live hour (top row) & minute/sec (bottom row) progress bars
+static void render_face_progress(const shared_state_t *st, uint8_t disp_hr,
+                                 uint32_t now_ms, bool blink_on) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    char hm[8];
+    snprintf(hm, sizeof(hm), "%02u:%02u", disp_hr, st->min);
+    int x = 1;
+    for (int i = 0; hm[i] != '\0'; i++) {
+        if (hm[i] == ':') {
+            fb_put(fb, x, 2); fb_put(fb, x, 5);
+            x += 2;
+        } else {
+            fb_draw_char5x7(fb, x, 0, hm[i]);
+            x += 6;
+        }
+    }
+    // Right side: bell + alternating 1/2/3 alarm badge
+    draw_bell_alarm_badge(fb, 30, 1, st, now_ms, blink_on);
+    // Row 7: smooth 40-px seconds progress bar
+    int spx = (int)((((uint32_t)st->sec * 1000u + (now_ms % 1000u)) * 40u) / 60000u);
+    if (spx > 40) spx = 40;
+    for (int c = 0; c < spx; c++) fb_put(fb, c, 7);
+    max7219_flush(fb);
+}
+
+// Face 4: BINARY BCD — 6-column Binary-Coded Decimal (HH : MM : SS)
+static void render_face_bcd(const shared_state_t *st, uint8_t disp_hr,
+                            uint32_t now_ms, bool blink_on) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    uint8_t digits[6] = {
+        (uint8_t)(disp_hr / 10u), (uint8_t)(disp_hr % 10u),
+        (uint8_t)(st->min / 10u), (uint8_t)(st->min % 10u),
+        (uint8_t)(st->sec / 10u), (uint8_t)(st->sec % 10u)
+    };
+    const int xs[6] = { 10, 14, 20, 24, 30, 34 };
+    for (int d = 0; d < 6; d++) {
+        for (int b = 0; b < 4; b++) {
+            int y = 7 - b * 2;
+            if (digits[d] & (1u << b)) {
+                fb_put(fb, xs[d],     y);
+                fb_put(fb, xs[d] + 1, y);
+            }
+        }
+    }
+    // Left side (Module [0]): alarm badge
+    draw_bell_alarm_badge(fb, 0, 2, st, now_ms, blink_on);
+    // Separator ticks between HH, MM, SS
+    fb_put(fb, 18, 7);
+    fb_put(fb, 28, 7);
+    max7219_flush(fb);
+}
+
+// Face 5: DAY + DATE — Alternates HH:MM with Day-of-Week + Date every 4 s
+static void render_face_day_date(const shared_state_t *st, uint8_t disp_hr,
+                                 uint32_t now_ms, bool blink_on) {
+    static const char *const DOW3[7] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    char line[16];
+    if (((now_ms / 1000u) % 6u) < 4u) {
+        snprintf(line, sizeof(line), "%u:%02u", disp_hr, st->min);
+        text_to_fb(fb, line);
+        draw_bell_alarm_badge(fb, 31, 2, st, now_ms, blink_on);
+    } else {
+        uint8_t di = (st->day >= 1u && st->day <= 7u) ? (uint8_t)(st->day - 1u) : 0u;
+        snprintf(line, sizeof(line), "%s %02u", DOW3[di], st->date);
+        text_to_fb(fb, line);
+        if (st->settings.al1_en) fb_put(fb, 39, 7);
+        if (st->settings.al2_en) fb_put(fb, 37, 7);
+        if (st->ext.al3_en)      fb_put(fb, 35, 7);
+    }
+    max7219_flush(fb);
+}
+
+// Face 6: WORDISH — Human-friendly minimal half-word clock
+static void render_face_wordish(const shared_state_t *st, uint8_t disp_hr,
+                                uint32_t now_ms, bool blink_on) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    char line[16];
+    uint8_t next_h = disp_hr;
+    if (st->min == 45u) {
+        next_h = st->settings.fmt_24h ? (uint8_t)((disp_hr + 1u) % 24u) : (uint8_t)((disp_hr % 12u) + 1u);
+    }
+    if (st->min == 0u)       snprintf(line, sizeof(line), "%u OCK", disp_hr);
+    else if (st->min == 15u) snprintf(line, sizeof(line), "QTR %u", disp_hr);
+    else if (st->min == 30u) snprintf(line, sizeof(line), "HLF %u", disp_hr);
+    else if (st->min == 45u) snprintf(line, sizeof(line), "15T %u", next_h);
+    else                     snprintf(line, sizeof(line), "%u:%02u", disp_hr, st->min);
+    text_to_fb(fb, line);
+    if (st->min != 0u && st->min != 15u && st->min != 30u && st->min != 45u) {
+        draw_bell_alarm_badge(fb, 31, 2, st, now_ms, blink_on);
+    } else {
+        if (st->settings.al1_en) fb_put(fb, 39, 7);
+        if (st->settings.al2_en) fb_put(fb, 37, 7);
+        if (st->ext.al3_en)      fb_put(fb, 35, 7);
+    }
+    max7219_flush(fb);
+}
+
+// Face 7: NEON PULSE — HH:MM with 1 Hz SQW-synced bottom pulse wave
+static void render_face_neon_pulse(const shared_state_t *st, uint8_t disp_hr,
+                                   uint32_t now_ms, bool blink_on) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    char hm[8];
+    snprintf(hm, sizeof(hm), "%02u:%02u", disp_hr, st->min);
+    int x = 1;
+    for (int i = 0; hm[i] != '\0'; i++) {
+        if (hm[i] == ':') {
+            fb_put(fb, x, 2); fb_put(fb, x, 4);
+            x += 2;
+        } else {
+            fb_draw_char5x7(fb, x, 0, hm[i]);
+            x += 6;
+        }
+    }
+    draw_bell_alarm_badge(fb, 30, 1, st, now_ms, blink_on);
+    // Row 7: sweeping ECG blip synced to DS3231 1 Hz edge (flat in Smart night mode)
+    bool night_quiet = st->ext.smart_mode && is_night_window(st->hour, st->min);
+    if (night_quiet || !st->usb_present) {
+        for (int c = 0; c < 40; c += 2) fb_put(fb, c, 7);
+    } else {
+        uint32_t hb = st->sqw_locked ? ((now_ms - st->sqw_edge_ms) % 1000u) : (now_ms % 1000u);
+        int head = (int)((hb * 40u) / 1000u);
+        for (int c = 0; c < 40; c++) {
+            int d = head - c;
+            if (d < 0) d += 40;
+            if (d == 0 || d == 1 || d == 3) fb_put(fb, c, 7);
+        }
+    }
+    max7219_flush(fb);
 }
 
 // 4-in-1 bar-graph live PC telemetry dashboard on 40x8 (C:bar, R:bar, D:bar, N:dn/up)
@@ -318,6 +464,7 @@ static void odo_g_5x7(char ch, int x, int y, int clip_y0, int clip_y1, void *ctx
     }
 }
 
+// Draw text string s into the 40x8 framebuffer using proportional 5x7 font.
 static void text_to_fb(uint8_t fb[MAX7219_NUM_MODULES][8], const char *s) {
     if (!s) return;
     int total_w = font5x7_measure_text(s);
@@ -383,12 +530,14 @@ static void draw_digit_slide(uint8_t mod_fb[8], int start_col,
     }
 }
 
+// Return true during the Smart Clock night window (APP_NIGHT_START_HOUR..END).
 static bool is_night_window(uint8_t hour, uint8_t min) {
     return (hour >= APP_NIGHT_START_HOUR) ||
            (hour < APP_NIGHT_END_HOUR) ||
            (hour == APP_NIGHT_END_HOUR && min < APP_NIGHT_END_MIN);
 }
 
+// Compute target USB hardware brightness (0x00..0x0F) using manual or 4-zone circadian AUTO.
 static uint8_t compute_usb_brightness(const shared_state_t *state) {
     // Fixed brightness override from user settings (1..16 -> hw 0x00..0x0F)
     if (state->settings.brightness > 0) {
@@ -1201,6 +1350,7 @@ static uint32_t info_show(const char *s, uint32_t now_ms) {
     return APP_SCROLL_LEAD_MS + sc + APP_SCROLL_TAIL_MS + sc;
 }
 
+// Core 1 main loop: 120 Hz active UI/rendering, 10 Hz when display is asleep.
 void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     shared_state_t st = {0};
     {
@@ -1583,7 +1733,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 qt_commit_ms = now_ms + 1500u; send_audio_cue(shared, lock, AUDIO_CUE_TICK);
             } else if (hold == BTN_UP) {
                 ed_ext = st.ext;
-                EXT_SET_FACE(ed_ext, (EXT_GET_FACE(ed_ext) + 1u) % 3u);
+                EXT_SET_FACE(ed_ext, (EXT_GET_FACE(ed_ext) + 1u) % 8u);
                 EXT_SET_FACE(st.ext, EXT_GET_FACE(ed_ext));
                 send_ext_cmd(shared, lock, &ed_ext); send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
             } else if (tap == BTN_MENU) { screen = VIEW_TOP_MENU; top_idx = 0; }
@@ -2513,6 +2663,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     text_to_fb(ffb, line);
                     draw_bell_alarm_badge(ffb, 31, 2, &st, now_ms, blink_on);
                     max7219_flush(ffb);
+                } else if (EXT_GET_FACE(st.ext) == 3u) {
+                    render_face_progress(&st, disp_hr, now_ms, ((now_ms / 250u) & 1u) == 0);
+                } else if (EXT_GET_FACE(st.ext) == 4u) {
+                    render_face_bcd(&st, disp_hr, now_ms, ((now_ms / 250u) & 1u) == 0);
+                } else if (EXT_GET_FACE(st.ext) == 5u) {
+                    render_face_day_date(&st, disp_hr, now_ms, ((now_ms / 250u) & 1u) == 0);
+                } else if (EXT_GET_FACE(st.ext) == 6u) {
+                    render_face_wordish(&st, disp_hr, now_ms, ((now_ms / 250u) & 1u) == 0);
+                } else if (EXT_GET_FACE(st.ext) == 7u) {
+                    render_face_neon_pulse(&st, disp_hr, now_ms, ((now_ms / 250u) & 1u) == 0);
                 } else if (EXT_GET_FACE(st.ext) == 0u && st.ext.smart_mode &&
                            is_night_window(st.hour, st.min) && st.alarm_ringing == 0 && st.snooze_alarm_id == 0) {
                     // Smart Clock Anti-Burn-In Night Face: thin 5x7 digits + quiet bottom-right AL1/AL2/AL3 dots

@@ -1,3 +1,12 @@
+// ============================================================================
+// hw_selftest.c — Built-in factory/engineering hardware self-test suite
+// ============================================================================
+// Triggered by grounding GP20 at boot, selecting SETTINGS -> HARDWARE TEST,
+// or sending TEST over USB serial. Exercises display, brightness sweep,
+// DS3231 RTC/OSF/temp, non-destructive AT24C32 R/W, USB sense, SQW, buzzer,
+// optional IP5306 keep-alive pulse, and all 6 ADC keypad buttons.
+// ============================================================================
+
 #include "hw_selftest.h"
 #include "config.h"
 #include "ds3231.h"
@@ -10,9 +19,10 @@
 #include "hardware/watchdog.h"
 #include "pico/stdlib.h"
 
+// Reserved scratch address near end of 4 KB AT24C32 EEPROM (non-destructive)
 #define SELFTEST_EEPROM_ADDR 0x0FF0u
 
-// Nominal measured centers from v2 hardware bring-up
+// Nominal measured ADC centers from v2 hardware bring-up (for deviation display)
 #define NOM_K1_MENU   27
 #define NOM_K1_AUTO   558
 #define NOM_K1_DOWN   1300
@@ -20,11 +30,13 @@
 #define NOM_K2_UP     558
 #define NOM_K2_INPUT  1285
 
+// Non-destructive 4-byte AT24C32 read/write/verify/restore test at 0x0FF0.
 static bool eeprom_selftest(void) {
     uint8_t addr_buf[2] = {(uint8_t)(SELFTEST_EEPROM_ADDR >> 8),
                            (uint8_t)(SELFTEST_EEPROM_ADDR & 0xFFu)};
     uint8_t orig[4] = {0};
 
+    // 1. Read and save original bytes
     if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, addr_buf, 2, true,
                              RTC_I2C_TIMEOUT_US) != 2 ||
         i2c_read_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, orig, 4, false,
@@ -32,13 +44,15 @@ static bool eeprom_selftest(void) {
         return false;
     }
 
+    // 2. Write alternating test pattern
     uint8_t wr[6] = {addr_buf[0], addr_buf[1], 0xA5, 0x5A, 0x3C, 0xC3};
     if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, wr, 6, false,
                              RTC_I2C_TIMEOUT_US) != 6) {
         return false;
     }
-    sleep_ms(10);
+    sleep_ms(10); // Wait for AT24C32 internal page-write cycle (typ. 5 ms)
 
+    // 3. Read back and compare
     uint8_t rd[4] = {0};
     if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, addr_buf, 2, true,
                              RTC_I2C_TIMEOUT_US) != 2 ||
@@ -48,6 +62,7 @@ static bool eeprom_selftest(void) {
     }
     bool match = (memcmp(&wr[2], rd, 4) == 0);
 
+    // 4. Restore original bytes unconditionally
     uint8_t restore[6] = {addr_buf[0], addr_buf[1], orig[0], orig[1], orig[2], orig[3]};
     (void)i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, restore, 6, false,
                                RTC_I2C_TIMEOUT_US);
@@ -55,11 +70,13 @@ static bool eeprom_selftest(void) {
     return match;
 }
 
+// Draw a centered text label on the matrix and hold for hold_ms.
 static void show_step(const char *label, uint32_t hold_ms) {
     max7219_draw_text(label);
     sleep_ms(hold_ms);
 }
 
+// Scroll a message once across the 40x8 display at step_ms per column.
 static void scroll_once(const char *msg, uint32_t step_ms) {
     int total = (int)strlen(msg) * 6;
     for (int x = 0; x < total; x++) {
@@ -68,6 +85,7 @@ static void scroll_once(const char *msg, uint32_t step_ms) {
     }
 }
 
+// Run the full interactive engineering self-test sequence and return report.
 hw_selftest_report_t hw_selftest_run(void) {
     hw_selftest_report_t rep = {0};
     char buf[16];
@@ -85,7 +103,7 @@ hw_selftest_report_t hw_selftest_run(void) {
     // 1. Display segment sweep + Brightness levels (1.2s each with exact value)
     for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
         uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
-        memset(fb[m], 0xFF, 8);
+        memset(fb[m], 0xFF, 8); // Light all 64 LEDs in module m
         max7219_flush(fb);
         sleep_ms(120);
     }
@@ -98,7 +116,7 @@ hw_selftest_report_t hw_selftest_run(void) {
         show_step(buf, 1200);
         printf("[DISP] Brightness level %02u/15\n", b);
     }
-    max7219_set_intensity(0x02);
+    max7219_set_intensity(0x02); // Restore comfortable indoor level
 
     // 2. DS3231 RTC live tick (3s) + Temp + OSF
     ds3231_state_t rtc = {0};
@@ -138,7 +156,7 @@ hw_selftest_report_t hw_selftest_run(void) {
     for (int i = 0; i < 40; i++) {
         bool u = power_mgr_usb_present();
         if (u != prev_usb) {
-            power_mgr_buzzer_chirp(40);
+            power_mgr_buzzer_chirp(40); // Audible chirp on USB plug/unplug
             prev_usb = u;
         }
         rep.usb_present = u;
@@ -174,10 +192,10 @@ hw_selftest_report_t hw_selftest_run(void) {
     snprintf(buf, sizeof(buf), "I:%04u", r1);
     show_step(buf, 1000);
 
-    uint8_t mask = 0;
+    uint8_t mask = 0; // Bitmask of keys seen (0x3F = all 6 keys pressed)
     key1_id_t st1 = KEY1_IDLE, c1 = KEY1_IDLE;
     key2_id_t st2 = KEY2_IDLE, c2 = KEY2_IDLE;
-    uint8_t cnt1 = 0, cnt2 = 0;
+    uint8_t cnt1 = 0, cnt2 = 0; // 3-sample debounce counters
 
     show_step("KEYS ?", 100);
     absolute_time_t deadline = make_timeout_time_ms(12000);

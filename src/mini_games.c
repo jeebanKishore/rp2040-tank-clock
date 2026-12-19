@@ -1,3 +1,10 @@
+// ============================================================================
+// mini_games.c — 6 playable 40x8 arcade games + AI auto-play demo driver
+// ============================================================================
+// Games: SNAKE, JUMP, PONG, BREAKOUT, SPACE IMPACT, DINO RUN.
+// Uses fixed-size static state, xorshift32 PRNG, and zero heap allocation.
+// ============================================================================
+
 #include "mini_games.h"
 #include "config.h"
 #include "max7219.h"
@@ -9,6 +16,7 @@
 #define SNAKE_MAX 64
 
 static uint32_t g_rng = 0x12345678u;
+// Advance xorshift32 PRNG and return a pseudo-random 32-bit value.
 static uint32_t rng_next(void) {
     g_rng ^= g_rng << 13;
     g_rng ^= g_rng >> 17;
@@ -16,6 +24,7 @@ static uint32_t rng_next(void) {
     return g_rng;
 }
 
+// Safely set pixel (x, y) inside the 40x8 game framebuffer.
 static void fb_set(uint8_t fb[MAX7219_NUM_MODULES][8], int x, int y) {
     if (x >= 0 && x < ARENA_W && y >= 0 && y < ARENA_H) {
         fb[x / 8][y] |= (uint8_t)(0x80u >> (x % 8));
@@ -45,12 +54,14 @@ static int8_t ball_x, ball_y, ball_dx, ball_dy;
 // 5-zone impact flash state
 static uint8_t  g_mod_flash[MAX7219_NUM_MODULES];
 static uint32_t g_flash_decay_ms = 0;
+// Trigger a brief per-module hardware intensity flash at horizontal coordinate x.
 static void flash_trigger(int x, uint8_t level) {
     int m = x / 8;
     if (m >= 0 && m < MAX7219_NUM_MODULES && level > g_mod_flash[m]) {
         g_mod_flash[m] = level;
     }
 }
+// Decay active per-module impact flashes back toward base brightness base_b.
 static void flash_tick(uint32_t now_ms, uint8_t base_b) {
     if ((int32_t)(now_ms - g_flash_decay_ms) >= 0) {
         g_flash_decay_ms = now_ms + 16u;
@@ -110,6 +121,7 @@ static void spawn_food(void) {
     }
 }
 
+// Initialize and reset game state for the requested game_id_t.
 void mini_games_start(game_id_t id, uint32_t seed) {
     g_game = id;
     g_rng = seed ? seed : 0xA5A55A5Au;
@@ -154,6 +166,7 @@ void mini_games_start(game_id_t id, uint32_t seed) {
     }
 }
 
+// Advance the active game by one frame; returns false on game over.
 bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
                      uint16_t *out_score, bool *eat_chirp) {
     *eat_chirp = false;
@@ -493,6 +506,7 @@ static bool snake_ai_safe(int8_t dx, int8_t dy) {
     return true;
 }
 
+// Drive one frame of the active game with an autonomous AI player (ambient shows).
 void mini_games_ai_step(uint32_t now_ms) {
     if (g_game_over) {
         if (g_ai_restart_ms == 0) {

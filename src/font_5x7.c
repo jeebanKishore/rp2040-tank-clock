@@ -1,9 +1,17 @@
+// ============================================================================
+// font_5x7.c — Variable-width 5x7 ASCII font with 4 selectable styles
+// ============================================================================
+// Each glyph stores 5 column bytes (bit0 = top row 0 .. bit6 = bottom row 6).
+// Styles match SETTINGS -> FONT: 0=CLASSIC, 1=IBM BIOS, 2=ARCADE, 3=SPECTRUM.
+// ============================================================================
+
 #include "font_5x7.h"
 #include <stddef.h>
 
+// Single ASCII glyph table entry
 typedef struct {
-    char ch;
-    uint8_t cols[5];
+    char ch;         // ASCII character code
+    uint8_t cols[5]; // 5 vertical column bitmaps
 } font_entry_t;
 
 // 5x7 ASCII font (bit0 = top row .. bit6 = bottom row) with bold digits
@@ -100,6 +108,7 @@ static const font_entry_t FONT_TABLE[] = {
     {'z',  {0x44, 0x64, 0x54, 0x4C, 0x44}},
 };
 
+// Currently active 5x7 UI/scrolling font style (0..3)
 static uint8_t s_font5x7_style = 0;
 
 // IBM BIOS alternate glyphs (0-9 slashed/serifed, classic DOS terminals)
@@ -125,14 +134,18 @@ static const font_entry_t FONT_IBM_OVR[] = {
     {'W', {0x3F, 0x40, 0x30, 0x40, 0x3F}},
 };
 
+// Scratch buffer for procedurally transformed styles (ARCADE / SPECTRUM)
 static uint8_t s_synth_cols[5];
 
+// Set the active 5x7 UI/scrolling font style (masked to 0..3).
 void font5x7_set_style(uint8_t style_id) {
     s_font5x7_style = style_id & 0x03u;
 }
 
+// Return 5 column bytes for ASCII character ch in the active font style.
+// Falls back to space (' ') for unmapped characters.
 const uint8_t *font5x7_get_cols(char ch) {
-    const uint8_t *base = FONT_TABLE[0].cols;
+    const uint8_t *base = FONT_TABLE[0].cols; // Default to space
     for (unsigned i = 0; i < sizeof(FONT_TABLE) / sizeof(FONT_TABLE[0]); i++) {
         if (FONT_TABLE[i].ch == ch) {
             base = FONT_TABLE[i].cols;
@@ -141,7 +154,7 @@ const uint8_t *font5x7_get_cols(char ch) {
     }
 
     if (s_font5x7_style == 0 || ch == ' ') {
-        return base;
+        return base; // CLASSIC style or space needs no transform
     }
 
     if (s_font5x7_style == 1) { // IBM BIOS: DOS CP437 overrides
@@ -155,49 +168,54 @@ const uint8_t *font5x7_get_cols(char ch) {
         for (int c = 0; c < 5; c++) {
             uint8_t v = base[c];
             if (c > 0 && ch != ':' && ch != '.' && ch != ',' && ch != ';') {
-                v = (uint8_t)((v | base[c - 1]) & 0x7Fu);
+                v = (uint8_t)((v | base[c - 1]) & 0x7Fu); // OR with previous column
             }
             s_synth_cols[c] = v;
         }
         return s_synth_cols;
     }
 
-    // 3: SPECTRUM: sleek lifted thin style (clears bottom row / crisp top-aligned look)
+    // 3: SPECTRUM: sleek thin style (drop redundant doubled stems on digits)
     for (int c = 0; c < 5; c++) {
         uint8_t v = base[c];
-        // Drop redundant adjacent horizontal thickening on digits
         if (ch >= '0' && ch <= '9' && c > 0 && (base[c] == 0x7F && base[c - 1] == 0x7F)) {
-            v = 0x00;
+            v = 0x00; // Thin out double-thick vertical bars
         }
         s_synth_cols[c] = (uint8_t)(v & 0x7Fu);
     }
     return s_synth_cols;
 }
 
+// Return trimmed proportional glyph pointer and pixel width (1..5 px).
+// Control char '\x01' reserves a fixed 5 px blank slot.
 uint8_t font5x7_get_glyph(char ch, const uint8_t **out_cols) {
-    if (ch == '\x01') { if (out_cols) *out_cols = FONT_TABLE[0].cols; return 5u; }
+    if (ch == '\x01') {
+        if (out_cols) *out_cols = FONT_TABLE[0].cols;
+        return 5u;
+    }
     const uint8_t *cols = font5x7_get_cols(ch);
     if (ch == ' ') {
         if (out_cols) *out_cols = cols;
-        return 3u;
+        return 3u; // Fixed 3 px word space
     }
     int first = 0;
-    while (first < 5 && cols[first] == 0x00) first++;
+    while (first < 5 && cols[first] == 0x00) first++; // Trim leading blank cols
     int last = 4;
-    while (last >= first && cols[last] == 0x00) last--;
+    while (last >= first && cols[last] == 0x00) last--; // Trim trailing blank cols
     if (first > last) {
         if (out_cols) *out_cols = cols;
-        return 3u;
+        return 3u; // All-blank fallback width
     }
     if (out_cols) *out_cols = &cols[first];
     return (uint8_t)(last - first + 1);
 }
 
+// Measure total pixel width of a null-terminated string with 1 px kerning gaps.
 int font5x7_measure_text(const char *text) {
     if (!text || text[0] == '\0') return 0;
     int width = 0;
     for (int i = 0; text[i] != '\0'; i++) {
-        if (i > 0) width += 1;
+        if (i > 0) width += 1;                        // 1 px inter-glyph gap
         width += (int)font5x7_get_glyph(text[i], NULL);
     }
     return width;
