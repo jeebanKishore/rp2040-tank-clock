@@ -45,6 +45,7 @@ add_executable(tank_clock
     src/ambient_shows.c
     src/anim_engine.c
     src/odo_engine.c
+    src/fx_engine.c
     src/hw_selftest.c
 )
 
@@ -196,6 +197,7 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 #define APP_SHOW_CAP_MIN            0x03u
 #define APP_SHOW_CAP_SPAN           0x02u
 #define APP_ULTRADIM_DUTY_Q4        2u
+#define APP_FX_IN_MENUS             0
 
 // --- Odometer Roll Engine ---
 #define ODO_DUR_MS          300   /* clock digit roll */
@@ -325,7 +327,7 @@ typedef struct {
     uint16_t al3_anchor_day;  // days_since_2000() of first scheduled ring
     int8_t   temp_offset_q2;  // -20..+20 (-5.0 C .. +5.0 C in 0.25 C steps)
     uint8_t  desk_lock;       // 1 = guard SET TIME/DATE/ALARMS behind 2 s INPUT hold
-    uint8_t  clock_face;      // 0 = Bold 7x8, 1 = HH:MM:SS, 2 = HH:MM + Temp
+    uint8_t  clock_face;      // bits0..2 face (0..2), bits3..7 fx_ext (0=legacy,1..15 FX,16 SHUFFLE,17 HOUR)
     uint8_t  smart_mode;      // 1 = Smart Clock (night zero-motion + circadian dim + sunrise), 0 = OFF
     uint8_t  anim_cfg;        // Bits 0..1: anim_speed (0=SMOOTH,1=ZEN,2=CLASSIC,3=TURBO); Bits 2..4: digit_fx (0=ROLL,1=DROP,2=RAIN,3=WIPE,4=ODOMETER)
 } ext_settings_t;
@@ -334,6 +336,10 @@ typedef struct {
 #define EXT_GET_DIGIT_FX(e)   (((e).anim_cfg >> 2) & 0x07u)
 #define EXT_SET_ANIM_SPEED(e, s) ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x03u) | ((s) & 0x03u)))
 #define EXT_SET_DIGIT_FX(e, f)   ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x1Cu) | (((f) & 0x07u) << 2)))
+#define EXT_GET_FACE(e)        ((e).clock_face & 0x07u)
+#define EXT_SET_FACE(e, f)     ((e).clock_face = (uint8_t)(((e).clock_face & 0xF8u) | ((f) & 0x07u)))
+#define EXT_GET_FX_EXT(e)      (((e).clock_face >> 3) & 0x1Fu)
+#define EXT_SET_FX_EXT(e, x)   ((e).clock_face = (uint8_t)(((e).clock_face & 0x07u) | (((x) & 0x1Fu) << 3)))
 
 typedef struct {
     uint16_t breakout_hi;
@@ -1806,7 +1812,8 @@ static void clamp_ext(ext_settings_t *e) {
     if (e->temp_offset_q2 < -20) e->temp_offset_q2 = -20;
     if (e->temp_offset_q2 > 20)  e->temp_offset_q2 = 20;
     if (e->desk_lock > 1)   e->desk_lock = 0;
-    if (e->clock_face > 2)  e->clock_face = 0;
+    if ((e->clock_face & 0x07u) > 2u) e->clock_face &= 0xF8u;
+    if (((e->clock_face >> 3) & 0x1Fu) > 17u) e->clock_face &= 0x07u;
     if (e->smart_mode > 1)  e->smart_mode = 1;
 }
 

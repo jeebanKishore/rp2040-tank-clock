@@ -80,4 +80,5 @@ Strict bus ownership ensures zero bus contention:
 | `src/ambient_shows.c/.h` | 35 animations (ambient, anime, Hindu symbols, fire, matrix, ant, maze, sort) |
 | `src/anim_engine.c/.h` | Q16 tween/easing engine, ANIM SPEED, DIGIT FX |
 | `src/odo_engine.c/.h` | Reusable odometer-style vertical-roll engine (clock, menus, editors, timer; tap-origin release guard, intensity cap, ultra-dim PWM, TKC4 preserved) |
+| `src/fx_engine.c/.h` | 15 PowerPoint-style digit FX + SHUFFLE (16) + HOUR SPECIAL (17), packed in `clock_face` bits 3..7 (bits 0..2 = face) |
 | `src/hw_selftest.c/.h` | Standalone Engineering / Factory Self-Test mode |

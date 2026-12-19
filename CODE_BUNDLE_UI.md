@@ -302,6 +302,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock);
 #include "keypad_adc.h"
 #include "max7219.h"
 #include "mini_games.h"
+#include "fx_engine.h"
 #include "odo_engine.h"
 #include "settings_store.h"
 #include "pico/stdlib.h"
@@ -371,6 +372,28 @@ static void set_px(uint8_t mod_fb[8], int col, int row) {
     if (col >= 0 && col < 8 && row >= 0 && row < 8) {
         mod_fb[row] |= (uint8_t)(0x80u >> col);
     }
+}
+
+typedef struct { uint8_t (*fb)[8]; int x0; } fx_ctx_t;
+static void fx_put_clock(int x, int y, void *ctx) {
+    fx_ctx_t *k = (fx_ctx_t *)ctx;
+    int gx = k->x0 + x;
+    if (gx >= 0 && gx < MAX7219_NUM_MODULES * 8 && y >= 0 && y < 8) set_px(k->fb[gx / 8], gx % 8, y);
+}
+
+static uint8_t fx_resolve(const shared_state_t *st, bool hour_changed, bool midnight, uint32_t *seed) {
+    uint8_t x = (uint8_t)EXT_GET_FX_EXT(st->ext);
+    if (x >= 1u && x <= 15u) return x;
+    if (x == FXX_SHUFFLE) {
+        *seed = (*seed) * 1664525u + 1013904223u;
+        return (uint8_t)(1u + ((*seed >> 16) % 15u));
+    }
+    if (x == FXX_HOUR_SPECIAL) {
+        if (midnight) return FXX_TANK;
+        if (hour_changed) return FXX_MORPH;
+        return FXX_DISSOLVE;
+    }
+    return 0u;
 }
 
 /* Odometer glyph adapters: ctx points to uint8_t fb[MAX7219_NUM_MODULES][8]. */
@@ -707,11 +730,13 @@ static void draw_digit_fx(uint8_t mod_fb[8], int start_col,
 }
 
 static void render_clock_screen(const shared_state_t *st,
-                                const int8_t old_d[4], const int8_t new_d[4],
+                                int8_t old_d[4], const int8_t new_d[4],
                                 const uint8_t slide_step[4],
                                 uint8_t wave_frame, uint32_t now_ms, bool blink_on,
                                 bool tmr_run, uint32_t tmr_rem_ms, uint32_t tmr_set_sec,
-                                bool snap) {
+                                bool snap,
+                                uint8_t fx_cur[4], const uint32_t fx_t0[4],
+                                const uint16_t fx_dur[4], uint32_t fx_seed) {
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
 
     // Module [0]: Top-left = USB AC wave / Battery (blink 0.5 Hz if cum_bat_min >= 180)
@@ -761,28 +786,45 @@ static void render_clock_screen(const shared_state_t *st,
     static odo_row_t clk_odo;
     static bool clk_odo_init = false;
     static uint8_t clk_odo_face = 0xFF;
-    if (raw_dfx == 4u) {
+    bool use_fx_ext = false;
+    const int fx_dx[4] = {8, 16, 25, 33};
+    for (int i = 0; i < 4; i++) if (fx_cur[i] != 0u) { use_fx_ext = true; break; }
+    if (raw_dfx == 4u && !use_fx_ext) {
         char cs[5];
         for (int i = 0; i < 4; i++) {
             cs[i] = (new_d[i] >= 0 && new_d[i] <= 9) ? (char)('0' + new_d[i]) : ' ';
         }
         cs[4] = '\0';
         uint16_t dur = st->usb_present ? anim_scale_dur(ODO_DUR_MS) : 0u;
-        if (snap || !clk_odo_init || clk_odo_face != st->ext.clock_face || !st->usb_present) {
+        if (snap || !clk_odo_init || clk_odo_face != EXT_GET_FACE(st->ext) || !st->usb_present) {
             odo_row_init(&clk_odo, cs);
             clk_odo_init = true;
-            clk_odo_face = st->ext.clock_face;
+            clk_odo_face = EXT_GET_FACE(st->ext);
         } else {
             odo_row_set(&clk_odo, cs, 1, now_ms, dur, anim_scale_dur(ODO_STAGGER_MS), ODO_OVS_ENABLE);
         }
-        const int dx[4] = {8, 16, 25, 33};
-        odo_cell_draw(&clk_odo.c[0], dx[0], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
-        odo_cell_draw(&clk_odo.c[1], dx[1], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
-    } else {
+        odo_cell_draw(&clk_odo.c[0], fx_dx[0], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+        odo_cell_draw(&clk_odo.c[1], fx_dx[1], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+    } else if (!use_fx_ext) {
         clk_odo_init = false;
         uint8_t dfx = raw_dfx & 3u;
         draw_digit_fx(fb[1], 0, old_d[0], new_d[0], slide_step[0], dfx);
         draw_digit_fx(fb[2], 0, old_d[1], new_d[1], slide_step[1], dfx);
+    } else {
+        clk_odo_init = false;
+        for (int i = 0; i < 2; i++) {
+            if (fx_cur[i] != 0u && fx_dur[i] > 0u) {
+                int32_t e = (int32_t)(now_ms - fx_t0[i]);
+                uint16_t p = (e <= 0) ? 0u : ((e >= (int32_t)fx_dur[i]) ? 256u : (uint16_t)(((uint32_t)e * 256u) / fx_dur[i]));
+                const uint8_t *oc = (old_d[i] >= 0) ? font_bold7x8_digit((uint8_t)old_d[i]) : NULL;
+                const uint8_t *nc = (new_d[i] >= 0) ? font_bold7x8_digit((uint8_t)new_d[i]) : NULL;
+                fx_ctx_t k = { fb, fx_dx[i] };
+                fx_render(fx_cur[i], oc, nc, p, fx_seed + (uint32_t)i, fx_put_clock, &k);
+                if (p >= 256u) { fx_cur[i] = 0u; old_d[i] = new_d[i]; }
+            } else {
+                draw_digit_fx(fb[1 + i], 0, old_d[i], new_d[i], 0u, 0u);
+            }
+        }
     }
 
     bool top_outer = true, top_inner = true, bot_inner = true, bot_outer = true;
@@ -810,13 +852,27 @@ static void render_clock_screen(const shared_state_t *st,
     if (bot_inner) { set_px(fb[2], 7, 5); set_px(fb[3], 0, 5); }
     if (bot_outer) { set_px(fb[2], 7, 6); set_px(fb[3], 0, 6); }
 
-    if (raw_dfx == 4u) {
-        odo_cell_draw(&clk_odo.c[2], 25, 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
-        odo_cell_draw(&clk_odo.c[3], 33, 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
-    } else {
+    if (raw_dfx == 4u && !use_fx_ext) {
+        odo_cell_draw(&clk_odo.c[2], fx_dx[2], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+        odo_cell_draw(&clk_odo.c[3], fx_dx[3], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+    } else if (!use_fx_ext) {
         uint8_t dfx = raw_dfx & 3u;
         draw_digit_fx(fb[3], 1, old_d[2], new_d[2], slide_step[2], dfx);
         draw_digit_fx(fb[4], 1, old_d[3], new_d[3], slide_step[3], dfx);
+    } else {
+        for (int i = 2; i < 4; i++) {
+            if (fx_cur[i] != 0u && fx_dur[i] > 0u) {
+                int32_t e = (int32_t)(now_ms - fx_t0[i]);
+                uint16_t p = (e <= 0) ? 0u : ((e >= (int32_t)fx_dur[i]) ? 256u : (uint16_t)(((uint32_t)e * 256u) / fx_dur[i]));
+                const uint8_t *oc = (old_d[i] >= 0) ? font_bold7x8_digit((uint8_t)old_d[i]) : NULL;
+                const uint8_t *nc = (new_d[i] >= 0) ? font_bold7x8_digit((uint8_t)new_d[i]) : NULL;
+                fx_ctx_t k = { fb, fx_dx[i] };
+                fx_render(fx_cur[i], oc, nc, p, fx_seed + (uint32_t)i, fx_put_clock, &k);
+                if (p >= 256u) { fx_cur[i] = 0u; old_d[i] = new_d[i]; }
+            } else {
+                draw_digit_fx(fb[1 + i], 1, old_d[i], new_d[i], 0u, 0u);
+            }
+        }
     }
 
     max7219_flush(fb);
@@ -1198,6 +1254,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t last_rep_ms = 0;
     uint8_t prev_edit_field = 0xFF;
     uint16_t menu_slide_dur = ODO_MENU_DUR_MS;
+    uint32_t fx_t0[4] = {0};
+    uint16_t fx_dur[4] = {0};
+    uint8_t fx_cur[4] = {0};
+    uint32_t fx_seed = 1u;
     while (true) {
         uint32_t now_ms = to_ms_since_boot(get_absolute_time());
 
@@ -1395,7 +1455,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 snprintf(qt_buf, sizeof(qt_buf), "QT %02uM", (unsigned)(tmr_set_sec / 60u));
                 qt_commit_ms = now_ms + 1500u; send_audio_cue(shared, lock, AUDIO_CUE_TICK);
             } else if (hold == BTN_UP) {
-                ed_ext = st.ext; ed_ext.clock_face = (uint8_t)((ed_ext.clock_face + 1u) % 3u); st.ext.clock_face = ed_ext.clock_face;
+                ed_ext = st.ext;
+                EXT_SET_FACE(ed_ext, (EXT_GET_FACE(ed_ext) + 1u) % 3u);
+                EXT_SET_FACE(st.ext, EXT_GET_FACE(ed_ext));
                 send_ext_cmd(shared, lock, &ed_ext); send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
             } else if (tap == BTN_MENU) { screen = VIEW_TOP_MENU; top_idx = 0; }
             else if (tap == BTN_UP || tap == BTN_DOWN || tap == BTN_INPUT) { screen = VIEW_INFO; info_enter_ms = now_ms; info_page = 0; }
@@ -1860,13 +1922,19 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         cancel_hud_until_ms = now_ms + 500u;
                         screen = VIEW_SUB_SETUP;
                     } else if (btn == BTN_UP || btn == BTN_DOWN) {
-                        int d = (btn == BTN_UP) ? 1 : 4;
-                        uint8_t f = (uint8_t)((EXT_GET_DIGIT_FX(ed_ext) + d) % 5u);
-                        EXT_SET_DIGIT_FX(ed_ext, f);
+                        uint8_t cur_x = (uint8_t)EXT_GET_FX_EXT(ed_ext);
+                        uint8_t idx = cur_x ? (uint8_t)(4u + cur_x) : (uint8_t)EXT_GET_DIGIT_FX(ed_ext);
+                        int d = (btn == BTN_UP) ? 1 : 21;
+                        idx = (uint8_t)((idx + d) % 22u);
+                        if (idx < 5u) { EXT_SET_DIGIT_FX(ed_ext, idx); EXT_SET_FX_EXT(ed_ext, 0u); }
+                        else { EXT_SET_FX_EXT(ed_ext, (uint8_t)(idx - 4u)); }
                     } else if (btn == BTN_INPUT) {
-                        send_ext_cmd(shared, lock, &ed_ext);
+                        ext_settings_t out_ext = st.ext;
+                        out_ext.anim_cfg = ed_ext.anim_cfg;
+                        EXT_SET_FX_EXT(out_ext, EXT_GET_FX_EXT(ed_ext));
+                        st.ext = out_ext;
+                        send_ext_cmd(shared, lock, &out_ext);
                         send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
-                        st.ext.anim_cfg = ed_ext.anim_cfg;
                         saved_hud_until_ms = now_ms + SAVED_HUD_MS;
                         screen = VIEW_CLOCK;
                     }
@@ -1999,7 +2067,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             prev_edit_field = 0xFF;
             if (screen == VIEW_INFO) info_cycles = 0;
             if (prev_screen == VIEW_CLOCK) clock_left_ms = now_ms;
-            if (screen == VIEW_CLOCK && (uint32_t)(now_ms - clock_left_ms) > 2000u) clock_resnap = true;
+            if (screen == VIEW_CLOCK && (uint32_t)(now_ms - clock_left_ms) > 2000u) { clock_resnap = true; memset(fx_cur, 0, sizeof(fx_cur)); }
             if (screen == VIEW_PLAY_SHOW || screen == VIEW_PLAY_GAME) {
                 uint8_t base = st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS;
                 uint8_t cap = (uint8_t)(base * APP_SHOW_CAP_SPAN + APP_SHOW_CAP_MIN);
@@ -2051,16 +2119,34 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     }
                     first_frame = false;
                 } else {
-                    for (int i = 0; i < 4; i++) {
+                    bool hr_chg = (target_d[0] != cur_d[0] || target_d[1] != cur_d[1]);
+                    bool midnight = hr_chg && (st.hour == 0u && st.min == 0u);
+                    uint8_t rfx = 0u;
+                    bool any_chg = false;
+                    for (int i = 0; i < 4; i++) if (target_d[i] != cur_d[i]) any_chg = true;
+                    if (any_chg && st.usb_present) rfx = fx_resolve(&st, hr_chg, midnight, &fx_seed);
+                    uint32_t k = 0;
+                    for (int i = 3; i >= 0; i--) {
                         if (target_d[i] != cur_d[i]) {
-                            if (st.usb_present) {
+                            if (st.usb_present && rfx != 0u) {
                                 old_d[i] = cur_d[i];
                                 cur_d[i] = target_d[i];
+                                fx_cur[i] = rfx;
+                                fx_dur[i] = anim_scale_dur(fx_base_dur_ms(rfx));
+                                fx_t0[i] = now_ms + k * anim_scale_dur(60u);
+                                digit_tw[i].active = false;
+                                slide_step[i] = 0;
+                                k++;
+                            } else if (st.usb_present) {
+                                old_d[i] = cur_d[i];
+                                cur_d[i] = target_d[i];
+                                fx_cur[i] = 0u;
                                 anim_tween_start(&digit_tw[i], 0, (EXT_GET_DIGIT_FX(st.ext) == 2u) ? 11 : 8, 340u, 0u, EASE_IN_OUT_SINE, now_ms);
                                 slide_step[i] = 1;
                             } else {
                                 old_d[i] = target_d[i];
                                 cur_d[i] = target_d[i];
+                                fx_cur[i] = 0u;
                                 digit_tw[i].active = false;
                                 slide_step[i] = 0;
                             }
@@ -2125,15 +2211,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                                    b_old_o, b_cur_o, b_step_o, show_b);
                 } else if (st.rtc_osf && ((now_ms / 1000u) & 1u)) {
                     draw_or_scroll(STR_SET_TIME, now_ms);
-                } else if (st.ext.clock_face == 1u) {
+                } else if (EXT_GET_FACE(st.ext) == 1u) {
                     snprintf(line, sizeof(line), "%02u:%02u:%02u", disp_hr, st.min, st.sec);
                     max7219_draw_text(line);
-                } else if (st.ext.clock_face == 2u) {
+                } else if (EXT_GET_FACE(st.ext) == 2u) {
                     if (((now_ms / 1000u) % 6u) < 4u) snprintf(line, sizeof(line), "%u:%02u", disp_hr, st.min);
                     else { int16_t q = st.temp_c_q2; int16_t a = (q < 0) ? (int16_t)-q : q;
                            snprintf(line, sizeof(line), "%s%d.%dC", (q < 0) ? "-" : "", a / 4, ((a % 4) * 25 + 5) / 10); }
                     max7219_draw_text(line);
-                } else if (st.ext.clock_face == 0u && st.ext.smart_mode &&
+                } else if (EXT_GET_FACE(st.ext) == 0u && st.ext.smart_mode &&
                            is_night_window(st.hour, st.min) && st.alarm_ringing == 0 && st.snooze_alarm_id == 0) {
                     // Smart Clock Anti-Burn-In Night Face: thin 5x7 digits
                     if (!st.settings.fmt_24h) {
@@ -2149,7 +2235,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 } else {
                     render_clock_screen(&st, old_d, cur_d, slide_step,
                                         wave_frame, now_ms, ((now_ms / 250u) & 1u) == 0,
-                                        tmr_run, tmr_rem_ms, tmr_set_sec, clock_resnap);
+                                        tmr_run, tmr_rem_ms, tmr_set_sec, clock_resnap,
+                                        fx_cur, fx_t0, fx_dur, fx_seed);
                     clock_resnap = false;
                 }
             } else if (screen == VIEW_PLAY_GAME) {
@@ -2400,8 +2487,29 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 static const char *const FX_NAMES[5] = {
                     STR_FX_ROLL, STR_FX_DROP, STR_FX_RAIN, STR_FX_WIPE, STR_FX_ODOMETER
                 };
-                uint8_t fi = EXT_GET_DIGIT_FX(ed_ext);
-                draw_or_scroll(FX_NAMES[(fi < 5u) ? fi : 0u], now_ms);
+                uint8_t cur_x = (uint8_t)EXT_GET_FX_EXT(ed_ext);
+                if (st.usb_present && cur_x >= 1u && cur_x <= 15u && (uint32_t)(now_ms - last_input_ms) >= 1200u) {
+                    uint8_t pfb[MAX7219_NUM_MODULES][8] = {0};
+                    const int pdx[4] = {8, 16, 25, 33};
+                    const uint8_t pd[4] = {1, 2, 3, 4};
+                    for (int i = 0; i < 3; i++) {
+                        fx_ctx_t k = { pfb, pdx[i] };
+                        fx_render(cur_x, font_bold7x8_digit(pd[i]), font_bold7x8_digit(pd[i]), 256u, 1u, fx_put_clock, &k);
+                    }
+                    uint32_t cyc = (now_ms - last_input_ms - 1200u) % 1400u;
+                    uint16_t dur = anim_scale_dur(fx_base_dur_ms(cur_x));
+                    uint16_t pq = (dur > 0u && cyc < dur) ? (uint16_t)((cyc * 256u) / dur) : 256u;
+                    fx_ctx_t k3 = { pfb, pdx[3] };
+                    fx_render(cur_x, font_bold7x8_digit(4), font_bold7x8_digit(5), pq, 7u, fx_put_clock, &k3);
+                    set_px(pfb[2], 7, 2); set_px(pfb[3], 0, 2);
+                    set_px(pfb[2], 7, 5); set_px(pfb[3], 0, 5);
+                    max7219_flush(pfb);
+                } else if (cur_x != 0u) {
+                    draw_or_scroll(fx_name(cur_x), now_ms);
+                } else {
+                    uint8_t fi = EXT_GET_DIGIT_FX(ed_ext);
+                    draw_or_scroll(FX_NAMES[(fi < 5u) ? fi : 0u], now_ms);
+                }
             } else if (screen == VIEW_EDIT_CHIME) {
                 draw_or_scroll(ed_cfg.chime_en ? STR_CHIME_ON : STR_CHIME_OFF, now_ms);
             } else if (screen == VIEW_EDIT_FMT) {
@@ -2826,6 +2934,366 @@ void odo_cell_draw(const odo_cell_t *c, int x, int y, int h, int pitch,
     } else {
         g(c->from, x, y + o, clip_y0, clip_y1, ctx);
         g(c->to,   x, y - pitch + o, clip_y0, clip_y1, ctx);
+    }
+}
+```
+
+## `src/fx_engine.h`
+
+```h
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+
+enum {
+    FXX_NONE = 0, FXX_DISSOLVE, FXX_SPARKLE, FXX_SPLIT, FXX_IRIS, FXX_BLINDS,
+    FXX_CHECKER, FXX_FLIP, FXX_ZOOM, FXX_MORPH, FXX_GLITCH, FXX_TYPEWRITER,
+    FXX_MATRIX, FXX_MELT, FXX_PACMAN, FXX_TANK,          /* 1..15 */
+    FXX_SHUFFLE = 16, FXX_HOUR_SPECIAL = 17, FXX_COUNT_REAL = 16
+};
+
+/* Cell = 7 cols x 8 rows. Glyph columns: bit r of cols[c] = row r (row 0 top).
+   old/new may be NULL (blank digit). p_q8 = progress 0..256. seed varies per transition.
+   put(x,y,ctx) is called for every lit pixel; x 0..6, y 0..7 (the engine must clip). */
+typedef void (*fx_put_fn)(int x, int y, void *ctx);
+
+void     fx_render(uint8_t fx, const uint8_t *old_cols, const uint8_t *new_cols,
+                   uint16_t p_q8, uint32_t seed, fx_put_fn put, void *ctx);
+uint16_t fx_base_dur_ms(uint8_t fx);   /* nominal duration before anim_scale_dur */
+const char *fx_name(uint8_t fx);       /* "DISSOLVE", ... */
+```
+
+## `src/fx_engine.c`
+
+```c
+#include "fx_engine.h"
+
+#define FX_W 7
+#define FX_H 8
+
+static inline bool px_lit(const uint8_t *cols, int c, int r) {
+    if (!cols || c < 0 || c >= FX_W || r < 0 || r >= FX_H) return false;
+    return (cols[c] & (1u << r)) != 0;
+}
+
+#define O(c, r) px_lit(old_cols, (c), (r))
+#define N(c, r) px_lit(new_cols, (c), (r))
+#define PUT(x, y) do { int _x = (x), _y = (y); if (_x >= 0 && _x < FX_W && _y >= 0 && _y < FX_H) put(_x, _y, ctx); } while (0)
+
+static uint32_t hash32(uint32_t a, uint32_t b) {
+    uint32_t h = a * 2654435761u ^ b * 2246822519u;
+    h ^= h >> 15; h *= 2246822519u;
+    h ^= h >> 13; h *= 3266489917u;
+    h ^= h >> 16;
+    return h;
+}
+
+static uint32_t ease_q8(uint32_t p) {
+    if (p >= 256u) return 256u;
+    uint32_t q = 256u - p;
+    return 256u - ((q * q * q) >> 16);
+}
+
+static void draw_glyph(const uint8_t *cols, fx_put_fn put, void *ctx) {
+    if (!cols) return;
+    for (int c = 0; c < FX_W; c++) {
+        for (int r = 0; r < FX_H; r++) {
+            if (px_lit(cols, c, r)) put(c, r, ctx);
+        }
+    }
+}
+
+uint16_t fx_base_dur_ms(uint8_t fx) {
+    static const uint16_t DUR[16] = {
+        0, 420, 450, 380, 400, 360, 380, 460,
+        420, 520, 300, 520, 560, 600, 600, 640
+    };
+    return (fx < 16u) ? DUR[fx] : 420u;
+}
+
+const char *fx_name(uint8_t fx) {
+    static const char *const NAMES[18] = {
+        "NONE", "DISSOLVE", "SPARKLE", "SPLIT", "IRIS", "BLINDS",
+        "CHECKER", "FLIP", "ZOOM", "MORPH", "GLITCH", "TYPEWRITER",
+        "MATRIX", "MELT", "PACMAN", "TANK", "SHUFFLE", "HOUR SPECIAL"
+    };
+    return (fx < 18u) ? NAMES[fx] : "NONE";
+}
+
+void fx_render(uint8_t fx, const uint8_t *old_cols, const uint8_t *new_cols,
+               uint16_t p_q8, uint32_t seed, fx_put_fn put, void *ctx) {
+    if (!put) return;
+    if (p_q8 == 0u) { draw_glyph(old_cols, put, ctx); return; }
+    if (p_q8 >= 256u) { draw_glyph(new_cols, put, ctx); return; }
+    uint32_t p = p_q8;
+
+    switch (fx) {
+        case FXX_DISSOLVE:
+            for (int c = 0; c < FX_W; c++) {
+                for (int r = 0; r < FX_H; r++) {
+                    uint32_t rank = hash32((uint32_t)(c * 8 + r), seed) % 56u;
+                    bool lit = (rank * 256u < p * 56u) ? N(c, r) : O(c, r);
+                    if (lit) PUT(c, r);
+                }
+            }
+            break;
+
+        case FXX_SPARKLE:
+            for (int c = 0; c < FX_W; c++) {
+                for (int r = 0; r < FX_H; r++) {
+                    uint32_t i = (uint32_t)(c * 8 + r);
+                    uint32_t h = hash32(i, seed + (p / 16u)) & 255u;
+                    bool lit = (p < 128u) ? (O(c, r) || (h < p)) : (N(c, r) || (h < (256u - p)));
+                    if (lit) PUT(c, r);
+                }
+            }
+            break;
+
+        case FXX_SPLIT: {
+            int k = (int)((ease_q8((p < 128u) ? p * 2u : (256u - p) * 2u) * 4u) / 256u);
+            const uint8_t *src = (p < 128u) ? old_cols : new_cols;
+            for (int c = 0; c < FX_W; c++) {
+                int dx = (c <= 3) ? (c - k) : (c + k);
+                for (int r = 0; r < FX_H; r++) {
+                    if (px_lit(src, c, r)) PUT(dx, r);
+                }
+            }
+            break;
+        }
+
+        case FXX_IRIS: {
+            int R = (int)((ease_q8(p) * 10u) / 256u);
+            int R2 = R * R;
+            int Ro2 = (R + 2) * (R + 2);
+            for (int c = 0; c < FX_W; c++) {
+                int dx = 2 * c - 6;
+                for (int r = 0; r < FX_H; r++) {
+                    int dy = 2 * r - 7;
+                    int d2 = dx * dx + dy * dy;
+                    if (d2 >= R2 && d2 < Ro2) PUT(c, r);
+                    else if (d2 < R2) { if (N(c, r)) PUT(c, r); }
+                    else { if (O(c, r)) PUT(c, r); }
+                }
+            }
+            break;
+        }
+
+        case FXX_BLINDS:
+            for (int c = 0; c < FX_W; c++) {
+                for (int r = 0; r < FX_H; r++) {
+                    uint32_t th = (uint32_t)((r & 3) * 56 + 16);
+                    if ((p >= th) ? N(c, r) : O(c, r)) PUT(c, r);
+                }
+            }
+            break;
+
+        case FXX_CHECKER:
+            for (int c = 0; c < FX_W; c++) {
+                for (int r = 0; r < FX_H; r++) {
+                    int t = ((c >> 1) + (r >> 1)) & 1;
+                    int th = t ? 180 : 90;
+                    if ((int)p >= th - 12 && (int)p <= th + 12) continue;
+                    if (((int)p >= th) ? N(c, r) : O(c, r)) PUT(c, r);
+                }
+            }
+            break;
+
+        case FXX_FLIP:
+            if (p < 128u) {
+                int h = 4 - (int)((ease_q8(p * 2u) * 4u) / 256u);
+                for (int c = 0; c < FX_W; c++) {
+                    for (int r = 0; r < 4; r++) { if (N(c, r)) PUT(c, r); }
+                    if (h > 0) {
+                        for (int d = 4 - h; d < 4; d++) {
+                            int sr = ((d - (4 - h)) * 4) / h;
+                            if (O(c, sr)) PUT(c, d);
+                        }
+                    }
+                    for (int r = 4; r < 8; r++) { if (O(c, r)) PUT(c, r); }
+                }
+            } else {
+                int h = (int)((ease_q8((p - 128u) * 2u) * 4u) / 256u);
+                for (int c = 0; c < FX_W; c++) {
+                    for (int r = 0; r < 4; r++) { if (N(c, r)) PUT(c, r); }
+                    for (int r = 4; r < 8; r++) { if (O(c, r)) PUT(c, r); }
+                    if (h > 0) {
+                        for (int d = 4; d < 4 + h; d++) {
+                            int sr = 4 + ((d - 4) * 4) / h;
+                            if (N(c, sr)) PUT(c, d);
+                        }
+                    }
+                }
+            }
+            break;
+
+        case FXX_ZOOM: {
+            int s = (p < 128u) ? (256 - (int)ease_q8(p * 2u)) : (int)ease_q8((p - 128u) * 2u);
+            if (s < 16) s = 16;
+            if (s < 40) { PUT(3, 4); break; }
+            const uint8_t *src = (p < 128u) ? old_cols : new_cols;
+            for (int c = 0; c < FX_W; c++) {
+                int sc = 3 + ((c - 3) * 256) / s;
+                for (int r = 0; r < FX_H; r++) {
+                    int sr = 4 + ((r - 4) * 256) / s;
+                    if (px_lit(src, sc, sr)) PUT(c, r);
+                }
+            }
+            break;
+        }
+
+        case FXX_MORPH: {
+            int8_t ax[56], ay[56], bx[56], by[56];
+            int na = 0, nb = 0;
+            for (int c = 0; c < FX_W; c++) {
+                for (int r = 0; r < FX_H; r++) {
+                    if (O(c, r)) { ax[na] = (int8_t)c; ay[na] = (int8_t)r; na++; }
+                    if (N(c, r)) { bx[nb] = (int8_t)c; by[nb] = (int8_t)r; nb++; }
+                }
+            }
+            int n = (na > nb) ? na : nb;
+            int ep = (int)ease_q8(p);
+            for (int i = 0; i < n; i++) {
+                int x0 = (na > 0) ? ax[(i * na) / n] : 3;
+                int y0 = (na > 0) ? ay[(i * na) / n] : 4;
+                int x1 = (nb > 0) ? bx[(i * nb) / n] : 3;
+                int y1 = (nb > 0) ? by[(i * nb) / n] : 4;
+                int x = x0 + ((x1 - x0) * ep + ((x1 >= x0) ? 128 : -128)) / 256;
+                int y = y0 + ((y1 - y0) * ep + ((y1 >= y0) ? 128 : -128)) / 256;
+                PUT(x, y);
+            }
+            break;
+        }
+
+        case FXX_GLITCH: {
+            uint32_t frame = p / 24u;
+            bool blank_col = (hash32(99u, seed + frame) & 1u) != 0;
+            int bcol = (int)(hash32(77u, seed + frame) % FX_W);
+            const uint8_t *src = (p < 150u) ? old_cols : new_cols;
+            bool do_shift = (p < 190u);
+            for (int r = 0; r < FX_H; r++) {
+                uint32_t h = hash32((uint32_t)r, seed + frame);
+                int sh = (do_shift && (h & 4u)) ? ((int)(h % 3u) - 1) : 0;
+                for (int c = 0; c < FX_W; c++) {
+                    if (do_shift && blank_col && c == bcol) continue;
+                    if (px_lit(src, c, r)) PUT(c + sh, r);
+                }
+            }
+            break;
+        }
+
+        case FXX_TYPEWRITER:
+            if (p < 128u) {
+                int k = 6 - (int)((p * 8u) / 128u);
+                for (int c = 0; c < FX_W; c++) {
+                    for (int r = 0; r < FX_H; r++) {
+                        if (c == k) PUT(c, r);
+                        else if (c < k && O(c, r)) PUT(c, r);
+                    }
+                }
+            } else {
+                int k = (int)(((p - 128u) * 8u) / 128u);
+                for (int c = 0; c < FX_W; c++) {
+                    for (int r = 0; r < FX_H; r++) {
+                        if (c == k) PUT(c, r);
+                        else if (c < k && N(c, r)) PUT(c, r);
+                    }
+                }
+            }
+            break;
+
+        case FXX_MATRIX:
+            if (p < 96u) {
+                int drop = (int)((p * 8u) / 96u);
+                for (int c = 0; c < FX_W; c++) {
+                    for (int r = 0; r < FX_H; r++) {
+                        if (O(c, r)) PUT(c, r + drop);
+                    }
+                }
+            }
+            for (int c = 0; c < FX_W; c++) {
+                uint32_t pc = 96u + (uint32_t)c * 14u;
+                if (p > pc) {
+                    uint32_t d = ((p - pc) * 8u) / 48u;
+                    if (d > 8u) d = 8u;
+                    int off = 8 - (int)d;
+                    for (int r = 0; r < FX_H; r++) {
+                        if (N(c, r)) PUT(c, r - off);
+                    }
+                }
+            }
+            break;
+
+        case FXX_MELT:
+            if (p < 160u) {
+                for (int c = 0; c < FX_W; c++) {
+                    uint32_t vc = 1u + (hash32((uint32_t)c, seed) % 3u);
+                    int drop = (int)((p * vc * 8u) / (3u * 160u));
+                    for (int r = 0; r < FX_H; r++) {
+                        if (O(c, r)) PUT(c, r + drop);
+                    }
+                }
+            }
+            if (p >= 128u) {
+                uint32_t p2 = (p - 128u) * 2u;
+                for (int c = 0; c < FX_W; c++) {
+                    for (int r = 0; r < FX_H; r++) {
+                        uint32_t rank = hash32((uint32_t)(c * 8 + r), seed) % 56u;
+                        if (rank * 256u < p2 * 56u && N(c, r)) PUT(c, r);
+                    }
+                }
+            }
+            break;
+
+        case FXX_PACMAN: {
+            static const uint8_t PAC_OPEN[5]   = {0x0E, 0x1C, 0x18, 0x1C, 0x0E};
+            static const uint8_t PAC_CLOSED[5] = {0x0E, 0x1F, 0x1F, 0x1F, 0x0E};
+            int px = -4 + (int)((p * 12u) / 256u);
+            for (int c = 0; c < FX_W; c++) {
+                for (int r = 0; r < FX_H; r++) {
+                    if (c < px + 2) { if (N(c, r)) PUT(c, r); }
+                    else if (c > px + 4) { if (O(c, r)) PUT(c, r); }
+                }
+            }
+            const uint8_t *spr = ((p / 32u) & 1u) ? PAC_OPEN : PAC_CLOSED;
+            for (int sr = 0; sr < 5; sr++) {
+                for (int sc = 0; sc < 5; sc++) {
+                    if (spr[sr] & (1u << (4 - sc))) PUT(px + sc, 2 + sr);
+                }
+            }
+            break;
+        }
+
+        case FXX_TANK:
+            if (p < 70u) {
+                draw_glyph(old_cols, put, ctx);
+                int bx = -2 + (int)((p * 6u) / 70u);
+                PUT(bx, 4);
+                PUT(bx + 1, 4);
+            } else if (p < 170u) {
+                int e = (int)((p - 70u) * 2u);
+                for (int c = 0; c < FX_W; c++) {
+                    for (int r = 0; r < FX_H; r++) {
+                        if (O(c, r)) {
+                            int nx = c + ((c - 3) * e) / 128;
+                            int ny = r + ((r - 4) * e) / 128;
+                            PUT(nx, ny);
+                        }
+                    }
+                }
+            } else {
+                uint32_t p2 = (p - 170u) * 3u;
+                for (int c = 0; c < FX_W; c++) {
+                    for (int r = 0; r < FX_H; r++) {
+                        uint32_t rank = hash32((uint32_t)(c * 8 + r), seed) % 56u;
+                        if (rank * 256u < p2 * 56u && N(c, r)) PUT(c, r);
+                    }
+                }
+            }
+            break;
+
+        default:
+            draw_glyph(new_cols, put, ctx);
+            break;
     }
 }
 ```
