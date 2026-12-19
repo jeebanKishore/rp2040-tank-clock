@@ -720,14 +720,8 @@ static void blit_text_y(uint8_t fb[MAX7219_NUM_MODULES][8], const char *s, int d
     for (int i = 0; s[i] != '\0' && x < 40; i++) {
         const uint8_t *cols = NULL;
         uint8_t gw = font5x7_get_glyph(s[i], &cols);
-        for (int c = 0; c < (int)gw; c++, x++) {
-            if (x < 0 || x >= 40) continue;
-            for (int r = 0; r < 7; r++) {
-                int y = r + dy;
-                if ((cols[c] & (1u << r)) && y >= 0 && y < 8) set_px(fb[x / 8], x % 8, y);
-            }
-        }
-        x++;
+        odo_g_5x7(s[i], x, dy, 0, 8, fb);
+        x += (int)gw + 1;
     }
 }
 static void render_menu_transition(const char *old_str, const char *new_str, uint8_t step, int8_t dir) {
@@ -1883,12 +1877,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                        (screen == VIEW_TOP_MENU || screen == VIEW_SUB_ALRMS ||
                         screen == VIEW_SUB_GAMES || screen == VIEW_SUB_SHOW ||
                         screen == VIEW_SUB_SETUP)) {
-                uint8_t step = ease_out_px(now_ms - menu_slide_start_ms, anim_scale_dur(150u), 8u);
-                if (step >= 8u) {
+                uint16_t mdur = st.usb_present ? anim_scale_dur(ODO_MENU_DUR_MS) : 0u;
+                odo_cell_t mc = { .from = 0, .to = 1, .dir = menu_slide_dir, .ovs = 0,
+                                  .t0 = menu_slide_start_ms, .dur = mdur };
+                int step = odo_cell_off(&mc, 7 + ODO_GAP_ROWS, now_ms);
+                if (step >= 7 + ODO_GAP_ROWS) {
                     menu_slide_step = 0;
-                    render_menu_transition(menu_old_str, menu_new_str, 8u, menu_slide_dir);
+                    render_menu_transition(menu_old_str, menu_new_str, (uint8_t)(7 + ODO_GAP_ROWS), menu_slide_dir);
                 } else {
-                    menu_slide_step = (step == 0u) ? 1u : step;
+                    menu_slide_step = (step <= 0) ? 1u : (uint8_t)step;
                     render_menu_transition(menu_old_str, menu_new_str, menu_slide_step, menu_slide_dir);
                 }
             } else if (screen == VIEW_TOP_MENU) {
