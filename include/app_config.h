@@ -12,8 +12,10 @@
 
 // --- Power / Battery Mode ---
 #define APP_BAT_FIXED_BRIGHTNESS    0x00u   // Locked 1/32 duty on battery (0x00..0x0F)
-#define APP_BAT_SLEEP_DELAY_MS      4000u   // Auto display-off after USB removal
+#define APP_BAT_SLEEP_DELAY_MS      2000u   // Auto display-off after USB removal (matches unplug anim)
 #define APP_BAT_KEY_WAKE_MS         5000u   // Display peek duration on key press in battery mode
+#define APP_USB_PLUG_ANIM_MS        4000u   // Retro USB plugged-in animation duration
+#define APP_USB_UNPLUG_ANIM_MS      2000u   // Retro USB detached animation before display-off
 
 // --- Auto Brightness (4-Zone Circadian USB Mode) ---
 #define APP_NIGHT_START_HOUR        23u     // 23:00 -> night
