@@ -8,7 +8,7 @@
 
 typedef struct {
     uint8_t fmt_24h;        // 0 = 12H AM/PM (default), 1 = 24H
-    uint8_t brightness;     // 0 = AUTO (night dim), 1..15 = fixed
+    uint8_t brightness;     // 0 = AUTO, 1..16 = fixed (maps to hw 0x00..0x0F)
     uint8_t al1_en;         // 0 or 1
     uint8_t al1_hour;       // 0..23
     uint8_t al1_min;        // 0..59

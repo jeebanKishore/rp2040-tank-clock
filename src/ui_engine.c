@@ -110,9 +110,9 @@ static bool is_night_window(uint8_t hour, uint8_t min) {
 }
 
 static uint8_t compute_usb_brightness(const shared_state_t *state) {
-    // Fixed brightness override from user settings (1..15)
+    // Fixed brightness override from user settings (1..16 -> hw 0x00..0x0F)
     if (state->settings.brightness > 0) {
-        return state->settings.brightness;
+        return (uint8_t)(state->settings.brightness - 1u);
     }
     // Smart Clock OFF: steady daytime brightness 24/7 on USB
     if (!state->ext.smart_mode) {
@@ -968,18 +968,18 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         uint8_t prev_b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
                         uint8_t b = prev_b;
                         if (is_rep) {
-                            if (b < 1 || b > 15) b = 1;
-                            else b = (uint8_t)(((b - 1u + 3u) % 15u) + 1u);
+                            if (b < 1 || b > 16) b = 1;
+                            else b = (uint8_t)(((b - 1u + 3u) % 16u) + 1u);
                         } else {
-                            // Clean cycle: 0 (AUTO) -> 1 -> 2 ... -> 15 -> 0 (AUTO)
-                            b = (uint8_t)((b >= 15u) ? 0u : (b + 1u));
+                            // Clean cycle: 0 (AUTO) -> 1 (0x00) -> 2 (0x01) ... -> 16 (0x0F) -> 0 (AUTO)
+                            b = (uint8_t)((b >= 16u) ? 0u : (b + 1u));
                         }
                         if (b > 0) {
                             int8_t nt = (b >= 10) ? (int8_t)(b / 10) : -1;
                             int8_t no = (int8_t)(b % 10);
                             if (!brt_dirty) {
-                                b_cur_t = (prev_b >= 10 && prev_b <= 15) ? (int8_t)(prev_b / 10) : -1;
-                                b_cur_o = (prev_b >= 1 && prev_b <= 15) ? (int8_t)(prev_b % 10) : 1;
+                                b_cur_t = (prev_b >= 10 && prev_b <= 16) ? (int8_t)(prev_b / 10) : -1;
+                                b_cur_o = (prev_b >= 1 && prev_b <= 16) ? (int8_t)(prev_b % 10) : 1;
                             }
                             if (nt != b_cur_t) { b_old_t = b_cur_t; b_cur_t = nt; b_step_t = 1; b_slide_start_t_ms = now_ms; }
                             if (no != b_cur_o) { b_old_o = b_cur_o; b_cur_o = no; b_step_o = 1; b_slide_start_o_ms = now_ms; }
@@ -995,11 +995,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         brt_hud_until_ms = now_ms + APP_BRT_HUD_MS;
                         brt_save_at_ms   = now_ms + APP_BRT_SAVE_DELAY_MS;
 
-                        uint8_t preview_b = b;
+                        uint8_t preview_b;
                         if (b == 0) {
                             shared_state_t tmp_st = st;
                             tmp_st.settings.brightness = 0;
                             preview_b = compute_usb_brightness(&tmp_st);
+                        } else {
+                            preview_b = (uint8_t)(b - 1u);
                         }
                         fader_set_target(&fader, preview_b, 0, false, now_ms);
                     } else if (btn == BTN_POWER && st.usb_present) {
@@ -1357,8 +1359,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (btn == BTN_MENU || btn == BTN_POWER) {
                         if (st.usb_present) fader_set_target(&fader, compute_usb_brightness(&st), 0, false, now_ms);
                         screen = VIEW_SUB_SETUP;
-                    } else if (btn == BTN_UP) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 1u) % 16u);
-                    else if (btn == BTN_DOWN) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 15u) % 16u);
+                    } else if (btn == BTN_UP) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 1u) % 17u);
+                    else if (btn == BTN_DOWN) ed_cfg.brightness = (uint8_t)((ed_cfg.brightness + 16u) % 17u);
                     else if (btn == BTN_INPUT) {
                         send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
                         send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
@@ -1570,6 +1572,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 } else if (st.ext.clock_face == 2u) {
                     int16_t aq = (st.temp_c_q2 < 0) ? (int16_t)(-st.temp_c_q2) : st.temp_c_q2;
                     snprintf(line, sizeof(line), "%02u:%02u %dC", disp_hr, st.min, aq / 4);
+                    max7219_draw_text(line);
+                } else if (st.ext.clock_face == 0u && st.ext.smart_mode &&
+                           is_night_window(st.hour, st.min)) {
+                    // Smart Clock Anti-Burn-In Night Face: thin 5x7 digits
+                    if (!st.settings.fmt_24h) {
+                        snprintf(line, sizeof(line), "%2u:%02u%c",
+                                 disp_hr, st.min, (st.hour >= 12) ? 'P' : 'A');
+                    } else {
+                        snprintf(line, sizeof(line), "%02u:%02u", disp_hr, st.min);
+                    }
                     max7219_draw_text(line);
                 } else {
                     render_clock_screen(&st, old_d, cur_d, slide_step,

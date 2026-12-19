@@ -35,7 +35,7 @@ static uint16_t calc_crc16(const uint8_t *data, size_t len) {
 
 static void clamp_settings(clock_settings_t *cfg) {
     if (cfg->fmt_24h > 1)    cfg->fmt_24h = 0;
-    if (cfg->brightness > 15) cfg->brightness = 0;
+    if (cfg->brightness > 16) cfg->brightness = 0;
     if (cfg->al1_hour > 23)  cfg->al1_hour = 7;
     if (cfg->al1_min > 59)   cfg->al1_min = 0;
     if (cfg->al1_mode > 3)   cfg->al1_mode = 0;
