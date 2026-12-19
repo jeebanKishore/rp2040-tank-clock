@@ -10,6 +10,7 @@
 #include "keypad_adc.h"
 #include "max7219.h"
 #include "mini_games.h"
+#include "fx_engine.h"
 #include "odo_engine.h"
 #include "settings_store.h"
 #include "pico/stdlib.h"
@@ -79,6 +80,28 @@ static void set_px(uint8_t mod_fb[8], int col, int row) {
     if (col >= 0 && col < 8 && row >= 0 && row < 8) {
         mod_fb[row] |= (uint8_t)(0x80u >> col);
     }
+}
+
+typedef struct { uint8_t (*fb)[8]; int x0; } fx_ctx_t;
+static void fx_put_clock(int x, int y, void *ctx) {
+    fx_ctx_t *k = (fx_ctx_t *)ctx;
+    int gx = k->x0 + x;
+    if (gx >= 0 && gx < MAX7219_NUM_MODULES * 8 && y >= 0 && y < 8) set_px(k->fb[gx / 8], gx % 8, y);
+}
+
+static uint8_t fx_resolve(const shared_state_t *st, bool hour_changed, bool midnight, uint32_t *seed) {
+    uint8_t x = (uint8_t)EXT_GET_FX_EXT(st->ext);
+    if (x >= 1u && x <= 15u) return x;
+    if (x == FXX_SHUFFLE) {
+        *seed = (*seed) * 1664525u + 1013904223u;
+        return (uint8_t)(1u + ((*seed >> 16) % 15u));
+    }
+    if (x == FXX_HOUR_SPECIAL) {
+        if (midnight) return FXX_TANK;
+        if (hour_changed) return FXX_MORPH;
+        return FXX_DISSOLVE;
+    }
+    return 0u;
 }
 
 /* Odometer glyph adapters: ctx points to uint8_t fb[MAX7219_NUM_MODULES][8]. */
@@ -415,11 +438,13 @@ static void draw_digit_fx(uint8_t mod_fb[8], int start_col,
 }
 
 static void render_clock_screen(const shared_state_t *st,
-                                const int8_t old_d[4], const int8_t new_d[4],
+                                int8_t old_d[4], const int8_t new_d[4],
                                 const uint8_t slide_step[4],
                                 uint8_t wave_frame, uint32_t now_ms, bool blink_on,
                                 bool tmr_run, uint32_t tmr_rem_ms, uint32_t tmr_set_sec,
-                                bool snap) {
+                                bool snap,
+                                uint8_t fx_cur[4], const uint32_t fx_t0[4],
+                                const uint16_t fx_dur[4], uint32_t fx_seed) {
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
 
     // Module [0]: Top-left = USB AC wave / Battery (blink 0.5 Hz if cum_bat_min >= 180)
@@ -469,7 +494,10 @@ static void render_clock_screen(const shared_state_t *st,
     static odo_row_t clk_odo;
     static bool clk_odo_init = false;
     static uint8_t clk_odo_face = 0xFF;
-    if (raw_dfx == 4u) {
+    bool use_fx_ext = false;
+    const int fx_dx[4] = {8, 16, 25, 33};
+    for (int i = 0; i < 4; i++) if (fx_cur[i] != 0u) { use_fx_ext = true; break; }
+    if (raw_dfx == 4u && !use_fx_ext) {
         char cs[5];
         for (int i = 0; i < 4; i++) {
             cs[i] = (new_d[i] >= 0 && new_d[i] <= 9) ? (char)('0' + new_d[i]) : ' ';
@@ -483,14 +511,28 @@ static void render_clock_screen(const shared_state_t *st,
         } else {
             odo_row_set(&clk_odo, cs, 1, now_ms, dur, anim_scale_dur(ODO_STAGGER_MS), ODO_OVS_ENABLE);
         }
-        const int dx[4] = {8, 16, 25, 33};
-        odo_cell_draw(&clk_odo.c[0], dx[0], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
-        odo_cell_draw(&clk_odo.c[1], dx[1], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
-    } else {
+        odo_cell_draw(&clk_odo.c[0], fx_dx[0], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+        odo_cell_draw(&clk_odo.c[1], fx_dx[1], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+    } else if (!use_fx_ext) {
         clk_odo_init = false;
         uint8_t dfx = raw_dfx & 3u;
         draw_digit_fx(fb[1], 0, old_d[0], new_d[0], slide_step[0], dfx);
         draw_digit_fx(fb[2], 0, old_d[1], new_d[1], slide_step[1], dfx);
+    } else {
+        clk_odo_init = false;
+        for (int i = 0; i < 2; i++) {
+            if (fx_cur[i] != 0u && fx_dur[i] > 0u) {
+                int32_t e = (int32_t)(now_ms - fx_t0[i]);
+                uint16_t p = (e <= 0) ? 0u : ((e >= (int32_t)fx_dur[i]) ? 256u : (uint16_t)(((uint32_t)e * 256u) / fx_dur[i]));
+                const uint8_t *oc = (old_d[i] >= 0) ? font_bold7x8_digit((uint8_t)old_d[i]) : NULL;
+                const uint8_t *nc = (new_d[i] >= 0) ? font_bold7x8_digit((uint8_t)new_d[i]) : NULL;
+                fx_ctx_t k = { fb, fx_dx[i] };
+                fx_render(fx_cur[i], oc, nc, p, fx_seed + (uint32_t)i, fx_put_clock, &k);
+                if (p >= 256u) { fx_cur[i] = 0u; old_d[i] = new_d[i]; }
+            } else {
+                draw_digit_fx(fb[1 + i], 0, old_d[i], new_d[i], 0u, 0u);
+            }
+        }
     }
 
     bool top_outer = true, top_inner = true, bot_inner = true, bot_outer = true;
@@ -518,13 +560,27 @@ static void render_clock_screen(const shared_state_t *st,
     if (bot_inner) { set_px(fb[2], 7, 5); set_px(fb[3], 0, 5); }
     if (bot_outer) { set_px(fb[2], 7, 6); set_px(fb[3], 0, 6); }
 
-    if (raw_dfx == 4u) {
-        odo_cell_draw(&clk_odo.c[2], 25, 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
-        odo_cell_draw(&clk_odo.c[3], 33, 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
-    } else {
+    if (raw_dfx == 4u && !use_fx_ext) {
+        odo_cell_draw(&clk_odo.c[2], fx_dx[2], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+        odo_cell_draw(&clk_odo.c[3], fx_dx[3], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
+    } else if (!use_fx_ext) {
         uint8_t dfx = raw_dfx & 3u;
         draw_digit_fx(fb[3], 1, old_d[2], new_d[2], slide_step[2], dfx);
         draw_digit_fx(fb[4], 1, old_d[3], new_d[3], slide_step[3], dfx);
+    } else {
+        for (int i = 2; i < 4; i++) {
+            if (fx_cur[i] != 0u && fx_dur[i] > 0u) {
+                int32_t e = (int32_t)(now_ms - fx_t0[i]);
+                uint16_t p = (e <= 0) ? 0u : ((e >= (int32_t)fx_dur[i]) ? 256u : (uint16_t)(((uint32_t)e * 256u) / fx_dur[i]));
+                const uint8_t *oc = (old_d[i] >= 0) ? font_bold7x8_digit((uint8_t)old_d[i]) : NULL;
+                const uint8_t *nc = (new_d[i] >= 0) ? font_bold7x8_digit((uint8_t)new_d[i]) : NULL;
+                fx_ctx_t k = { fb, fx_dx[i] };
+                fx_render(fx_cur[i], oc, nc, p, fx_seed + (uint32_t)i, fx_put_clock, &k);
+                if (p >= 256u) { fx_cur[i] = 0u; old_d[i] = new_d[i]; }
+            } else {
+                draw_digit_fx(fb[1 + i], 1, old_d[i], new_d[i], 0u, 0u);
+            }
+        }
     }
 
     max7219_flush(fb);
@@ -906,6 +962,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t last_rep_ms = 0;
     uint8_t prev_edit_field = 0xFF;
     uint16_t menu_slide_dur = ODO_MENU_DUR_MS;
+    uint32_t fx_t0[4] = {0};
+    uint16_t fx_dur[4] = {0};
+    uint8_t fx_cur[4] = {0};
+    uint32_t fx_seed = 1u;
     while (true) {
         uint32_t now_ms = to_ms_since_boot(get_absolute_time());
 
@@ -1709,7 +1769,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             prev_edit_field = 0xFF;
             if (screen == VIEW_INFO) info_cycles = 0;
             if (prev_screen == VIEW_CLOCK) clock_left_ms = now_ms;
-            if (screen == VIEW_CLOCK && (uint32_t)(now_ms - clock_left_ms) > 2000u) clock_resnap = true;
+            if (screen == VIEW_CLOCK && (uint32_t)(now_ms - clock_left_ms) > 2000u) { clock_resnap = true; memset(fx_cur, 0, sizeof(fx_cur)); }
             if (screen == VIEW_PLAY_SHOW || screen == VIEW_PLAY_GAME) {
                 uint8_t base = st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS;
                 uint8_t cap = (uint8_t)(base * APP_SHOW_CAP_SPAN + APP_SHOW_CAP_MIN);
@@ -1761,16 +1821,34 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     }
                     first_frame = false;
                 } else {
-                    for (int i = 0; i < 4; i++) {
+                    bool hr_chg = (target_d[0] != cur_d[0] || target_d[1] != cur_d[1]);
+                    bool midnight = hr_chg && (st.hour == 0u && st.min == 0u);
+                    uint8_t rfx = 0u;
+                    bool any_chg = false;
+                    for (int i = 0; i < 4; i++) if (target_d[i] != cur_d[i]) any_chg = true;
+                    if (any_chg && st.usb_present) rfx = fx_resolve(&st, hr_chg, midnight, &fx_seed);
+                    uint32_t k = 0;
+                    for (int i = 3; i >= 0; i--) {
                         if (target_d[i] != cur_d[i]) {
-                            if (st.usb_present) {
+                            if (st.usb_present && rfx != 0u) {
                                 old_d[i] = cur_d[i];
                                 cur_d[i] = target_d[i];
+                                fx_cur[i] = rfx;
+                                fx_dur[i] = anim_scale_dur(fx_base_dur_ms(rfx));
+                                fx_t0[i] = now_ms + k * anim_scale_dur(60u);
+                                digit_tw[i].active = false;
+                                slide_step[i] = 0;
+                                k++;
+                            } else if (st.usb_present) {
+                                old_d[i] = cur_d[i];
+                                cur_d[i] = target_d[i];
+                                fx_cur[i] = 0u;
                                 anim_tween_start(&digit_tw[i], 0, (EXT_GET_DIGIT_FX(st.ext) == 2u) ? 11 : 8, 340u, 0u, EASE_IN_OUT_SINE, now_ms);
                                 slide_step[i] = 1;
                             } else {
                                 old_d[i] = target_d[i];
                                 cur_d[i] = target_d[i];
+                                fx_cur[i] = 0u;
                                 digit_tw[i].active = false;
                                 slide_step[i] = 0;
                             }
@@ -1859,7 +1937,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 } else {
                     render_clock_screen(&st, old_d, cur_d, slide_step,
                                         wave_frame, now_ms, ((now_ms / 250u) & 1u) == 0,
-                                        tmr_run, tmr_rem_ms, tmr_set_sec, clock_resnap);
+                                        tmr_run, tmr_rem_ms, tmr_set_sec, clock_resnap,
+                                        fx_cur, fx_t0, fx_dur, fx_seed);
                     clock_resnap = false;
                 }
             } else if (screen == VIEW_PLAY_GAME) {
