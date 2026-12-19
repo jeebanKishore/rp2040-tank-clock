@@ -11,8 +11,10 @@
 #define STR_MENU_STOPWATCH   "STOPWATCH"
 #define STR_MENU_GAMES       "GAMES"
 #define STR_MENU_SHOWS       "SHOWS"
+#define STR_MENU_PC_STATS    "PC STATS"
 #define STR_MENU_INFO        "INFO"
 #define STR_MENU_SETTINGS    "SETTINGS"
+#define STR_NO_HOST          "NO HOST"
 
 // Alarms submenu
 #define STR_SUB_ALARM1       "ALARM 1"

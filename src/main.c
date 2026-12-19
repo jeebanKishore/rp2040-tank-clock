@@ -199,7 +199,7 @@ static uint32_t epoch_from_ymdhms(uint8_t y00, uint8_t mo, uint8_t dy,
 // Non-blocking USB CDC Serial CLI (SYNC, STAT, TEST, AL, EVENT ADD/LIST/DEL)
 static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                          clock_settings_t *cfg, telemetry_store_t *tel) {
-    static char line[64];
+    static char line[96];
     static uint8_t pos = 0;
 
     int ch = getchar_timeout_us(0);
@@ -290,6 +290,28 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                     } else {
                         printf("ERR FMT (AL 1|2 HH:MM [0|1])\n");
                     }
+                } else if (strncmp(line, "SYS ", 4) == 0) {
+                    unsigned cpu = 0, rp = 0, rum = 0, rtm = 0, dp = 0, dug = 0, dtg = 0, dn = 0, up = 0, gpu = 0;
+                    int n = sscanf(line + 4, "%u %u %u %u %u %u %u %u %u %u",
+                                   &cpu, &rp, &rum, &rtm, &dp, &dug, &dtg, &dn, &up, &gpu);
+                    if (n == 9 || n == 10) {
+                        uint32_t irq = spin_lock_blocking(g_lock);
+                        g_shared.sys.cpu_pct       = (cpu > 100u) ? 100u : (uint8_t)cpu;
+                        g_shared.sys.gpu_pct       = (n == 10) ? ((gpu > 100u) ? 100u : (uint8_t)gpu) : 0u;
+                        g_shared.sys.ram_pct       = (rp  > 100u) ? 100u : (uint8_t)rp;
+                        g_shared.sys.ram_used_mb   = (uint32_t)rum;
+                        g_shared.sys.ram_total_mb  = (uint32_t)rtm;
+                        g_shared.sys.disk_pct      = (dp  > 100u) ? 100u : (uint8_t)dp;
+                        g_shared.sys.disk_used_gb  = (uint32_t)dug;
+                        g_shared.sys.disk_total_gb = (uint32_t)dtg;
+                        g_shared.sys.down_kbps     = (uint32_t)dn;
+                        g_shared.sys.up_kbps       = (uint32_t)up;
+                        g_shared.sys.last_ms       = to_ms_since_boot(get_absolute_time());
+                        spin_unlock(g_lock, irq);
+                        printf("OK SYS\n");
+                    } else {
+                        printf("ERR SYS FMT\n");
+                    }
                 } else if (strcmp(line, "TEST") == 0) {
                     uint32_t irq = spin_lock_blocking(g_lock);
                     g_shared.boot_eng_mode = true;
@@ -335,7 +357,7 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                         printf("ERR FMT\n");
                     }
                 } else {
-                    printf("ERR CMD (SYNC/STAT/TEST/AL/EVENT)\n");
+                    printf("ERR CMD (SYNC/STAT/TEST/AL/SYS/EVENT)\n");
                 }
                 pos = 0;
             }

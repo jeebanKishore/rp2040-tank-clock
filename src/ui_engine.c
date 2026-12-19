@@ -40,6 +40,7 @@ typedef enum {
 typedef enum {
     VIEW_CLOCK = 0,
     VIEW_INFO,
+    VIEW_SYS_STATS,
     VIEW_TOP_MENU,
     VIEW_SUB_ALRMS,
     VIEW_SUB_GAMES,
@@ -175,6 +176,68 @@ static void draw_mini_digit_3x4(uint8_t fb[MAX7219_NUM_MODULES][8], int x0, int 
             if (rows[r] & (1u << (2 - c))) fb_put(fb, x0 + c, y0 + r);
         }
     }
+}
+
+// Crisp 3x4 labels for PC Stats 4-quadrant dashboard: C, R, D, N
+static const uint8_t SYSMON_LBL_3X4[4][4] = {
+    {0x07, 0x04, 0x04, 0x07}, // C
+    {0x06, 0x05, 0x06, 0x05}, // R
+    {0x06, 0x05, 0x05, 0x06}, // D
+    {0x05, 0x07, 0x07, 0x05}, // N
+};
+
+static void draw_mini_lbl_3x4(uint8_t fb[MAX7219_NUM_MODULES][8], int x0, int y0, uint8_t idx) {
+    const uint8_t *rows = SYSMON_LBL_3X4[idx & 3u];
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 3; c++) {
+            if (rows[r] & (1u << (2 - c))) fb_put(fb, x0 + c, y0 + r);
+        }
+    }
+}
+
+// 4-in-1 bar-graph live PC telemetry dashboard on 40x8 (C:bar, R:bar, D:bar, N:dn/up)
+static void render_sys_stats_4q(const sys_stats_t *s) {
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+
+    // Subtle colon dot helper at (x, y) — actually a single clean midpoint pixel
+    // Top-Left (x=0..18, y=0..3): C + CPU bar (row 1) & GPU bar (row 2)
+    draw_mini_lbl_3x4(fb, 0, 0, 0);
+    int cb = (int)((s->cpu_pct * 14u + 50u) / 100u);
+    if (s->cpu_pct > 0u && cb == 0) cb = 1;
+    if (cb > 14) cb = 14;
+    for (int i = 0; i < cb; i++) fb_put(fb, 5 + i, 1);
+    int gb = (int)((s->gpu_pct * 14u + 50u) / 100u);
+    if (s->gpu_pct > 0u && gb == 0) gb = 1;
+    if (gb > 14) gb = 14;
+    for (int i = 0; i < gb; i++) fb_put(fb, 5 + i, 2);
+    // Subtle end-tick marker so full scale is obvious
+    fb_put(fb, 18, 2);
+
+    // Top-Right (x=21..39, y=0..3): R + 14-px RAM bar
+    draw_mini_lbl_3x4(fb, 21, 0, 1);
+    int rb = (int)((s->ram_pct * 14u + 50u) / 100u);
+    if (s->ram_pct > 0u && rb == 0) rb = 1;
+    if (rb > 14) rb = 14;
+    for (int i = 0; i < rb; i++) { fb_put(fb, 26 + i, 1); fb_put(fb, 26 + i, 2); }
+    fb_put(fb, 39, 2);
+
+    // Bottom-Left (x=0..18, y=4..7): D + 14-px Disk bar (all drives aggregated)
+    draw_mini_lbl_3x4(fb, 0, 4, 2);
+    int db = (int)((s->disk_pct * 14u + 50u) / 100u);
+    if (s->disk_pct > 0u && db == 0) db = 1;
+    if (db > 14) db = 14;
+    for (int i = 0; i < db; i++) { fb_put(fb, 5 + i, 5); fb_put(fb, 5 + i, 6); }
+    fb_put(fb, 18, 6);
+
+    // Bottom-Right (x=21..39, y=4..7): N + 2 live 14-px bars (row 5 = down, row 6 = up)
+    draw_mini_lbl_3x4(fb, 21, 4, 3);
+    int dnb = (s->down_kbps == 0u) ? 0 : (s->down_kbps < 50u ? 1 : (s->down_kbps < 256u ? 3 : (s->down_kbps < 1024u ? 5 : (s->down_kbps < 4096u ? 8 : (s->down_kbps < 16384u ? 11 : 14)))));
+    int upb = (s->up_kbps   == 0u) ? 0 : (s->up_kbps   < 50u ? 1 : (s->up_kbps   < 256u ? 3 : (s->up_kbps   < 1024u ? 5 : (s->up_kbps   < 4096u ? 8 : (s->up_kbps   < 16384u ? 11 : 14)))));
+    for (int i = 0; i < dnb; i++) fb_put(fb, 26 + i, 5);
+    for (int i = 0; i < upb; i++) fb_put(fb, 26 + i, 6);
+    fb_put(fb, 39, 6);
+
+    max7219_flush(fb);
 }
 
 typedef struct { uint8_t (*fb)[8]; int x0; } fx_ctx_t;
@@ -1219,13 +1282,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t next_anim_ms = 0, next_emi_ms = 0;
     uint32_t info_enter_ms = 0;
     uint8_t  info_page = 0;
+    uint8_t  sys_page = 0;
     uint8_t  info_cycles = 0;
     uint8_t  wave_frame = 0;
     uint8_t  active_mod_brt[MAX7219_NUM_MODULES] = {0x01, 0x01, 0x01, 0x01, 0x01};
 
-    static const char *const TOP_MENU[7]   = {
+    static const char *const TOP_MENU[8]   = {
         STR_MENU_ALARMS, STR_MENU_TIMER, STR_MENU_STOPWATCH,
-        STR_MENU_GAMES, STR_MENU_SHOWS, STR_MENU_INFO, STR_MENU_SETTINGS
+        STR_MENU_GAMES, STR_MENU_SHOWS, STR_MENU_PC_STATS,
+        STR_MENU_INFO, STR_MENU_SETTINGS
     };
     static const char *const SUB_ALRMS[4]  = {
         STR_SUB_ALARM1, STR_SUB_ALARM2, STR_SUB_ALARM3, STR_SUB_CHIME
@@ -1580,10 +1645,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             input_hold_fired = false;
         }
 
-        // 20-second Auto-Home on idle menus/info
+        // 20-second Auto-Home on idle menus/info (stay on PC STATS until exited)
         if (screen != VIEW_CLOCK && screen != VIEW_PLAY_GAME &&
             screen != VIEW_PLAY_SHOW && screen != VIEW_TIMER &&
             screen != VIEW_STOPWATCH && screen != VIEW_INFO &&
+            screen != VIEW_SYS_STATS &&
             (uint32_t)(now_ms - last_input_ms) >= MENU_AUTO_HOME_MS) {
             screen = VIEW_CLOCK;
         }
@@ -1658,27 +1724,34 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     }
                     break;
 
+                case VIEW_SYS_STATS:
+                    if (btn == BTN_MENU || btn == BTN_POWER) screen = VIEW_CLOCK;
+                    else if (btn == BTN_DOWN) sys_page = (uint8_t)((sys_page + 1u) % 6u);
+                    else if (btn == BTN_UP)   sys_page = (uint8_t)((sys_page + 5u) % 6u);
+                    break;
+
                 case VIEW_TOP_MENU:
                     if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_CLOCK;
                     else if (btn == BTN_DOWN) {
                         menu_old_str = TOP_MENU[top_idx];
-                        top_idx = (uint8_t)((top_idx + 1u) % 7u);
+                        top_idx = (uint8_t)((top_idx + 1u) % 8u);
                         menu_new_str = TOP_MENU[top_idx];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_UP) {
                         menu_old_str = TOP_MENU[top_idx];
-                        top_idx = (uint8_t)((top_idx + 6u) % 7u);
+                        top_idx = (uint8_t)((top_idx + 7u) % 8u);
                         menu_new_str = TOP_MENU[top_idx];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_INPUT) {
-                        if (!st.usb_present && (top_idx == 3 || top_idx == 4)) { lock_hud_str = STR_BATTERY; lock_hud_until_ms = now_ms + 1500u; break; }
+                        if (!st.usb_present && (top_idx == 3 || top_idx == 4 || top_idx == 5)) { lock_hud_str = STR_BATTERY; lock_hud_until_ms = now_ms + 1500u; break; }
                         sub_idx = 0; menu_slide_step = 0;
                         if (top_idx == 0) screen = VIEW_SUB_ALRMS;
                         else if (top_idx == 1) screen = VIEW_TIMER;
                         else if (top_idx == 2) screen = VIEW_STOPWATCH;
                         else if (top_idx == 3) screen = VIEW_SUB_GAMES;
                         else if (top_idx == 4) screen = VIEW_SUB_SHOW;
-                        else if (top_idx == 5) { screen = VIEW_INFO; info_enter_ms = now_ms; }
+                        else if (top_idx == 5) { screen = VIEW_SYS_STATS; sys_page = 0; }
+                        else if (top_idx == 6) { screen = VIEW_INFO; info_enter_ms = now_ms; }
                         else screen = VIEW_SUB_SETUP;
                     }
                     break;
@@ -2610,9 +2683,54 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     menu_slide_step = (step <= 0) ? 1u : (uint8_t)step;
                     render_menu_transition(menu_old_str, menu_new_str, menu_slide_step, menu_slide_dir);
                 }
+            } else if (screen == VIEW_SYS_STATS) {
+                bool stale = (st.sys.last_ms == 0u) || ((uint32_t)(now_ms - st.sys.last_ms) > 5000u);
+                if (stale) {
+                    draw_or_scroll(STR_NO_HOST, now_ms);
+                } else if (sys_page == 0) {
+                    render_sys_stats_4q(&st.sys);
+                } else if (sys_page == 1) {
+                    snprintf(line, sizeof(line), "CPU %u%%", st.sys.cpu_pct);
+                    uint8_t sfb[MAX7219_NUM_MODULES][8] = {0};
+                    text_to_fb(sfb, line);
+                    int lit = (int)((st.sys.cpu_pct * 40u + 50u) / 100u);
+                    for (int x = 0; x < lit && x < 40; x++) fb_put(sfb, x, 7);
+                    max7219_flush(sfb);
+                } else if (sys_page == 2) {
+                    snprintf(line, sizeof(line), "GPU %u%%", st.sys.gpu_pct);
+                    uint8_t sfb[MAX7219_NUM_MODULES][8] = {0};
+                    text_to_fb(sfb, line);
+                    int lit = (int)((st.sys.gpu_pct * 40u + 50u) / 100u);
+                    for (int x = 0; x < lit && x < 40; x++) fb_put(sfb, x, 7);
+                    max7219_flush(sfb);
+                } else if (sys_page == 3) {
+                    snprintf(line, sizeof(line), "RAM %lu.%lu/%lu.%luG",
+                             (unsigned long)(st.sys.ram_used_mb / 1024u),
+                             (unsigned long)(((st.sys.ram_used_mb % 1024u) * 10u) / 1024u),
+                             (unsigned long)(st.sys.ram_total_mb / 1024u),
+                             (unsigned long)(((st.sys.ram_total_mb % 1024u) * 10u) / 1024u));
+                    draw_or_scroll(line, now_ms);
+                } else if (sys_page == 4) {
+                    snprintf(line, sizeof(line), "DSK %lu/%luG",
+                             (unsigned long)st.sys.disk_used_gb,
+                             (unsigned long)st.sys.disk_total_gb);
+                    draw_or_scroll(line, now_ms);
+                } else {
+                    if (st.sys.down_kbps >= 1024u) {
+                        snprintf(line, sizeof(line), "DN %lu.%luM UP %luK",
+                                 (unsigned long)(st.sys.down_kbps / 1024u),
+                                 (unsigned long)(((st.sys.down_kbps % 1024u) * 10u) / 1024u),
+                                 (unsigned long)st.sys.up_kbps);
+                    } else {
+                        snprintf(line, sizeof(line), "DN %luK UP %luK",
+                                 (unsigned long)st.sys.down_kbps,
+                                 (unsigned long)st.sys.up_kbps);
+                    }
+                    draw_or_scroll(line, now_ms);
+                }
             } else if (screen == VIEW_TOP_MENU) {
                 if (font5x7_measure_text(TOP_MENU[top_idx]) <= 38) {
-                    draw_text_with_scrollbar(TOP_MENU[top_idx], top_idx, 7);
+                    draw_text_with_scrollbar(TOP_MENU[top_idx], top_idx, 8);
                 } else {
                     draw_or_scroll(TOP_MENU[top_idx], now_ms);
                 }

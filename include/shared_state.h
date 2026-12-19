@@ -109,6 +109,20 @@ typedef struct {
 } core_cmd_msg_t;
 
 typedef struct {
+    uint8_t  cpu_pct;          // 0..100
+    uint8_t  gpu_pct;          // 0..100 (0 if unavailable)
+    uint8_t  ram_pct;          // 0..100
+    uint32_t ram_used_mb;      // RAM used in MB
+    uint32_t ram_total_mb;     // RAM total in MB
+    uint8_t  disk_pct;         // 0..100 (aggregated across all drives)
+    uint32_t disk_used_gb;     // Aggregated used GB
+    uint32_t disk_total_gb;    // Aggregated total GB
+    uint32_t down_kbps;        // Download speed KB/s
+    uint32_t up_kbps;          // Upload speed KB/s
+    uint32_t last_ms;          // Timestamp of last SYS packet (0 = never)
+} sys_stats_t;
+
+typedef struct {
     // Core 0 -> Core 1
     uint8_t  sec;
     uint8_t  min;
@@ -137,6 +151,7 @@ typedef struct {
     clock_settings_t settings;
     ext_settings_t   ext;
     game_scores_t    scores;
+    sys_stats_t      sys;
 
     // Core 0 <-> Core 1 bus-yield handshake for hw_selftest_run()
     volatile bool     core1_req_bus_yield; // Core 1 requests exclusive I2C0/GP7/GP8

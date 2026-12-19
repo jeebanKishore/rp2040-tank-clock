@@ -1,0 +1,12 @@
+[Unit]
+Description=RP2040 Tank Clock USB PC Stats Sender
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/5moduleRTCclock/tools/host_monitor/sysmon_sender.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
