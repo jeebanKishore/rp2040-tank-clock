@@ -115,6 +115,22 @@ static void odo_g_5x7(char ch, int x, int y, int clip_y0, int clip_y1, void *ctx
     }
 }
 
+static void draw_odo_text(odo_row_t *r, const char *s, int8_t dir,
+                          uint32_t now_ms, uint16_t dur, bool snap) {
+    if (snap || dur == 0u) odo_row_init(r, s);
+    else odo_row_set(r, s, dir, now_ms, dur, 0u, false);
+    uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
+    int total_w = font5x7_measure_text(s);
+    int x = (total_w < 40) ? ((40 - total_w) / 2) : 0;
+    for (uint8_t i = 0; i < r->n && x < 40; i++) {
+        const uint8_t *cols = NULL;
+        uint8_t gw = font5x7_get_glyph(r->c[i].to, &cols);
+        odo_cell_draw(&r->c[i], x, 0, 7, 7 + ODO_GAP_ROWS, now_ms, odo_g_5x7, fb);
+        x += (int)gw + 1;
+    }
+    max7219_flush(fb);
+}
+
 // Renders a 7x8 thick clock digit sliding vertically upward (step 0 = settled, 1..7 = moving)
 static void draw_digit_slide(uint8_t mod_fb[8], int start_col,
                              int8_t old_d, int8_t new_d, uint8_t step) {
@@ -1912,7 +1928,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 // One-shot micro-hint after 6 s idle in any editor
                 draw_or_scroll(STR_EDIT_HINT, now_ms);
             } else if (screen == VIEW_EDIT_TIME) {
-                bool blk = ((now_ms / 250u) & 1u) != 0 && (uint32_t)(now_ms - last_input_ms) > 600u;
+                static odo_row_t edit_odo;
+                static bool edit_odo_init = false;
+                uint16_t edur = st.usb_present ? anim_scale_dur(ODO_EDIT_DUR_MS) : 0u;
+                bool busy = odo_row_busy(&edit_odo, now_ms);
+                bool blk = !busy && ((now_ms / 250u) & 1u) != 0 && (uint32_t)(now_ms - last_input_ms) > 500u;
                 char hbuf[4], mbuf[4];
                 if (!st.settings.fmt_24h) {
                     uint8_t h12 = (ed_h % 12u) ? (ed_h % 12u) : 12u;
@@ -1924,7 +1944,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     snprintf(mbuf, sizeof(mbuf), (edit_field == 1 && blk) ? "\x01\x01" : "%02u", ed_m);
                     snprintf(line, sizeof(line), "%s:%s", hbuf, mbuf);
                 }
-                max7219_draw_text(line);
+                draw_odo_text(&edit_odo, line, 1, now_ms, edur, !edit_odo_init || blk);
+                edit_odo_init = true;
             } else if (screen == VIEW_EDIT_DATE) {
                 if (edit_field == 0) snprintf(line, sizeof(line), "DAY %02u", ed_d);
                 else if (edit_field == 1) snprintf(line, sizeof(line), "MONTH %02u", ed_mo);
