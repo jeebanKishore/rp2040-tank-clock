@@ -36,8 +36,8 @@ static const cue_step_t CUE_CONFIRM[]    = {{12, 1}, {35, 0}, {22, 1}};
 static const cue_step_t CUE_CHIME[]      = {{22, 1}, {85, 0}, {45, 1}};
 static const cue_step_t CUE_TIMER_DONE[] = {{40, 1}, {70, 0}, {40, 1}};
 static const cue_step_t CUE_KEY_MENU[]   = {{16, 1}};
-static const cue_step_t CUE_KEY_UP[]     = {{6, 1}, {24, 0}, {10, 1}};
-static const cue_step_t CUE_KEY_DOWN[]   = {{10, 1}, {24, 0}, {6, 1}};
+static const cue_step_t CUE_KEY_UP[]     = {{8, 1}, {35, 0}, {14, 1}}; // Distinct double-pip
+static const cue_step_t CUE_KEY_DOWN[]   = {{14, 1}};                   // Clean single tap
 static const cue_step_t CUE_KEY_INPUT[]  = {{22, 1}};
 static const cue_step_t CUE_KEY_AUTO[]   = {{9, 1}};
 static const cue_step_t CUE_KEY_POWER[]  = {{32, 1}};
@@ -83,7 +83,7 @@ static void cue_start(audio_cue_t cue) {
         case AUDIO_CUE_TIMER_DONE: steps = CUE_TIMER_DONE; len = 3; break;
         case AUDIO_CUE_KEY_MENU:   steps = CUE_KEY_MENU;   len = 1; break;
         case AUDIO_CUE_KEY_UP:     steps = CUE_KEY_UP;     len = 3; break;
-        case AUDIO_CUE_KEY_DOWN:   steps = CUE_KEY_DOWN;   len = 3; break;
+        case AUDIO_CUE_KEY_DOWN:   steps = CUE_KEY_DOWN;   len = 1; break;
         case AUDIO_CUE_KEY_INPUT:  steps = CUE_KEY_INPUT;  len = 1; break;
         case AUDIO_CUE_KEY_AUTO:   steps = CUE_KEY_AUTO;   len = 1; break;
         case AUDIO_CUE_KEY_POWER:  steps = CUE_KEY_POWER;  len = 1; break;
