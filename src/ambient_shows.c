@@ -205,6 +205,7 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         neko_x_q8 = -8 * 256;
     } else if (id == SHOW_BOUNCE) {
         bnc_x = 0; bnc_y = 0; bnc_dx = 1; bnc_dy = 1; bnc_shade_idx = 0; bnc_corner_until_ms = 0;
+        max7219_set_intensity(BNC_SHADES[0]);
     } else if (id == SHOW_BREAKOUT) {
         sb_bx_q8 = 8 * 256; sb_by_q8 = 4 * 256; sb_dx_q8 = 100; sb_dy_q8 = 65; sb_stage = 0;
         for (int i = 0; i < 15; i++) sb_bricks[i] = (i & 1) ? 0xAAu : 0x55u;
@@ -243,9 +244,9 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         memset(sand_grid, 0, sizeof(sand_grid));
         sand_drain = false;
     } else if (id == SHOW_ORBIT) {
-        ob_x[0] = 8 * 256;  ob_y[0] = 4 * 256; ob_vx[0] = 0;  ob_vy[0] = 42;
-        ob_x[1] = 32 * 256; ob_y[1] = 4 * 256; ob_vx[1] = 0;  ob_vy[1] = -38;
-        ob_x[2] = 20 * 256; ob_y[2] = 1 * 256; ob_vx[2] = 52; ob_vy[2] = 0;
+        ob_x[0] = 8 * 256;  ob_y[0] = 4 * 256; ob_vx[0] = 0;  ob_vy[0] = 16;
+        ob_x[1] = 32 * 256; ob_y[1] = 4 * 256; ob_vx[1] = 0;  ob_vy[1] = -15;
+        ob_x[2] = 20 * 256; ob_y[2] = 1 * 256; ob_vx[2] = 36; ob_vy[2] = 0;
     } else if (id == SHOW_STRING) {
         memset(st_y, 0, sizeof(st_y));
         memset(st_v, 0, sizeof(st_v));
@@ -559,15 +560,19 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             uint8_t pulse = (((now_ms / 80u) & 1u) == 0) ? 0x0Fu : 0x00u;
             max7219_set_intensity(pulse);
         } else {
-            bnc_corner_until_ms = 0;
+            if (bnc_corner_until_ms != 0) {
+                bnc_corner_until_ms = 0;
+                max7219_set_intensity(BNC_SHADES[bnc_shade_idx]);
+            }
             if ((s_tick % 5u) == 0) {
-                int nx = bnc_x + bnc_dx, ny = bnc_y + bnc_dy;
-                bool hx = false, hy = false;
-                if (nx < 0) { nx = 0; bnc_dx = 1; hx = true; }
-                else if (nx >= W) { nx = W - 1; bnc_dx = -1; hx = true; }
-                if (ny < 0) { ny = 0; bnc_dy = 1; hy = true; }
-                else if (ny >= H) { ny = H - 1; bnc_dy = -1; hy = true; }
-                bnc_x = (int8_t)nx; bnc_y = (int8_t)ny;
+                bnc_x = (int8_t)(bnc_x + bnc_dx);
+                bnc_y = (int8_t)(bnc_y + bnc_dy);
+                bool hx = (bnc_x <= 0 || bnc_x >= W - 1);
+                bool hy = (bnc_y <= 0 || bnc_y >= H - 1);
+                if (bnc_x <= 0) { bnc_x = 0; bnc_dx = 1; }
+                else if (bnc_x >= W - 1) { bnc_x = W - 1; bnc_dx = -1; }
+                if (bnc_y <= 0) { bnc_y = 0; bnc_dy = 1; }
+                else if (bnc_y >= H - 1) { bnc_y = H - 1; bnc_dy = -1; }
                 if (hx && hy) {
                     bnc_corner_until_ms = now_ms + 400u;
                 } else if (hx || hy) {
@@ -782,7 +787,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         for (int x = 0; x < W; x++) {
             int16_t hl = (x > 0) ? wt_h[x - 1] : wt_h[0];
             int16_t hr = (x < W - 1) ? wt_h[x + 1] : wt_h[W - 1];
-            int32_t acc = ((int32_t)hl + hr - 2 * wt_h[x]) / 12 - wt_v[x] / 28;
+            int32_t acc = ((int32_t)hl + hr - 2 * wt_h[x]) / 12 - wt_v[x] / 28 - wt_h[x] / 64;
             wt_v[x] = (int16_t)(wt_v[x] + acc);
         }
         uint8_t z[MAX7219_NUM_MODULES] = {2, 2, 2, 2, 2};
@@ -829,12 +834,13 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         max7219_set_module_intensities(z);
     } else if (id == SHOW_CRADLE) {
         s_next_ms = now_ms + 8u;
+        static const uint8_t SWING_16[16] = {0, 1, 2, 2, 3, 3, 4, 4, 4, 4, 3, 3, 2, 2, 1, 0};
         uint16_t ph = (uint16_t)((s_tick >> 1) % 64u);
         uint8_t z[MAX7219_NUM_MODULES] = {3, 3, 3, 3, 3};
         int off_l = 0, off_r = 0;
-        if (ph < 16) off_l = (int)SINE_32[ph];
+        if (ph < 16) off_l = (int)SWING_16[ph];
         else if (ph < 32) { int s = (ph - 16) / 3; if (s < 5) z[s] = 0x0F; }
-        else if (ph < 48) off_r = (int)SINE_32[ph - 32];
+        else if (ph < 48) { int r = (int)SWING_16[ph - 32]; off_r = (r > 3) ? 3 : r; }
         else { int s = 4 - (ph - 48) / 3; if (s >= 0 && s < 5) z[s] = 0x0F; }
         max7219_set_module_intensities(z);
         for (int m = 0; m < 5; m++) {
@@ -858,6 +864,13 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             ob_x[i] += ob_vx[i];
             ob_y[i] += ob_vy[i];
             int cx = (int)(ob_x[i] >> 8), cy = (int)(ob_y[i] >> 8);
+            if (cx < -4 || cx > W + 3 || cy < -4 || cy > H + 3) {
+                ob_x[i] = (i == 0) ? 8 * 256 : (i == 1 ? 32 * 256 : 20 * 256);
+                ob_y[i] = (i == 2) ? 1 * 256 : 4 * 256;
+                ob_vx[i] = (i == 2) ? 36 : 0;
+                ob_vy[i] = (i == 0) ? 16 : (i == 1 ? -15 : 0);
+                continue;
+            }
             if (cx >= 0 && cx < W && cy >= 0 && cy < H) {
                 fb_set(fb, cx, cy);
                 int m = cx / 8;

@@ -1908,15 +1908,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 } else if (al_eta_until_ms != 0 && (int32_t)(al_eta_until_ms - now_ms) > 0) {
                     draw_or_scroll(al_eta_buf, now_ms);
                 } else if (brt_hud_until_ms != 0 && (int32_t)(brt_hud_until_ms - now_ms) > 0) {
+                    uint16_t bdur = anim_scale_dur(180u);
                     if (b_step_t > 0) {
-                        uint8_t px = ease_out_px(now_ms - b_slide_start_t_ms, anim_scale_dur(180u), 8u);
-                        if (px >= 8u) { b_step_t = 0; b_old_t = b_cur_t; }
-                        else b_step_t = px;
+                        uint32_t el = now_ms - b_slide_start_t_ms;
+                        if (el >= bdur) { b_step_t = 0; b_old_t = b_cur_t; }
+                        else { uint8_t px = ease_out_px(el, bdur, 8u); b_step_t = (px < 1u) ? 1u : px; }
                     }
                     if (b_step_o > 0) {
-                        uint8_t px = ease_out_px(now_ms - b_slide_start_o_ms, anim_scale_dur(180u), 8u);
-                        if (px >= 8u) { b_step_o = 0; b_old_o = b_cur_o; }
-                        else b_step_o = px;
+                        uint32_t el = now_ms - b_slide_start_o_ms;
+                        if (el >= bdur) { b_step_o = 0; b_old_o = b_cur_o; }
+                        else { uint8_t px = ease_out_px(el, bdur, 8u); b_step_o = (px < 1u) ? 1u : px; }
                     }
                     uint8_t show_b = brt_dirty ? ed_cfg.brightness : st.settings.brightness;
                     render_brt_hud(b_old_t, b_cur_t, b_step_t,

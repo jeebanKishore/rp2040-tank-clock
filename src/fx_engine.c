@@ -134,7 +134,7 @@ void fx_render(uint8_t fx, const uint8_t *old_cols, const uint8_t *new_cols,
             if (p < 128u) {
                 int h = 4 - (int)((ease_q8(p * 2u) * 4u) / 256u);
                 for (int c = 0; c < FX_W; c++) {
-                    for (int r = 0; r < 4; r++) { if (N(c, r)) PUT(c, r); }
+                    for (int r = 0; r < 4 - h; r++) { if (N(c, r)) PUT(c, r); }
                     if (h > 0) {
                         for (int d = 4 - h; d < 4; d++) {
                             int sr = ((d - (4 - h)) * 4) / h;
@@ -147,7 +147,7 @@ void fx_render(uint8_t fx, const uint8_t *old_cols, const uint8_t *new_cols,
                 int h = (int)((ease_q8((p - 128u) * 2u) * 4u) / 256u);
                 for (int c = 0; c < FX_W; c++) {
                     for (int r = 0; r < 4; r++) { if (N(c, r)) PUT(c, r); }
-                    for (int r = 4; r < 8; r++) { if (O(c, r)) PUT(c, r); }
+                    for (int r = 4 + h; r < 8; r++) { if (O(c, r)) PUT(c, r); }
                     if (h > 0) {
                         for (int d = 4; d < 4 + h; d++) {
                             int sr = 4 + ((d - 4) * 4) / h;
