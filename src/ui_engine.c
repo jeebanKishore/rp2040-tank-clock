@@ -224,6 +224,17 @@ static void send_cmd(shared_state_t *shared, spin_lock_t *lock,
     spin_unlock(lock, irq);
 }
 
+static void send_scores_cmd(shared_state_t *shared, spin_lock_t *lock, const game_scores_t *sc) {
+    uint32_t irq = spin_lock_blocking(lock);
+    uint8_t next = (uint8_t)((shared->cmd_head + 1u) % CORE_CMD_QUEUE_SIZE);
+    if (next != shared->cmd_tail) {
+        shared->cmd_q[shared->cmd_head].cmd = CORE_CMD_SAVE_SCORES;
+        if (sc) shared->cmd_q[shared->cmd_head].scores = *sc;
+        shared->cmd_head = next;
+    }
+    spin_unlock(lock, irq);
+}
+
 static void send_ext_cmd(shared_state_t *shared, spin_lock_t *lock, const ext_settings_t *ext) {
     uint32_t irq = spin_lock_blocking(lock);
     uint8_t next = (uint8_t)((shared->cmd_head + 1u) % CORE_CMD_QUEUE_SIZE);
@@ -690,7 +701,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     static const char *const SUB_ALRMS[4]  = {
         STR_SUB_ALARM1, STR_SUB_ALARM2, STR_SUB_ALARM3, STR_SUB_CHIME
     };
-    static const char *const SUB_GAMES[3]  = {STR_GAME_SNAKE, STR_GAME_JUMP, STR_GAME_PONG};
+    static const char *const SUB_GAMES[GAME_COUNT]  = {
+        STR_GAME_SNAKE, STR_GAME_JUMP, STR_GAME_PONG,
+        STR_GAME_BREAKOUT, STR_GAME_SPACE, STR_GAME_DINO
+    };
     static const char *const SUB_SHOW[SHOW_COUNT] = {
         STR_SHOW_RAIN, STR_SHOW_WAVE, STR_SHOW_LIFE, STR_SHOW_STARS,
         STR_SHOW_SAKURA, STR_SHOW_KAMEH, STR_SHOW_NEKO,
@@ -1084,12 +1098,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_TOP_MENU;
                     else if (btn == BTN_DOWN) {
                         menu_old_str = SUB_GAMES[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 1u) % 3u);
+                        sub_idx = (uint8_t)((sub_idx + 1u) % GAME_COUNT);
                         menu_new_str = SUB_GAMES[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_UP) {
                         menu_old_str = SUB_GAMES[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 2u) % 3u);
+                        sub_idx = (uint8_t)((sub_idx + GAME_COUNT - 1u) % GAME_COUNT);
                         menu_new_str = SUB_GAMES[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms;
                     } else if (btn == BTN_INPUT) {
@@ -1596,7 +1610,20 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         ed_cfg = st.settings;
                         ed_cfg.snake_hi = sc;
                         send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &ed_cfg);
+                    } else {
+                        game_scores_t ns = st.scores;
+                        bool dirty = false;
+                        if (active_game == GAME_BREAKOUT && sc > ns.breakout_hi) { ns.breakout_hi = sc; dirty = true; }
+                        else if (active_game == GAME_SPACE && sc > ns.space_hi) { ns.space_hi = sc; dirty = true; }
+                        else if (active_game == GAME_DINO && sc > ns.dino_hi) { ns.dino_hi = sc; dirty = true; }
+                        else if (active_game == GAME_JUMP && sc > ns.jump_hi) { ns.jump_hi = sc; dirty = true; }
+                        else if (active_game == GAME_PONG && sc > ns.pong_hi) { ns.pong_hi = sc; dirty = true; }
+                        if (dirty) {
+                            st.scores = ns;
+                            send_scores_cmd(shared, lock, &ns);
+                        }
                     }
+                    fader_set_target(&fader, compute_usb_brightness(&st), 0, false, now_ms);
                     screen = VIEW_SUB_GAMES;
                 } else if (eat && st.settings.sound_en) {
                     send_audio_cue(shared, lock, AUDIO_CUE_TICK);

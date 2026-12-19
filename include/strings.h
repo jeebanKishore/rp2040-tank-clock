@@ -24,6 +24,9 @@
 #define STR_GAME_SNAKE       "SNAKE"
 #define STR_GAME_JUMP        "JUMP"
 #define STR_GAME_PONG        "PONG"
+#define STR_GAME_BREAKOUT    "BREAKOUT"
+#define STR_GAME_SPACE       "SPACE IMPACT"
+#define STR_GAME_DINO        "DINO RUN"
 
 // Shows submenu
 #define STR_SHOW_RAIN        "RAIN"

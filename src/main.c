@@ -313,6 +313,7 @@ int main(void) {
     g_shared.boot_eng_mode = power_mgr_diag_strap_active();
     (void)settings_load_eeprom(&g_shared.settings);
     (void)settings_load_ext(&g_shared.ext);
+    (void)settings_load_scores(&g_shared.scores);
     telemetry_store_t tel = {0};
     (void)telemetry_load(&tel);
     g_shared.last_outage_min = tel.last_outage_min;
@@ -654,6 +655,12 @@ int main(void) {
                     g_shared.ext = msg.ext;
                     spin_unlock(g_lock, irq);
                     (void)settings_save_ext(&msg.ext);
+                    break;
+                case CORE_CMD_SAVE_SCORES:
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.scores = msg.scores;
+                    spin_unlock(g_lock, irq);
+                    (void)settings_save_scores(&msg.scores);
                     break;
                 case CORE_CMD_STOP_ALARM:
                     irq = spin_lock_blocking(g_lock);

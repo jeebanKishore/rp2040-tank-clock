@@ -459,3 +459,95 @@ bool event_delete(uint8_t idx) {
     special_event_t empty = {0};
     return event_save(idx, &empty);
 }
+
+// ============================================================================
+// Game High Scores (TKG1) — A/B Ping-Pong at 0x00C0 / 0x00E0
+// ============================================================================
+#define SCORES_SLOT_A_ADDR 0x00C0u
+#define SCORES_SLOT_B_ADDR 0x00E0u
+#define SCORES_MAGIC       0x544B4731u // "TKG1"
+
+typedef struct {
+    uint32_t      magic;
+    uint32_t      seq;
+    game_scores_t scores;
+    uint16_t      crc;
+} scores_record_t;
+
+_Static_assert(sizeof(scores_record_t) <= 32, "AT24C32 scores page overflow");
+
+static uint8_t       s_sc_active_slot = 0;
+static uint32_t      s_sc_last_seq    = 0;
+static game_scores_t s_sc_last_saved  = {0};
+
+static bool read_scores_slot(uint16_t mem_addr, scores_record_t *rec) {
+    uint8_t addr[2] = {(uint8_t)(mem_addr >> 8), (uint8_t)(mem_addr & 0xFFu)};
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, addr, 2, true,
+                             RTC_I2C_TIMEOUT_US) != 2 ||
+        i2c_read_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, (uint8_t *)rec,
+                            sizeof(*rec), false, RTC_I2C_TIMEOUT_US) != (int)sizeof(*rec)) {
+        return false;
+    }
+    uint16_t expected = calc_crc16((const uint8_t *)rec, offsetof(scores_record_t, crc));
+    return (rec->magic == SCORES_MAGIC && rec->crc == expected && rec->seq > 0);
+}
+
+bool settings_load_scores(game_scores_t *out) {
+    if (!out) return false;
+    scores_record_t rec_a = {0};
+    scores_record_t rec_b = {0};
+    bool valid_a = read_scores_slot(SCORES_SLOT_A_ADDR, &rec_a);
+    bool valid_b = read_scores_slot(SCORES_SLOT_B_ADDR, &rec_b);
+
+    if (valid_a && (!valid_b || rec_a.seq >= rec_b.seq)) {
+        *out = rec_a.scores;
+        s_sc_active_slot = 0;
+        s_sc_last_seq    = rec_a.seq;
+        s_sc_last_saved  = *out;
+        return true;
+    }
+    if (valid_b) {
+        *out = rec_b.scores;
+        s_sc_active_slot = 1;
+        s_sc_last_seq    = rec_b.seq;
+        s_sc_last_saved  = *out;
+        return true;
+    }
+    memset(out, 0, sizeof(*out));
+    s_sc_active_slot = 0;
+    s_sc_last_seq    = 0;
+    s_sc_last_saved  = *out;
+    return false;
+}
+
+bool settings_save_scores(const game_scores_t *in) {
+    if (!in) return false;
+    if (s_sc_last_seq > 0 && memcmp(in, &s_sc_last_saved, sizeof(*in)) == 0) {
+        return true;
+    }
+    uint8_t target_slot = (s_sc_last_seq == 0) ? 0u : (uint8_t)(s_sc_active_slot ^ 1u);
+    uint16_t target_addr = target_slot ? SCORES_SLOT_B_ADDR : SCORES_SLOT_A_ADDR;
+
+    scores_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.magic  = SCORES_MAGIC;
+    rec.seq    = s_sc_last_seq + 1u;
+    rec.scores = *in;
+    rec.crc    = calc_crc16((const uint8_t *)&rec, offsetof(scores_record_t, crc));
+
+    uint8_t pkt[2 + sizeof(scores_record_t)];
+    pkt[0] = (uint8_t)(target_addr >> 8);
+    pkt[1] = (uint8_t)(target_addr & 0xFFu);
+    memcpy(&pkt[2], &rec, sizeof(rec));
+
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, pkt, sizeof(pkt),
+                             false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
+        return false;
+    }
+    sleep_ms(10);
+
+    s_sc_active_slot = target_slot;
+    s_sc_last_seq    = rec.seq;
+    s_sc_last_saved  = *in;
+    return true;
+}

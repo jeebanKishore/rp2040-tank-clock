@@ -36,4 +36,7 @@ bool event_load(uint8_t idx, special_event_t *out);
 bool event_save(uint8_t idx, const special_event_t *in);
 bool event_delete(uint8_t idx);
 
+bool settings_load_scores(game_scores_t *out);
+bool settings_save_scores(const game_scores_t *in);
+
 #endif // SETTINGS_STORE_H

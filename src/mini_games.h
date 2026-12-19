@@ -7,7 +7,11 @@
 typedef enum {
     GAME_SNAKE = 0,
     GAME_JUMP,
-    GAME_PONG
+    GAME_PONG,
+    GAME_BREAKOUT,
+    GAME_SPACE,
+    GAME_DINO,
+    GAME_COUNT
 } game_id_t;
 
 typedef enum {

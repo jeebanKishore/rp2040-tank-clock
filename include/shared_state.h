@@ -43,12 +43,21 @@ typedef struct {
     uint8_t  reserved;
 } ext_settings_t;
 
+typedef struct {
+    uint16_t breakout_hi;
+    uint16_t space_hi;
+    uint16_t dino_hi;
+    uint16_t jump_hi;
+    uint16_t pong_hi;
+} game_scores_t;
+
 typedef enum {
     CORE_CMD_NONE = 0,
     CORE_CMD_SET_TIME,
     CORE_CMD_SET_DATE,
     CORE_CMD_SAVE_SETTINGS,
     CORE_CMD_SAVE_EXT,
+    CORE_CMD_SAVE_SCORES,
     CORE_CMD_STOP_ALARM,
     CORE_CMD_SNOOZE_ALARM
 } core_cmd_type_t;
@@ -69,6 +78,7 @@ typedef struct {
     uint8_t          p3;
     clock_settings_t settings;
     ext_settings_t   ext;
+    game_scores_t    scores;
 } core_cmd_msg_t;
 
 typedef struct {
@@ -97,6 +107,7 @@ typedef struct {
     bool     sqw_locked;        // True when locked to DS3231 1 Hz SQW
     clock_settings_t settings;
     ext_settings_t   ext;
+    game_scores_t    scores;
 
     // Core 0 <-> Core 1 bus-yield handshake for hw_selftest_run()
     volatile bool     core1_req_bus_yield; // Core 1 requests exclusive I2C0/GP7/GP8
