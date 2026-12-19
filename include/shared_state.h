@@ -38,15 +38,19 @@ typedef struct {
     uint16_t al3_anchor_day;  // days_since_2000() of first scheduled ring
     int8_t   temp_offset_q2;  // -20..+20 (-5.0 C .. +5.0 C in 0.25 C steps)
     uint8_t  desk_lock;       // 1 = guard SET TIME/DATE/ALARMS behind 2 s INPUT hold
-    uint8_t  clock_face;      // 0 = Bold 7x8, 1 = HH:MM:SS, 2 = HH:MM + Temp
+    uint8_t  clock_face;      // bits0..2 face (0..2), bits3..7 fx_ext (0=legacy,1..15 FX,16 SHUFFLE,17 HOUR)
     uint8_t  smart_mode;      // 1 = Smart Clock (night zero-motion + circadian dim + sunrise), 0 = OFF
-    uint8_t  anim_cfg;        // Bits 0..1: anim_speed (0=SMOOTH,1=ZEN,2=CLASSIC,3=TURBO); Bits 2..4: digit_fx (0=ROLL,1=DROP,2=RAIN,3=WIPE)
+    uint8_t  anim_cfg;        // Bits 0..1: anim_speed (0=SMOOTH,1=ZEN,2=CLASSIC,3=TURBO); Bits 2..4: digit_fx (0=ROLL,1=DROP,2=RAIN,3=WIPE,4=ODOMETER)
 } ext_settings_t;
 
 #define EXT_GET_ANIM_SPEED(e) ((e).anim_cfg & 0x03u)
 #define EXT_GET_DIGIT_FX(e)   (((e).anim_cfg >> 2) & 0x07u)
 #define EXT_SET_ANIM_SPEED(e, s) ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x03u) | ((s) & 0x03u)))
 #define EXT_SET_DIGIT_FX(e, f)   ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x1Cu) | (((f) & 0x07u) << 2)))
+#define EXT_GET_FACE(e)        ((e).clock_face & 0x07u)
+#define EXT_SET_FACE(e, f)     ((e).clock_face = (uint8_t)(((e).clock_face & 0xF8u) | ((f) & 0x07u)))
+#define EXT_GET_FX_EXT(e)      (((e).clock_face >> 3) & 0x1Fu)
+#define EXT_SET_FX_EXT(e, x)   ((e).clock_face = (uint8_t)(((e).clock_face & 0x07u) | (((x) & 0x1Fu) << 3)))
 
 typedef struct {
     uint16_t breakout_hi;
@@ -73,7 +77,14 @@ typedef enum {
     AUDIO_CUE_CONFIRM,    // Double-tap save confirm
     AUDIO_CUE_BACK,       // 16 ms soft back tap
     AUDIO_CUE_CHIME,      // Twin-pip hourly chime
-    AUDIO_CUE_TIMER_DONE  // 1 Hz double-beep
+    AUDIO_CUE_TIMER_DONE, // 1 Hz double-beep
+    AUDIO_CUE_KEY_MENU,   // Crisp medium tap
+    AUDIO_CUE_KEY_UP,     // Rising double-tick (short -> longer)
+    AUDIO_CUE_KEY_DOWN,   // Falling double-tick (longer -> short)
+    AUDIO_CUE_KEY_INPUT,  // Solid enter click
+    AUDIO_CUE_KEY_AUTO,   // Quick bright pip
+    AUDIO_CUE_KEY_POWER,  // Firm long tap
+    AUDIO_CUE_LONG_PRESS  // Distinct triple chirp for long-press
 } audio_cue_t;
 
 typedef struct {

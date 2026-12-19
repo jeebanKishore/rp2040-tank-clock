@@ -51,8 +51,10 @@ flowchart LR
 - **Nokia-Style Menu (`MENU` / `UP` / `DOWN` / `INPUT` / `AUTO` / `POWER`):**
   - `ALARMS` (`ALARM 1`, `ALARM 2`, `HOURLY CHIME`)
   - `TIMER` & `STOPWATCH`
-  - `GAMES` (`SNAKE` with EEPROM high score, `JUMP`, `PONG`)
-  - `SHOWS` (12 smooth 30–40 FPS animations: `RAIN`, `WAVE`, `GAME OF LIFE`, `STARS`, `SAKURA`, `KAMEHAMEHA`, `NEKO`, `SWASTIK`, `OM`, `JAGANNATH`, `TRISHUL`, `DIYA`)
+  - `GAMES` (`SNAKE`, `JUMP`, `PONG`, `BREAKOUT`, `SPACE IMPACT`, `DINO RUN`)
+  - `SHOWS` (35 animations incl. `FIRE`, `MATRIX`, `LANGTON ANT`, `MAZE`, `SORTING`)
+  - Odometer roll engine for clock digits (`DIGIT FX`: `ODOMETER`), menus, editors, and timer; brightness cap for shows/games; optional ultra-dim night mode
+  - 15 extra clock-digit transitions + `SHUFFLE` + `HOUR SPECIAL` (`src/fx_engine.c`) with live preview in `DIGIT FX`
   - `INFO` (Full weekday/month/year scrolling date, `TEMP XX.XC`, `USB IN` / `ON BATTERY`)
   - `SETTINGS` (`SET TIME`, `SET DATE`, `FORMAT`, `BRIGHTNESS`, `SOUND`, `HARDWARE TEST`)
 - **Quick Home Shortcuts:** `AUTO` steps brightness `+1` on press / `+3` on hold (`1..15`) with a sliding `7×8` HUD, level bar, and deferred `AT24C32` save (`SAVED` banner). `POWER` toggles display sleep/wake.

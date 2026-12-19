@@ -23,6 +23,46 @@ static void fb_set(uint8_t fb[MAX7219_NUM_MODULES][8], int x, int y) {
 
 static uint32_t s_next_ms = 0;
 static uint16_t s_tick = 0;
+#define STAR_N 18
+static uint8_t star_x[STAR_N], star_y[STAR_N], star_ph[STAR_N];
+
+// New shows state (P12)
+static uint8_t fire_h[H + 1][W];
+static int16_t mtx_y[W];
+static uint8_t mtx_spd[W], mtx_len[W];
+static uint8_t ant_g[H][W];
+static uint8_t ant_x, ant_y, ant_dir, ant_stall;
+static uint16_t ant_moves, ant_last_pop;
+#define MZ_W 19
+#define MZ_H 3
+static uint8_t mz_walls[H][W];
+static uint8_t mz_vis[MZ_W * MZ_H];
+static uint8_t mz_stk[MZ_W * MZ_H];
+static uint8_t mz_prev[MZ_W * MZ_H];
+static uint8_t mz_path[MZ_W * MZ_H];
+static int8_t  mz_sp, mz_plen, mz_pidx;
+static uint8_t mz_phase;
+static uint32_t mz_hold_ms;
+static uint8_t srt_v[W];
+static uint8_t srt_alg, srt_i, srt_j, srt_lo, srt_hi, srt_dir, srt_phase;
+static uint32_t srt_hold_ms;
+
+static void mz_reset(void) {
+    memset(mz_walls, 1, sizeof(mz_walls));
+    memset(mz_vis, 0, sizeof(mz_vis));
+    mz_stk[0] = 0; mz_sp = 0; mz_vis[0] = 1;
+    mz_walls[1][1] = 0;
+    mz_phase = 0; mz_plen = 0; mz_pidx = 0;
+}
+
+static void srt_reset(void) {
+    for (int i = 0; i < W; i++) srt_v[i] = (uint8_t)((i % H) + 1);
+    for (int i = W - 1; i > 0; i--) {
+        int j = (int)(next_rng() % (uint32_t)(i + 1));
+        uint8_t t = srt_v[i]; srt_v[i] = srt_v[j]; srt_v[j] = t;
+    }
+    srt_i = 0; srt_j = 0; srt_lo = 0; srt_hi = W - 1; srt_dir = 1; srt_phase = 0;
+}
 
 // Rain (Q8 fixed point y for silky 60 FPS motion)
 static int32_t rain_y_q8[W];
@@ -47,8 +87,24 @@ static const uint8_t BNC_SHADES[6] = {0x01, 0x04, 0x08, 0x02, 0x06, 0x0C};
 
 // Breakout demo state
 static int32_t sb_bx_q8 = 8 * 256, sb_by_q8 = 4 * 256, sb_dx_q8 = 100, sb_dy_q8 = 65;
+static int8_t  sb_py = 3;
 static uint8_t sb_bricks[15];
 static uint8_t sb_stage = 0;
+static uint8_t sb_charge_cnt = 0;
+static bool    sb_blaster = false;
+static int8_t  sb_bolt_x = -1, sb_bolt_y = 0;
+static uint8_t sb_flash[MAX7219_NUM_MODULES] = {3, 3, 3, 3, 3};
+static uint32_t sb_flash_ms = 0;
+
+static void sb_load_stage(uint8_t stg) {
+    uint8_t s = stg & 3u;
+    for (int i = 0; i < 15; i++) {
+        if (s == 0)      sb_bricks[i] = (i & 1) ? 0xAAu : 0x55u;         // Checkerboard
+        else if (s == 1) sb_bricks[i] = (i % 2 == 0) ? 0xFFu : 0x00u;    // Vertical walls
+        else if (s == 2) sb_bricks[i] = (i < 8) ? (uint8_t)(0xFFu >> i) : 0x3Cu; // Chevron
+        else             sb_bricks[i] = 0xFFu;                           // Full solid wall
+    }
+}
 
 // Equalizer state
 static uint8_t eq_peak[13];
@@ -165,9 +221,15 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         neko_x_q8 = -8 * 256;
     } else if (id == SHOW_BOUNCE) {
         bnc_x = 0; bnc_y = 0; bnc_dx = 1; bnc_dy = 1; bnc_shade_idx = 0; bnc_corner_until_ms = 0;
+        max7219_set_intensity(BNC_SHADES[0]);
     } else if (id == SHOW_BREAKOUT) {
-        sb_bx_q8 = 8 * 256; sb_by_q8 = 4 * 256; sb_dx_q8 = 100; sb_dy_q8 = 65; sb_stage = 0;
-        for (int i = 0; i < 15; i++) sb_bricks[i] = (i & 1) ? 0xAAu : 0x55u;
+        sb_bx_q8 = 6 * 256; sb_by_q8 = 4 * 256;
+        sb_dx_q8 = 54; sb_dy_q8 = 36;
+        sb_py = 3; sb_stage = 0; sb_charge_cnt = 0;
+        sb_blaster = false; sb_bolt_x = -1;
+        sb_load_stage(0);
+        memset(sb_flash, 3, sizeof(sb_flash));
+        sb_flash_ms = 0;
     } else if (id == SHOW_EQUALIZER) {
         memset(eq_peak, 0, sizeof(eq_peak));
     } else if (id == SHOW_FIREWORKS) {
@@ -203,13 +265,35 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         memset(sand_grid, 0, sizeof(sand_grid));
         sand_drain = false;
     } else if (id == SHOW_ORBIT) {
-        ob_x[0] = 8 * 256;  ob_y[0] = 4 * 256; ob_vx[0] = 0;  ob_vy[0] = 42;
-        ob_x[1] = 32 * 256; ob_y[1] = 4 * 256; ob_vx[1] = 0;  ob_vy[1] = -38;
-        ob_x[2] = 20 * 256; ob_y[2] = 1 * 256; ob_vx[2] = 52; ob_vy[2] = 0;
+        ob_x[0] = 8 * 256;  ob_y[0] = 4 * 256; ob_vx[0] = 0;  ob_vy[0] = 16;
+        ob_x[1] = 32 * 256; ob_y[1] = 4 * 256; ob_vx[1] = 0;  ob_vy[1] = -15;
+        ob_x[2] = 20 * 256; ob_y[2] = 1 * 256; ob_vx[2] = 36; ob_vy[2] = 0;
     } else if (id == SHOW_STRING) {
         memset(st_y, 0, sizeof(st_y));
         memset(st_v, 0, sizeof(st_v));
         st_y[20] = 600;
+    } else if (id == SHOW_STARS) {
+        for (int i = 0; i < STAR_N; i++) {
+            star_x[i] = (uint8_t)(next_rng() % W);
+            star_y[i] = (uint8_t)(next_rng() % H);
+            star_ph[i] = (uint8_t)(next_rng() & 63u);
+        }
+    } else if (id == SHOW_FIRE) {
+        memset(fire_h, 0, sizeof(fire_h));
+    } else if (id == SHOW_MATRIX) {
+        for (int x = 0; x < W; x++) {
+            mtx_y[x] = -(int16_t)(next_rng() % (8 * 256));
+            mtx_spd[x] = (uint8_t)(40u + (next_rng() % 101u));
+            mtx_len[x] = (uint8_t)(2u + (next_rng() % 4u));
+        }
+    } else if (id == SHOW_ANT) {
+        memset(ant_g, 0, sizeof(ant_g));
+        ant_x = W / 2; ant_y = H / 2; ant_dir = 0;
+        ant_moves = 0; ant_last_pop = 0; ant_stall = 0;
+    } else if (id == SHOW_MAZE) {
+        mz_reset();
+    } else if (id == SHOW_SORT) {
+        srt_alg = 0; srt_reset();
     }
 }
 
@@ -469,27 +553,133 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         }
     } else if (id == SHOW_BREAKOUT) {
         s_next_ms = now_ms + 8u;
-        sb_bx_q8 += sb_dx_q8; sb_by_q8 += sb_dy_q8;
-        int bx = (int)(sb_bx_q8 >> 8), by = (int)(sb_by_q8 >> 8);
-        if (by <= 0) { sb_by_q8 = 0; sb_dy_q8 = (sb_dy_q8 < 0) ? -sb_dy_q8 : sb_dy_q8; }
-        if (by >= 7) { sb_by_q8 = 7 * 256; sb_dy_q8 = (sb_dy_q8 > 0) ? -sb_dy_q8 : sb_dy_q8; }
-        if (bx >= 39) { sb_bx_q8 = 39 * 256; sb_dx_q8 = -sb_dx_q8; }
-        int py = by - 1 + (int)((s_tick >> 7) % 3u) - 1;
-        if (py < 0) py = 0;
-        if (py > 5) py = 5;
-        if (bx <= 1) { sb_bx_q8 = 2 * 256; sb_dx_q8 = (sb_dx_q8 < 0) ? -sb_dx_q8 : sb_dx_q8; }
-        uint8_t z[MAX7219_NUM_MODULES] = {2, 2, 2, 2, 2};
+        // Smooth decaying 5-zone impact flash
+        if ((int32_t)(now_ms - sb_flash_ms) >= 0) {
+            sb_flash_ms = now_ms + 16u;
+            for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+                if (sb_flash[m] > 3u) sb_flash[m]--;
+            }
+            max7219_set_module_intensities(sb_flash);
+        }
+
+        int prev_bx = (int)(sb_bx_q8 >> 8);
+        sb_bx_q8 += sb_dx_q8;
+        sb_by_q8 += sb_dy_q8;
+        int bx = (int)(sb_bx_q8 >> 8);
+        int by = (int)(sb_by_q8 >> 8);
+
+        // Top, bottom, and right wall bounces
+        if (sb_by_q8 <= 0) {
+            sb_by_q8 = 0;
+            sb_dy_q8 = (sb_dy_q8 < 0) ? -sb_dy_q8 : sb_dy_q8;
+            if (sb_dy_q8 < 18) sb_dy_q8 = 18;
+        } else if (sb_by_q8 >= 7 * 256) {
+            sb_by_q8 = 7 * 256;
+            sb_dy_q8 = (sb_dy_q8 > 0) ? -sb_dy_q8 : sb_dy_q8;
+            if (sb_dy_q8 > -18) sb_dy_q8 = -18;
+        }
+        if (sb_bx_q8 >= 39 * 256) {
+            sb_bx_q8 = 39 * 256;
+            sb_dx_q8 = (sb_dx_q8 > 0) ? -sb_dx_q8 : sb_dx_q8;
+        }
+        bx = (int)(sb_bx_q8 >> 8);
+        by = (int)(sb_by_q8 >> 8);
+
+        // Predictive AI paddle tracking with oscillating aim offset (hits all 3 zones)
+        if ((s_tick % 4u) == 0) {
+            int aim = by - 1;
+            if (sb_dx_q8 < 0) {
+                int off = (int)((s_tick >> 6) % 3u) - 1; // -1, 0, +1
+                aim = by - 1 + off;
+            }
+            if (aim < 0) aim = 0;
+            if (aim > 5) aim = 5;
+            if (sb_py < aim) sb_py++;
+            else if (sb_py > aim) sb_py--;
+        }
+
+        // Paddle bounce with realistic variable deflection angles
+        if (bx <= 1) {
+            sb_bx_q8 = 2 * 256;
+            sb_dx_q8 = 46 + (int32_t)(next_rng() % 16u);
+            if (by <= sb_py) {
+                sb_dy_q8 = -(56 + (int32_t)(next_rng() % 26u));
+            } else if (by >= sb_py + 2) {
+                sb_dy_q8 = (56 + (int32_t)(next_rng() % 26u));
+            } else {
+                int32_t mag = 22 + (int32_t)(next_rng() % 26u);
+                sb_dy_q8 = (next_rng() & 1u) ? mag : -mag;
+            }
+            sb_flash[0] = 12u;
+        }
+
+        // Brick collision (handles horizontal & vertical faces + jitter to prevent loops)
         if (bx >= 24 && bx <= 38 && by >= 0 && by < 8 && (sb_bricks[bx - 24] & (1u << by))) {
             sb_bricks[bx - 24] &= (uint8_t)~(1u << by);
-            sb_dx_q8 = -sb_dx_q8;
-            z[bx / 8] = 0x0F;
+            if (prev_bx != bx) sb_dx_q8 = -sb_dx_q8;
+            else               sb_dy_q8 = -sb_dy_q8;
+            sb_dy_q8 += (int32_t)((int)(next_rng() % 11u) - 5);
+            if (sb_dy_q8 > 85) sb_dy_q8 = 85;
+            if (sb_dy_q8 < -85) sb_dy_q8 = -85;
+            if (sb_dy_q8 >= 0 && sb_dy_q8 < 18) sb_dy_q8 = 18;
+            if (sb_dy_q8 < 0 && sb_dy_q8 > -18) sb_dy_q8 = -18;
+            sb_flash[bx / 8] = 0x0Fu;
+            if (++sb_charge_cnt >= 5u) {
+                sb_charge_cnt = 0;
+                sb_blaster = true;
+            }
         }
+
+        // Auto-fire charged blaster at a row containing bricks
+        if (sb_blaster && sb_bolt_x < 0) {
+            int row = sb_py + 1;
+            bool row_has_brick = false;
+            for (int i = 0; i < 15; i++) {
+                if (sb_bricks[i] & (1u << row)) { row_has_brick = true; break; }
+            }
+            if (row_has_brick) {
+                sb_blaster = false;
+                sb_bolt_x = 2;
+                sb_bolt_y = (int8_t)row;
+                sb_flash[0] = 11u;
+            }
+        }
+        if (sb_bolt_x >= 0) {
+            if ((s_tick & 1u) == 0) sb_bolt_x += 1; // Smooth readable bolt, every col 24..38
+            if (sb_bolt_x >= 24 && sb_bolt_x <= 38) {
+                int bi = sb_bolt_x - 24;
+                if (sb_bricks[bi] & (1u << sb_bolt_y)) {
+                    sb_bricks[bi] &= (uint8_t)~(1u << sb_bolt_y);
+                    sb_flash[sb_bolt_x / 8] = 0x0Fu;
+                    sb_bolt_x = -1;
+                }
+            }
+            if (sb_bolt_x > 39) sb_bolt_x = -1;
+        }
+
+        // Stage clear -> celebrate flash & load next layout
         bool any = false;
-        for (int i = 0; i < 15; i++) if (sb_bricks[i]) any = true;
-        if (!any) { sb_stage++; for (int i = 0; i < 15; i++) sb_bricks[i] = (sb_stage & 1) ? 0xFFu : ((i & 1) ? 0xAAu : 0x55u); }
-        max7219_set_module_intensities(z);
-        for (int r = 0; r < 3; r++) fb_set(fb, 1, py + r);
-        for (int i = 0; i < 15; i++) for (int y = 0; y < 8; y++) if (sb_bricks[i] & (1u << y)) fb_set(fb, 24 + i, y);
+        for (int i = 0; i < 15; i++) if (sb_bricks[i]) { any = true; break; }
+        if (!any) {
+            sb_stage++;
+            sb_load_stage(sb_stage);
+            sb_bx_q8 = 6 * 256;
+            sb_by_q8 = (int32_t)((1 + (next_rng() % 6u)) * 256);
+            sb_dx_q8 = 54;
+            sb_dy_q8 = (next_rng() & 1u) ? 38 : -38;
+            sb_bolt_x = -1;
+            for (int m = 0; m < MAX7219_NUM_MODULES; m++) sb_flash[m] = 14u;
+        }
+
+        // Draw paddle (center blinks when blaster armed), bricks, bolt, ball
+        for (int r = 0; r < 3; r++) {
+            if (r == 1 && sb_blaster && ((now_ms / 83u) & 1u)) continue;
+            fb_set(fb, 1, sb_py + r);
+        }
+        for (int i = 0; i < 15; i++) {
+            for (int y = 0; y < 8; y++) if (sb_bricks[i] & (1u << y)) fb_set(fb, 24 + i, y);
+        }
+        if (sb_bolt_x >= 0) fb_set(fb, sb_bolt_x, sb_bolt_y);
         fb_set(fb, bx, by);
     } else if (id == SHOW_BOUNCE) {
         s_next_ms = now_ms + 8u;
@@ -497,15 +687,19 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             uint8_t pulse = (((now_ms / 80u) & 1u) == 0) ? 0x0Fu : 0x00u;
             max7219_set_intensity(pulse);
         } else {
-            bnc_corner_until_ms = 0;
+            if (bnc_corner_until_ms != 0) {
+                bnc_corner_until_ms = 0;
+                max7219_set_intensity(BNC_SHADES[bnc_shade_idx]);
+            }
             if ((s_tick % 5u) == 0) {
-                int nx = bnc_x + bnc_dx, ny = bnc_y + bnc_dy;
-                bool hx = false, hy = false;
-                if (nx < 0) { nx = 0; bnc_dx = 1; hx = true; }
-                else if (nx >= W) { nx = W - 1; bnc_dx = -1; hx = true; }
-                if (ny < 0) { ny = 0; bnc_dy = 1; hy = true; }
-                else if (ny >= H) { ny = H - 1; bnc_dy = -1; hy = true; }
-                bnc_x = (int8_t)nx; bnc_y = (int8_t)ny;
+                bnc_x = (int8_t)(bnc_x + bnc_dx);
+                bnc_y = (int8_t)(bnc_y + bnc_dy);
+                bool hx = (bnc_x <= 0 || bnc_x >= W - 1);
+                bool hy = (bnc_y <= 0 || bnc_y >= H - 1);
+                if (bnc_x <= 0) { bnc_x = 0; bnc_dx = 1; }
+                else if (bnc_x >= W - 1) { bnc_x = W - 1; bnc_dx = -1; }
+                if (bnc_y <= 0) { bnc_y = 0; bnc_dy = 1; }
+                else if (bnc_y >= H - 1) { bnc_y = H - 1; bnc_dy = -1; }
                 if (hx && hy) {
                     bnc_corner_until_ms = now_ms + 400u;
                 } else if (hx || hy) {
@@ -720,7 +914,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         for (int x = 0; x < W; x++) {
             int16_t hl = (x > 0) ? wt_h[x - 1] : wt_h[0];
             int16_t hr = (x < W - 1) ? wt_h[x + 1] : wt_h[W - 1];
-            int32_t acc = ((int32_t)hl + hr - 2 * wt_h[x]) / 12 - wt_v[x] / 28;
+            int32_t acc = ((int32_t)hl + hr - 2 * wt_h[x]) / 12 - wt_v[x] / 28 - wt_h[x] / 64;
             wt_v[x] = (int16_t)(wt_v[x] + acc);
         }
         uint8_t z[MAX7219_NUM_MODULES] = {2, 2, 2, 2, 2};
@@ -767,12 +961,13 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         max7219_set_module_intensities(z);
     } else if (id == SHOW_CRADLE) {
         s_next_ms = now_ms + 8u;
+        static const uint8_t SWING_16[16] = {0, 1, 2, 2, 3, 3, 4, 4, 4, 4, 3, 3, 2, 2, 1, 0};
         uint16_t ph = (uint16_t)((s_tick >> 1) % 64u);
         uint8_t z[MAX7219_NUM_MODULES] = {3, 3, 3, 3, 3};
         int off_l = 0, off_r = 0;
-        if (ph < 16) off_l = (int)SINE_32[ph];
+        if (ph < 16) off_l = (int)SWING_16[ph];
         else if (ph < 32) { int s = (ph - 16) / 3; if (s < 5) z[s] = 0x0F; }
-        else if (ph < 48) off_r = (int)SINE_32[ph - 32];
+        else if (ph < 48) { int r = (int)SWING_16[ph - 32]; off_r = (r > 3) ? 3 : r; }
         else { int s = 4 - (ph - 48) / 3; if (s >= 0 && s < 5) z[s] = 0x0F; }
         max7219_set_module_intensities(z);
         for (int m = 0; m < 5; m++) {
@@ -796,6 +991,13 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             ob_x[i] += ob_vx[i];
             ob_y[i] += ob_vy[i];
             int cx = (int)(ob_x[i] >> 8), cy = (int)(ob_y[i] >> 8);
+            if (cx < -4 || cx > W + 3 || cy < -4 || cy > H + 3) {
+                ob_x[i] = (i == 0) ? 8 * 256 : (i == 1 ? 32 * 256 : 20 * 256);
+                ob_y[i] = (i == 2) ? 1 * 256 : 4 * 256;
+                ob_vx[i] = (i == 2) ? 36 : 0;
+                ob_vy[i] = (i == 0) ? 16 : (i == 1 ? -15 : 0);
+                continue;
+            }
             if (cx >= 0 && cx < W && cy >= 0 && cy < H) {
                 fb_set(fb, cx, cy);
                 int m = cx / 8;
@@ -823,6 +1025,174 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             if (e > z[m]) z[m] = (uint8_t)(e > 15 ? 15 : e);
         }
         max7219_set_module_intensities(z);
+    } else if (id == SHOW_STARS) {
+        s_next_ms = now_ms + 40u;
+        max7219_set_intensity(3);
+        for (int i = 0; i < STAR_N; i++) {
+            uint8_t p = (uint8_t)((s_tick + star_ph[i]) & 63u);
+            if (p < 40u) fb_set(fb, star_x[i], star_y[i]);
+            if (p == 63u) { star_x[i] = (uint8_t)(next_rng() % W); star_y[i] = (uint8_t)(next_rng() % H); }
+        }
+    } else if (id == SHOW_FIRE) {
+        s_next_ms = now_ms + 33u;
+        max7219_set_intensity(6);
+        for (int x = 0; x < W; x++) fire_h[H][x] = ((next_rng() % 10u) < 9u) ? 7u : 5u;
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                int sx = x + (int)(next_rng() % 3u) - 1;
+                if (sx < 0) sx = 0; else if (sx >= W) sx = W - 1;
+                uint8_t src = fire_h[y + 1][sx];
+                uint8_t dec = (uint8_t)((next_rng() & 1u) + ((y < 3) ? 1u : 0u));
+                fire_h[y][x] = (src > dec) ? (uint8_t)(src - dec) : 0u;
+                uint8_t h = fire_h[y][x];
+                if (h >= 4u || (h >= 2u && ((s_tick + x + y) & 1u))) fb_set(fb, x, y);
+            }
+        }
+    } else if (id == SHOW_MATRIX) {
+        s_next_ms = now_ms + 16u;
+        max7219_set_intensity(6);
+        for (int x = 0; x < W; x++) {
+            mtx_y[x] = (int16_t)(mtx_y[x] + mtx_spd[x]);
+            int hy = mtx_y[x] >> 8;
+            if (hy - (int)mtx_len[x] >= H) {
+                mtx_y[x] = -(int16_t)(1 + (next_rng() % 4)) * 256;
+                mtx_spd[x] = (uint8_t)(40u + (next_rng() % 101u));
+                mtx_len[x] = (uint8_t)(2u + (next_rng() % 4u));
+                hy = mtx_y[x] >> 8;
+            }
+            for (int k = 0; k <= (int)mtx_len[x]; k++) {
+                int py = hy - k;
+                if (k == 0 && ((s_tick + x) & 7u) == 0u) continue;
+                if (py >= 0 && py < H) fb_set(fb, x, py);
+            }
+        }
+    } else if (id == SHOW_ANT) {
+        s_next_ms = now_ms + 16u;
+        max7219_set_intensity(5);
+        static const int8_t DX[4] = {0, 1, 0, -1}, DY[4] = {-1, 0, 1, 0};
+        for (int m = 0; m < 6; m++) {
+            if (ant_g[ant_y][ant_x]) { ant_dir = (uint8_t)((ant_dir + 3u) & 3u); ant_g[ant_y][ant_x] = 0; }
+            else { ant_dir = (uint8_t)((ant_dir + 1u) & 3u); ant_g[ant_y][ant_x] = 1; }
+            ant_x = (uint8_t)((ant_x + W + DX[ant_dir]) % W);
+            ant_y = (uint8_t)((ant_y + H + DY[ant_dir]) % H);
+            ant_moves++;
+        }
+        uint16_t pop = 0;
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) if (ant_g[y][x]) { fb_set(fb, x, y); pop++; }
+        if (pop == ant_last_pop) ant_stall++; else { ant_stall = 0; ant_last_pop = pop; }
+        if ((now_ms / 125u) & 1u) fb_set(fb, ant_x, ant_y);
+        if (ant_moves >= 3000u || ant_stall >= 34u) {
+            memset(ant_g, 0, sizeof(ant_g)); ant_x = W / 2; ant_y = H / 2; ant_dir = 0;
+            ant_moves = 0; ant_last_pop = 0; ant_stall = 0;
+        }
+    } else if (id == SHOW_MAZE) {
+        max7219_set_intensity(5);
+        static const int8_t CDX[4] = {1, -1, 0, 0}, CDY[4] = {0, 0, 1, -1};
+        if (mz_phase == 0) {
+            s_next_ms = now_ms + 40u;
+            if (mz_sp >= 0) {
+                uint8_t cur = mz_stk[mz_sp];
+                int cx = cur % MZ_W, cy = cur / MZ_W;
+                uint8_t nbr[4]; int nn = 0;
+                for (int d = 0; d < 4; d++) {
+                    int nx = cx + CDX[d], ny = cy + CDY[d];
+                    if (nx >= 0 && nx < MZ_W && ny >= 0 && ny < MZ_H && !mz_vis[ny * MZ_W + nx]) nbr[nn++] = (uint8_t)d;
+                }
+                if (nn > 0) {
+                    int d = nbr[next_rng() % (uint32_t)nn];
+                    int nx = cx + CDX[d], ny = cy + CDY[d];
+                    mz_walls[cy * 2 + 1 + CDY[d]][cx * 2 + 1 + CDX[d]] = 0;
+                    mz_walls[ny * 2 + 1][nx * 2 + 1] = 0;
+                    uint8_t ni = (uint8_t)(ny * MZ_W + nx);
+                    mz_vis[ni] = 1; mz_stk[++mz_sp] = ni;
+                } else mz_sp--;
+            } else {
+                // BFS from 0 to (MZ_W-1, MZ_H-1)
+                uint8_t q[MZ_W * MZ_H], qh = 0, qt = 0;
+                memset(mz_vis, 0, sizeof(mz_vis));
+                memset(mz_prev, 0xFF, sizeof(mz_prev));
+                q[qt++] = 0; mz_vis[0] = 1;
+                uint8_t goal = (uint8_t)(MZ_W * MZ_H - 1);
+                while (qh < qt) {
+                    uint8_t cur = q[qh++];
+                    if (cur == goal) break;
+                    int cx = cur % MZ_W, cy = cur / MZ_W;
+                    for (int d = 0; d < 4; d++) {
+                        int nx = cx + CDX[d], ny = cy + CDY[d];
+                        if (nx >= 0 && nx < MZ_W && ny >= 0 && ny < MZ_H &&
+                            !mz_walls[cy * 2 + 1 + CDY[d]][cx * 2 + 1 + CDX[d]]) {
+                            uint8_t ni = (uint8_t)(ny * MZ_W + nx);
+                            if (!mz_vis[ni]) { mz_vis[ni] = 1; mz_prev[ni] = cur; q[qt++] = ni; }
+                        }
+                    }
+                }
+                mz_plen = 0;
+                for (uint8_t u = goal; u != 0xFF && mz_plen < MZ_W * MZ_H; u = mz_prev[u]) mz_path[mz_plen++] = u;
+                mz_pidx = mz_plen - 1;
+                mz_phase = 1;
+            }
+        } else if (mz_phase == 1) {
+            s_next_ms = now_ms + 60u;
+            if (mz_pidx > 0) mz_pidx--; else { mz_phase = 2; mz_hold_ms = now_ms + 2000u; }
+        } else {
+            s_next_ms = now_ms + 60u;
+            if ((int32_t)(now_ms - mz_hold_ms) >= 0) mz_reset();
+        }
+        for (int y = 0; y < H; y++) for (int x = 0; x < 39; x++) if (mz_walls[y][x]) fb_set(fb, x, y);
+        if (mz_phase >= 1 && ((now_ms / 150u) & 1u)) {
+            for (int k = mz_plen - 1; k >= mz_pidx; k--) {
+                uint8_t u = mz_path[k];
+                fb_set(fb, (u % MZ_W) * 2 + 1, (u / MZ_W) * 2 + 1);
+            }
+        }
+    } else if (id == SHOW_SORT) {
+        max7219_set_intensity(6);
+        int ca = -1, cb = -1;
+        if (srt_phase == 0) {
+            s_next_ms = now_ms + 12u;
+            if (srt_alg == 0) { // bubble
+                if (srt_i < W - 1) {
+                    ca = srt_j; cb = srt_j + 1;
+                    if (srt_v[srt_j] > srt_v[srt_j + 1]) { uint8_t t = srt_v[srt_j]; srt_v[srt_j] = srt_v[srt_j + 1]; srt_v[srt_j + 1] = t; }
+                    if (++srt_j >= W - 1 - srt_i) { srt_j = 0; srt_i++; }
+                } else { srt_phase = 1; srt_i = 0; }
+            } else if (srt_alg == 1) { // insertion
+                if (srt_i == 0) { srt_i = 1; srt_j = 1; }
+                if (srt_i < W) {
+                    if (srt_j > 0 && srt_v[srt_j - 1] > srt_v[srt_j]) {
+                        ca = srt_j - 1; cb = srt_j;
+                        uint8_t t = srt_v[srt_j - 1]; srt_v[srt_j - 1] = srt_v[srt_j]; srt_v[srt_j] = t;
+                        srt_j--;
+                    } else { srt_i++; srt_j = srt_i; }
+                } else { srt_phase = 1; srt_i = 0; }
+            } else { // cocktail
+                if (srt_lo < srt_hi) {
+                    if (srt_dir) {
+                        ca = srt_j; cb = srt_j + 1;
+                        if (srt_v[srt_j] > srt_v[srt_j + 1]) { uint8_t t = srt_v[srt_j]; srt_v[srt_j] = srt_v[srt_j + 1]; srt_v[srt_j + 1] = t; }
+                        if (++srt_j >= srt_hi) { srt_hi--; srt_dir = 0; srt_j = srt_hi; }
+                    } else {
+                        if (srt_j > srt_lo) {
+                            ca = srt_j - 1; cb = srt_j;
+                            if (srt_v[srt_j - 1] > srt_v[srt_j]) { uint8_t t = srt_v[srt_j - 1]; srt_v[srt_j - 1] = srt_v[srt_j]; srt_v[srt_j] = t; }
+                            srt_j--;
+                        } else { srt_lo++; srt_dir = 1; srt_j = srt_lo; }
+                    }
+                } else { srt_phase = 1; srt_i = 0; }
+            }
+        } else if (srt_phase == 1) {
+            s_next_ms = now_ms + 10u;
+            if (srt_i < W) srt_i++; else { srt_phase = 2; srt_hold_ms = now_ms + 1000u; }
+        } else {
+            s_next_ms = now_ms + 20u;
+            if ((int32_t)(now_ms - srt_hold_ms) >= 0) { srt_alg = (uint8_t)((srt_alg + 1u) % 3u); srt_reset(); }
+        }
+        bool hi_on = ((now_ms / 50u) & 1u) == 0u;
+        for (int x = 0; x < W; x++) {
+            if ((x == ca || x == cb) && !hi_on) continue;
+            int bh = (srt_phase == 1 && x == (int)srt_i) ? H : (int)srt_v[x];
+            for (int y = H - bh; y < H; y++) fb_set(fb, x, y);
+        }
     } else {
         s_next_ms = now_ms + 40u;
         max7219_set_intensity(BREATH_32[(s_tick / 2u) & 31u]);

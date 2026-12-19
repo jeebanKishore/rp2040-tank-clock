@@ -28,6 +28,7 @@ void mini_games_start(game_id_t id, uint32_t seed);
 
 // Returns false if user pressed BACK (exit game), true otherwise.
 // Sets *new_score > 0 when a score event occurs (e.g. food eaten).
-bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool *eat_chirp);
+bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
+                     uint16_t *out_score, bool *eat_chirp);
 
 #endif // MINI_GAMES_H

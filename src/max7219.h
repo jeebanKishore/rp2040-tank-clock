@@ -7,6 +7,7 @@
 void max7219_init(uint8_t intensity);
 void max7219_set_intensity(uint8_t intensity);
 void max7219_set_module_intensities(const uint8_t levels[MAX7219_NUM_MODULES]);
+void max7219_set_intensity_cap(uint8_t cap);
 void max7219_set_shutdown(bool sleep);
 void max7219_refresh_registers(uint8_t intensity, bool sleep);
 void max7219_refresh_registers_per_mod(const uint8_t levels[MAX7219_NUM_MODULES], bool sleep);

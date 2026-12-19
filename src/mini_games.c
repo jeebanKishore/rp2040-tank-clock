@@ -154,9 +154,10 @@ void mini_games_start(game_id_t id, uint32_t seed) {
     }
 }
 
-bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool *eat_chirp) {
+bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
+                     uint16_t *out_score, bool *eat_chirp) {
     *eat_chirp = false;
-    if (btn == GB_BACK) return false;
+    if (btn == GB_BACK) { *out_score = g_score; return false; }
 
     if (g_game_over) {
         char buf[16];
@@ -203,7 +204,7 @@ bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool 
             }
         }
     } else if (g_game == GAME_DINO) {
-        dino_duck = (btn == GB_DOWN);
+        dino_duck = down_held;
         if ((btn == GB_UP || btn == GB_OK) && dino_y_q8 >= 6 * 256) {
             dino_vy_q8 = -310;
         } else if (btn == GB_DOWN && dino_y_q8 < 6 * 256) {
@@ -309,7 +310,7 @@ bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool 
             }
         }
         if (brk_bolt_x >= 0) {
-            brk_bolt_x += 2;
+            brk_bolt_x += 1;
             if (brk_bolt_x >= 24 && brk_bolt_x <= 38) {
                 int bi = brk_bolt_x - 24;
                 if (brk_bricks[bi] & (1u << brk_bolt_y)) {
@@ -418,7 +419,7 @@ bool mini_games_step(game_btn_t btn, uint32_t now_ms, uint16_t *out_score, bool 
                 int f = ((now_ms / 140u) & 1u);
                 fb_set(fb, ox, py); fb_set(fb, ox + 1, py + f); fb_set(fb, ox + 2, py);
                 if (ox >= 2 && ox <= 6) {
-                    if (dino_otype[i] == 3 && !dino_duck && dy <= 5) { g_game_over = true; *out_score = g_score; return true; }
+                    if (dino_otype[i] == 3 && !dino_duck) { g_game_over = true; *out_score = g_score; return true; }
                     if (dino_otype[i] == 4 && dy >= 4) { g_game_over = true; *out_score = g_score; return true; }
                 }
             }

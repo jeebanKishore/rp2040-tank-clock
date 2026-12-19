@@ -34,6 +34,11 @@ typedef enum {
     SHOW_CRADLE,
     SHOW_ORBIT,
     SHOW_STRING,
+    SHOW_FIRE,
+    SHOW_MATRIX,
+    SHOW_ANT,
+    SHOW_MAZE,
+    SHOW_SORT,
     SHOW_COUNT
 } show_id_t;
 

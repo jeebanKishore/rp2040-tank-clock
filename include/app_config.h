@@ -53,5 +53,18 @@
 #define APP_KEY_REPEAT_DELAY_MS     450u
 #define APP_KEY_REPEAT_RATE_MS      110u
 #define APP_AUTO_REPEAT_RATE_MS     150u
+#define APP_SHOW_CAP_MIN            0x03u
+#define APP_SHOW_CAP_SPAN           0x02u
+#define APP_ULTRADIM_DUTY_Q4        0u
+#define APP_FX_IN_MENUS             0
+
+// --- Odometer Roll Engine ---
+#define ODO_DUR_MS          300   /* clock digit roll */
+#define ODO_STAGGER_MS       70   /* carry ripple per digit */
+#define ODO_MENU_DUR_MS     220
+#define ODO_EDIT_DUR_MS     160
+#define ODO_REPEAT_DUR_MS    90   /* used while key auto-repeat is active */
+#define ODO_GAP_ROWS          1
+#define ODO_OVS_ENABLE        0
 
 #endif // APP_CONFIG_H

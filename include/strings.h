@@ -59,6 +59,11 @@
 #define STR_SHOW_CRADLE      "CRADLE"
 #define STR_SHOW_ORBIT       "ORBIT"
 #define STR_SHOW_STRING      "STRING"
+#define STR_SHOW_FIRE        "FIRE"
+#define STR_SHOW_MATRIX      "MATRIX"
+#define STR_SHOW_ANT         "LANGTON ANT"
+#define STR_SHOW_MAZE        "MAZE"
+#define STR_SHOW_SORT        "SORTING"
 
 // Settings submenu
 #define STR_SET_TIME         "SET TIME"
@@ -105,6 +110,7 @@
 #define STR_FX_DROP          "DROP"
 #define STR_FX_RAIN          "RAIN"
 #define STR_FX_WIPE          "WIPE"
+#define STR_FX_ODOMETER      "ODOMETER"
 #define STR_LOCKED           "LOCKED"
 #define STR_UNLOCKED         "UNLOCKED"
 #define STR_HOLD_INPUT       "HOLD INP"
