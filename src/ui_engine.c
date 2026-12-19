@@ -10,6 +10,7 @@
 #include "keypad_adc.h"
 #include "max7219.h"
 #include "mini_games.h"
+#include "odo_engine.h"
 #include "settings_store.h"
 #include "pico/stdlib.h"
 #include <stdio.h>
@@ -77,6 +78,40 @@ static const uint8_t BAT_FULL_ICON[4] = {0x1E, 0x1F, 0x1F, 0x1E};
 static void set_px(uint8_t mod_fb[8], int col, int row) {
     if (col >= 0 && col < 8 && row >= 0 && row < 8) {
         mod_fb[row] |= (uint8_t)(0x80u >> col);
+    }
+}
+
+/* Odometer glyph adapters: ctx points to uint8_t fb[MAX7219_NUM_MODULES][8]. */
+__attribute__((unused))
+static void odo_g_bold(char ch, int x, int y, int clip_y0, int clip_y1, void *ctx) {
+    if (ch < '0' || ch > '9') return;
+    uint8_t (*fb)[8] = (uint8_t (*)[8])ctx;
+    const uint8_t *cols = font_bold7x8_digit((uint8_t)(ch - '0'));
+    for (int c = 0; c < 7; c++) {
+        int gx = x + c;
+        if (gx < 0 || gx >= MAX7219_NUM_MODULES * 8) continue;
+        for (int r = 0; r < 8; r++) {
+            int gy = y + r;
+            if (gy < clip_y0 || gy >= clip_y1) continue;
+            if (cols[c] & (1u << r)) set_px(fb[gx / 8], gx % 8, gy);
+        }
+    }
+}
+
+__attribute__((unused))
+static void odo_g_5x7(char ch, int x, int y, int clip_y0, int clip_y1, void *ctx) {
+    if (ch == ' ') return;
+    uint8_t (*fb)[8] = (uint8_t (*)[8])ctx;
+    const uint8_t *cols = NULL;
+    uint8_t gw = font5x7_get_glyph(ch, &cols);
+    for (int c = 0; c < (int)gw; c++) {
+        int gx = x + c;
+        if (gx < 0 || gx >= MAX7219_NUM_MODULES * 8) continue;
+        for (int r = 0; r < 7; r++) {
+            int gy = y + r;
+            if (gy < clip_y0 || gy >= clip_y1) continue;
+            if (cols[c] & (1u << r)) set_px(fb[gx / 8], gx % 8, gy);
+        }
     }
 }
 
