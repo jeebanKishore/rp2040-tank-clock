@@ -243,7 +243,7 @@ static bool is_pre_alarm_sunrise(const shared_state_t *st) {
 
 // Polls ADC0/ADC2 with debounce, deadband hold, and hold-to-repeat + velocity on UP/DOWN/AUTO
 static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held,
-                            bool *menu_held, bool *input_held, uint8_t *step_size,
+                            bool *menu_held, bool *input_held, bool *down_held, uint8_t *step_size,
                             ui_btn_t *tap, ui_btn_t *hold) {
     static ui_btn_t stable = BTN_NONE, cand = BTN_NONE;
     static uint8_t cnt = 0;
@@ -305,6 +305,7 @@ static ui_btn_t poll_keypad(uint32_t now_ms, bool *is_repeat, bool *power_held,
     *power_held = (stable == BTN_POWER);
     *menu_held  = (stable == BTN_MENU);
     *input_held = (stable == BTN_INPUT);
+    *down_held  = (stable == BTN_DOWN);
     return evt;
 }
 
@@ -1032,10 +1033,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         }
 
         // Poll keypad
-        bool is_rep = false, power_held = false, menu_held = false, input_held = false;
+        bool is_rep = false, power_held = false, menu_held = false, input_held = false, down_held = false;
         uint8_t key_step = 1u;
         ui_btn_t tap = BTN_NONE, hold = BTN_NONE;
-        ui_btn_t btn = poll_keypad(now_ms, &is_rep, &power_held, &menu_held, &input_held, &key_step, &tap, &hold);
+        ui_btn_t btn = poll_keypad(now_ms, &is_rep, &power_held, &menu_held, &input_held, &down_held, &key_step, &tap, &hold);
         if (btn != BTN_NONE && !is_rep) press_origin = screen;
         if (btn == BTN_UP) edit_dir = 1; else if (btn == BTN_DOWN) edit_dir = -1;
         if (is_rep) last_rep_ms = now_ms;
@@ -1953,7 +1954,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             } else if (screen == VIEW_PLAY_GAME) {
                 uint16_t sc = 0;
                 bool eat = false;
-                if (!mini_games_step(map_game_btn(btn), now_ms, &sc, &eat)) {
+                if (!mini_games_step(map_game_btn(btn), down_held, now_ms, &sc, &eat)) {
                     if (game_session_best > sc) sc = game_session_best;
                     if (active_game == GAME_SNAKE && sc > st.settings.snake_hi) {
                         clock_settings_t out = st.settings;
