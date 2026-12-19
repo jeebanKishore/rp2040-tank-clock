@@ -61,6 +61,7 @@
 #define ODO_EDIT_DUR_MS     160
 #define ODO_REPEAT_DUR_MS    90   /* used while key auto-repeat is active */
 #define ODO_GAP_ROWS          1
+#define ODO_OVS_ENABLE        0
 #define ODO_MIN_CHANGE_MS   400   /* fields changing faster than this never animate */
 
 #endif // APP_CONFIG_H

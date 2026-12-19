@@ -71,7 +71,7 @@ int odo_cell_off(const odo_cell_t *c, int pitch, uint32_t now) {
         return (int)((eo * (uint32_t)pitch + 128u) >> 8);
     }
 
-    uint32_t split = ((uint32_t)c->dur * 8u) / 10u;
+    uint32_t split = ((uint32_t)c->dur * 7u) / 10u;
     if (split == 0) split = 1;
     if ((uint32_t)e < split) {
         uint32_t p = ((uint32_t)e * 256u) / split;
@@ -83,7 +83,7 @@ int odo_cell_off(const odo_cell_t *c, int pitch, uint32_t now) {
         if (rem == 0) return pitch;
         uint32_t t = (uint32_t)e - split;
         int peak = pitch + 1;
-        return peak - (int)((t * (uint32_t)(peak - pitch)) / rem);
+        return peak - (int)((t * 1u + rem / 2u) / rem);
     }
 }
 

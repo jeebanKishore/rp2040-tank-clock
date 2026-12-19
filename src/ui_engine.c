@@ -474,7 +474,7 @@ static void render_clock_screen(const shared_state_t *st,
             clk_odo_init = true;
             clk_odo_face = st->ext.clock_face;
         } else {
-            odo_row_set(&clk_odo, cs, 1, now_ms, dur, anim_scale_dur(ODO_STAGGER_MS), true);
+            odo_row_set(&clk_odo, cs, 1, now_ms, dur, anim_scale_dur(ODO_STAGGER_MS), ODO_OVS_ENABLE);
         }
         const int dx[4] = {8, 16, 25, 33};
         odo_cell_draw(&clk_odo.c[0], dx[0], 0, 8, 8 + ODO_GAP_ROWS, now_ms, odo_g_bold, fb);
