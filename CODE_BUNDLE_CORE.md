@@ -1,10 +1,22 @@
-> STALE — source of truth is src/.
-
 # RP2040 Desktop Tank Clock - Code Bundle (Core)
 
 ## `CMakeLists.txt`
 
 ```cmake
+# == DO NOT EDIT THE FOLLOWING LINES for the Raspberry Pi Pico VS Code Extension to work ==
+if(WIN32)
+    set(USERHOME $ENV{USERPROFILE})
+else()
+    set(USERHOME $ENV{HOME})
+endif()
+set(sdkVersion 2.3.1)
+set(toolchainVersion 15_2_Rel1)
+set(picotoolVersion 2.3.1)
+set(picoVscode ${USERHOME}/.pico-sdk/cmake/pico-vscode.cmake)
+if (EXISTS ${picoVscode})
+    include(${picoVscode})
+endif()
+# ====================================================================================
 cmake_minimum_required(VERSION 3.13)
 
 # Custom 4 MB Pro Micro RP2040 board definition
@@ -31,6 +43,8 @@ add_executable(tank_clock
     src/ui_engine.c
     src/mini_games.c
     src/ambient_shows.c
+    src/anim_engine.c
+    src/odo_engine.c
     src/hw_selftest.c
 )
 
@@ -137,7 +151,7 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 #define APP_EMI_REFRESH_MS          10000u
 
 // --- Power / Battery Mode ---
-#define APP_BAT_FIXED_BRIGHTNESS    0x01u   // Locked brightness on battery (0x00..0x0F)
+#define APP_BAT_FIXED_BRIGHTNESS    0x00u   // Locked 1/32 duty on battery (0x00..0x0F)
 #define APP_BAT_SLEEP_DELAY_MS      4000u   // Auto display-off after USB removal
 #define APP_BAT_KEY_WAKE_MS         5000u   // Display peek duration on key press in battery mode
 
@@ -145,10 +159,10 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 #define APP_NIGHT_START_HOUR        23u     // 23:00 -> night
 #define APP_NIGHT_END_HOUR          6u      // 06:30 -> dawn
 #define APP_NIGHT_END_MIN           30u
-#define APP_AUTO_BRT_NIGHT          0x01u   // 23:00..06:29
-#define APP_AUTO_BRT_DAWN           0x03u   // 06:30..08:59
-#define APP_AUTO_BRT_DAY            0x07u   // 09:00..19:29
-#define APP_AUTO_BRT_EVENING        0x03u   // 19:30..22:59
+#define APP_AUTO_BRT_NIGHT          0x00u   // 23:00..06:29 (1/32 duty)
+#define APP_AUTO_BRT_DAWN           0x01u   // 06:30..08:59
+#define APP_AUTO_BRT_DAY            0x02u   // 09:00..19:29 (indoor friendly)
+#define APP_AUTO_BRT_EVENING        0x01u   // 19:30..22:59
 
 // --- Alarms & Chimes ---
 #define APP_ALARM_AUTO_STOP_MIN     3u
@@ -179,6 +193,15 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 #define APP_KEY_REPEAT_DELAY_MS     450u
 #define APP_KEY_REPEAT_RATE_MS      110u
 #define APP_AUTO_REPEAT_RATE_MS     150u
+
+// --- Odometer Roll Engine ---
+#define ODO_DUR_MS          300   /* clock digit roll */
+#define ODO_STAGGER_MS       70   /* carry ripple per digit */
+#define ODO_MENU_DUR_MS     220
+#define ODO_EDIT_DUR_MS     160
+#define ODO_REPEAT_DUR_MS    90   /* used while key auto-repeat is active */
+#define ODO_GAP_ROWS          1
+#define ODO_MIN_CHANGE_MS   400   /* fields changing faster than this never animate */
 
 #endif // APP_CONFIG_H
 ```
@@ -269,7 +292,7 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 
 typedef struct {
     uint8_t fmt_24h;        // 0 = 12H AM/PM (default), 1 = 24H
-    uint8_t brightness;     // 0 = AUTO (night dim), 1..15 = fixed
+    uint8_t brightness;     // 0 = AUTO, 1..16 = fixed (maps to hw 0x00..0x0F)
     uint8_t al1_en;         // 0 or 1
     uint8_t al1_hour;       // 0..23
     uint8_t al1_min;        // 0..59
@@ -301,8 +324,21 @@ typedef struct {
     uint8_t  desk_lock;       // 1 = guard SET TIME/DATE/ALARMS behind 2 s INPUT hold
     uint8_t  clock_face;      // 0 = Bold 7x8, 1 = HH:MM:SS, 2 = HH:MM + Temp
     uint8_t  smart_mode;      // 1 = Smart Clock (night zero-motion + circadian dim + sunrise), 0 = OFF
-    uint8_t  reserved;
+    uint8_t  anim_cfg;        // Bits 0..1: anim_speed (0=SMOOTH,1=ZEN,2=CLASSIC,3=TURBO); Bits 2..4: digit_fx (0=ROLL,1=DROP,2=RAIN,3=WIPE,4=ODOMETER)
 } ext_settings_t;
+
+#define EXT_GET_ANIM_SPEED(e) ((e).anim_cfg & 0x03u)
+#define EXT_GET_DIGIT_FX(e)   (((e).anim_cfg >> 2) & 0x07u)
+#define EXT_SET_ANIM_SPEED(e, s) ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x03u) | ((s) & 0x03u)))
+#define EXT_SET_DIGIT_FX(e, f)   ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x1Cu) | (((f) & 0x07u) << 2)))
+
+typedef struct {
+    uint16_t breakout_hi;
+    uint16_t space_hi;
+    uint16_t dino_hi;
+    uint16_t jump_hi;
+    uint16_t pong_hi;
+} game_scores_t;
 
 typedef enum {
     CORE_CMD_NONE = 0,
@@ -310,6 +346,7 @@ typedef enum {
     CORE_CMD_SET_DATE,
     CORE_CMD_SAVE_SETTINGS,
     CORE_CMD_SAVE_EXT,
+    CORE_CMD_SAVE_SCORES,
     CORE_CMD_STOP_ALARM,
     CORE_CMD_SNOOZE_ALARM
 } core_cmd_type_t;
@@ -330,6 +367,7 @@ typedef struct {
     uint8_t          p3;
     clock_settings_t settings;
     ext_settings_t   ext;
+    game_scores_t    scores;
 } core_cmd_msg_t;
 
 typedef struct {
@@ -358,6 +396,7 @@ typedef struct {
     bool     sqw_locked;        // True when locked to DS3231 1 Hz SQW
     clock_settings_t settings;
     ext_settings_t   ext;
+    game_scores_t    scores;
 
     // Core 0 <-> Core 1 bus-yield handshake for hw_selftest_run()
     volatile bool     core1_req_bus_yield; // Core 1 requests exclusive I2C0/GP7/GP8
@@ -403,6 +442,9 @@ typedef struct {
 #define STR_GAME_SNAKE       "SNAKE"
 #define STR_GAME_JUMP        "JUMP"
 #define STR_GAME_PONG        "PONG"
+#define STR_GAME_BREAKOUT    "BREAKOUT"
+#define STR_GAME_SPACE       "SPACE IMPACT"
+#define STR_GAME_DINO        "DINO RUN"
 
 // Shows submenu
 #define STR_SHOW_RAIN        "RAIN"
@@ -418,6 +460,23 @@ typedef struct {
 #define STR_SHOW_TRISHUL     "TRISHUL"
 #define STR_SHOW_DIYA        "DIYA"
 #define STR_SHOW_BREATHE     "BREATHE"
+#define STR_SHOW_BREAKOUT    "BREAKOUT"
+#define STR_SHOW_BOUNCE      "BOUNCE"
+#define STR_SHOW_HORIZON     "HORIZON"
+#define STR_SHOW_SCANNER     "SCANNER"
+#define STR_SHOW_EQUALIZER   "EQUALIZER"
+#define STR_SHOW_FIREWORKS   "FIREWORKS"
+#define STR_SHOW_WARP        "WARP"
+#define STR_SHOW_PENDULUM    "PENDULUM"
+#define STR_SHOW_HELIX       "HELIX"
+#define STR_SHOW_RIPPLES     "RIPPLES"
+#define STR_SHOW_FIREFLIES   "FIREFLIES"
+#define STR_SHOW_LAVA        "LAVA"
+#define STR_SHOW_WATER       "WATER"
+#define STR_SHOW_SAND        "SAND"
+#define STR_SHOW_CRADLE      "CRADLE"
+#define STR_SHOW_ORBIT       "ORBIT"
+#define STR_SHOW_STRING      "STRING"
 
 // Settings submenu
 #define STR_SET_TIME         "SET TIME"
@@ -428,6 +487,8 @@ typedef struct {
 #define STR_SET_DESK_LOCK    "DESK LOCK"
 #define STR_SET_TEMP_CAL     "TEMP CAL"
 #define STR_SET_SMART_MODE   "SMART CLOCK"
+#define STR_SET_ANIM_SPEED   "ANIM SPEED"
+#define STR_SET_DIGIT_FX     "DIGIT FX"
 #define STR_SET_HWTEST       "HARDWARE TEST"
 
 // Status / Feedback banners
@@ -452,6 +513,17 @@ typedef struct {
 #define STR_LOCK_OFF         "LOCK OFF"
 #define STR_SMART_ON         "SMART ON"
 #define STR_SMART_OFF        "SMART OFF"
+#define STR_SHUFFLE_ON       "SHUFFLE ON"
+#define STR_SHUFFLE_OFF      "SHUFFLE OFF"
+#define STR_SPD_SMOOTH       "SMOOTH"
+#define STR_SPD_ZEN          "ZEN"
+#define STR_SPD_CLASSIC      "CLASSIC"
+#define STR_SPD_TURBO        "TURBO"
+#define STR_FX_ROLL          "ROLL"
+#define STR_FX_DROP          "DROP"
+#define STR_FX_RAIN          "RAIN"
+#define STR_FX_WIPE          "WIPE"
+#define STR_FX_ODOMETER      "ODOMETER"
 #define STR_LOCKED           "LOCKED"
 #define STR_UNLOCKED         "UNLOCKED"
 #define STR_HOLD_INPUT       "HOLD INP"
@@ -786,6 +858,7 @@ int main(void) {
     g_shared.boot_eng_mode = power_mgr_diag_strap_active();
     (void)settings_load_eeprom(&g_shared.settings);
     (void)settings_load_ext(&g_shared.ext);
+    (void)settings_load_scores(&g_shared.scores);
     telemetry_store_t tel = {0};
     (void)telemetry_load(&tel);
     g_shared.last_outage_min = tel.last_outage_min;
@@ -842,7 +915,7 @@ int main(void) {
     uint8_t usb_cnt = 0;
     uint8_t i2c_err_cnt = 0;
 
-    uint8_t last_trig_min = 0xFF;
+    uint8_t last_trig_min = rtc.min;
     uint8_t last_chime_hr = 0xFF;
     bool snooze_active = false;
     uint8_t snooze_h = 0, snooze_m = 0;
@@ -1016,7 +1089,7 @@ int main(void) {
                 }
 
                 // Check Alarms & Snooze on minute boundary
-                if (rtc.min != last_trig_min && rtc.sec < 2) {
+                if (rtc.min != last_trig_min) {
                     last_trig_min = rtc.min;
                     if (g_shared.settings.al1_en &&
                         rtc.hour == g_shared.settings.al1_hour &&
@@ -1127,6 +1200,12 @@ int main(void) {
                     g_shared.ext = msg.ext;
                     spin_unlock(g_lock, irq);
                     (void)settings_save_ext(&msg.ext);
+                    break;
+                case CORE_CMD_SAVE_SCORES:
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.scores = msg.scores;
+                    spin_unlock(g_lock, irq);
+                    (void)settings_save_scores(&msg.scores);
                     break;
                 case CORE_CMD_STOP_ALARM:
                     irq = spin_lock_blocking(g_lock);
@@ -1540,6 +1619,9 @@ bool event_load(uint8_t idx, special_event_t *out);
 bool event_save(uint8_t idx, const special_event_t *in);
 bool event_delete(uint8_t idx);
 
+bool settings_load_scores(game_scores_t *out);
+bool settings_save_scores(const game_scores_t *in);
+
 #endif // SETTINGS_STORE_H
 ```
 
@@ -1583,7 +1665,7 @@ static uint16_t calc_crc16(const uint8_t *data, size_t len) {
 
 static void clamp_settings(clock_settings_t *cfg) {
     if (cfg->fmt_24h > 1)    cfg->fmt_24h = 0;
-    if (cfg->brightness > 15) cfg->brightness = 0;
+    if (cfg->brightness > 16) cfg->brightness = 0;
     if (cfg->al1_hour > 23)  cfg->al1_hour = 7;
     if (cfg->al1_min > 59)   cfg->al1_min = 0;
     if (cfg->al1_mode > 3)   cfg->al1_mode = 0;
@@ -1745,6 +1827,7 @@ void settings_load_ext_defaults(ext_settings_t *out) {
     out->desk_lock      = 0;
     out->clock_face     = 0;
     out->smart_mode     = 1; // Default ON
+    out->anim_cfg       = (4u << 2); // Default SMOOTH + ODOMETER
 }
 
 bool settings_load_ext(ext_settings_t *out) {
@@ -2007,6 +2090,98 @@ bool event_delete(uint8_t idx) {
     special_event_t empty = {0};
     return event_save(idx, &empty);
 }
+
+// ============================================================================
+// Game High Scores (TKG1) — A/B Ping-Pong at 0x00C0 / 0x00E0
+// ============================================================================
+#define SCORES_SLOT_A_ADDR 0x00C0u
+#define SCORES_SLOT_B_ADDR 0x00E0u
+#define SCORES_MAGIC       0x544B4731u // "TKG1"
+
+typedef struct {
+    uint32_t      magic;
+    uint32_t      seq;
+    game_scores_t scores;
+    uint16_t      crc;
+} scores_record_t;
+
+_Static_assert(sizeof(scores_record_t) <= 32, "AT24C32 scores page overflow");
+
+static uint8_t       s_sc_active_slot = 0;
+static uint32_t      s_sc_last_seq    = 0;
+static game_scores_t s_sc_last_saved  = {0};
+
+static bool read_scores_slot(uint16_t mem_addr, scores_record_t *rec) {
+    uint8_t addr[2] = {(uint8_t)(mem_addr >> 8), (uint8_t)(mem_addr & 0xFFu)};
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, addr, 2, true,
+                             RTC_I2C_TIMEOUT_US) != 2 ||
+        i2c_read_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, (uint8_t *)rec,
+                            sizeof(*rec), false, RTC_I2C_TIMEOUT_US) != (int)sizeof(*rec)) {
+        return false;
+    }
+    uint16_t expected = calc_crc16((const uint8_t *)rec, offsetof(scores_record_t, crc));
+    return (rec->magic == SCORES_MAGIC && rec->crc == expected && rec->seq > 0);
+}
+
+bool settings_load_scores(game_scores_t *out) {
+    if (!out) return false;
+    scores_record_t rec_a = {0};
+    scores_record_t rec_b = {0};
+    bool valid_a = read_scores_slot(SCORES_SLOT_A_ADDR, &rec_a);
+    bool valid_b = read_scores_slot(SCORES_SLOT_B_ADDR, &rec_b);
+
+    if (valid_a && (!valid_b || rec_a.seq >= rec_b.seq)) {
+        *out = rec_a.scores;
+        s_sc_active_slot = 0;
+        s_sc_last_seq    = rec_a.seq;
+        s_sc_last_saved  = *out;
+        return true;
+    }
+    if (valid_b) {
+        *out = rec_b.scores;
+        s_sc_active_slot = 1;
+        s_sc_last_seq    = rec_b.seq;
+        s_sc_last_saved  = *out;
+        return true;
+    }
+    memset(out, 0, sizeof(*out));
+    s_sc_active_slot = 0;
+    s_sc_last_seq    = 0;
+    s_sc_last_saved  = *out;
+    return false;
+}
+
+bool settings_save_scores(const game_scores_t *in) {
+    if (!in) return false;
+    if (s_sc_last_seq > 0 && memcmp(in, &s_sc_last_saved, sizeof(*in)) == 0) {
+        return true;
+    }
+    uint8_t target_slot = (s_sc_last_seq == 0) ? 0u : (uint8_t)(s_sc_active_slot ^ 1u);
+    uint16_t target_addr = target_slot ? SCORES_SLOT_B_ADDR : SCORES_SLOT_A_ADDR;
+
+    scores_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.magic  = SCORES_MAGIC;
+    rec.seq    = s_sc_last_seq + 1u;
+    rec.scores = *in;
+    rec.crc    = calc_crc16((const uint8_t *)&rec, offsetof(scores_record_t, crc));
+
+    uint8_t pkt[2 + sizeof(scores_record_t)];
+    pkt[0] = (uint8_t)(target_addr >> 8);
+    pkt[1] = (uint8_t)(target_addr & 0xFFu);
+    memcpy(&pkt[2], &rec, sizeof(rec));
+
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, pkt, sizeof(pkt),
+                             false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
+        return false;
+    }
+    sleep_ms(10);
+
+    s_sc_active_slot = target_slot;
+    s_sc_last_seq    = rec.seq;
+    s_sc_last_saved  = *in;
+    return true;
+}
 ```
 
 ## `src/power_mgr.h`
@@ -2184,4 +2359,3 @@ const char *keypad_key2_name(key2_id_t k) {
     }
 }
 ```
-
