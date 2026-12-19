@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
-#include "odo_engine.h"
+#include "../src/odo_engine.h"
 
 int main(void) {
     odo_row_t r;
