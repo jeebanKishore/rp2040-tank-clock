@@ -193,6 +193,9 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 #define APP_KEY_REPEAT_DELAY_MS     450u
 #define APP_KEY_REPEAT_RATE_MS      110u
 #define APP_AUTO_REPEAT_RATE_MS     150u
+#define APP_SHOW_CAP_MIN            0x03u
+#define APP_SHOW_CAP_SPAN           0x02u
+#define APP_ULTRADIM_DUTY_Q4        2u
 
 // --- Odometer Roll Engine ---
 #define ODO_DUR_MS          300   /* clock digit roll */
@@ -201,7 +204,7 @@ pico_board_cmake_set(PICO_FLASH_SIZE_BYTES, 4194304)
 #define ODO_EDIT_DUR_MS     160
 #define ODO_REPEAT_DUR_MS    90   /* used while key auto-repeat is active */
 #define ODO_GAP_ROWS          1
-#define ODO_MIN_CHANGE_MS   400   /* fields changing faster than this never animate */
+#define ODO_OVS_ENABLE        0
 
 #endif // APP_CONFIG_H
 ```
@@ -477,6 +480,11 @@ typedef struct {
 #define STR_SHOW_CRADLE      "CRADLE"
 #define STR_SHOW_ORBIT       "ORBIT"
 #define STR_SHOW_STRING      "STRING"
+#define STR_SHOW_FIRE        "FIRE"
+#define STR_SHOW_MATRIX      "MATRIX"
+#define STR_SHOW_ANT         "LANGTON ANT"
+#define STR_SHOW_MAZE        "MAZE"
+#define STR_SHOW_SORT        "SORTING"
 
 // Settings submenu
 #define STR_SET_TIME         "SET TIME"

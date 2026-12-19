@@ -50,7 +50,7 @@ Strict bus ownership ensures zero bus contention:
   - **Modules `[1..4]`:** Full-height `7×8` thick digits with **ease-in / ease-out vertical slide-up digit transitions** (USB mode only) and **1 Hz human *lub-dub* heartbeat** on the 8-dot colon across `[2|3]`.
   - **Battery power-save:** Immediately locks brightness to `0x01`, disables animations, puts MAX7219 in hardware shutdown after `4 s`, and wakes only on keypad press (`5 s` peek) or active alarm.
   - **Alarm UX:** Any non-`POWER` key snoozes `5 min` with floating `Z z Z` animation; holding `POWER` for `3 s` displays a full-width 40-column progress bar to stop the alarm (`ALARM OFF`).
-  - **Nokia-style menu:** `ALARMS`, `TIMER`, `STOPWATCH`, `GAMES` (`SNAKE`, `JUMP`, `PONG`, `BREAKOUT`, `SPACE IMPACT`, `DINO RUN`), `SHOWS` (30 animations including anime & Hindu symbols), `INFO` (full weekday/month/year date, `TEMP XX.XC`, `USB IN`/`ON BATTERY`), `SETTINGS` (incl. `HARDWARE TEST`).
+  - **Nokia-style menu:** `ALARMS`, `TIMER`, `STOPWATCH`, `GAMES` (`SNAKE`, `JUMP`, `PONG`, `BREAKOUT`, `SPACE IMPACT`, `DINO RUN`), `SHOWS` (35 animations including anime & Hindu symbols), `INFO` (full weekday/month/year date, `TEMP XX.XC`, `USB IN`/`ON BATTERY`), `SETTINGS` (incl. `HARDWARE TEST`).
 
 - **Inter-core sync (`include/shared_state.h`):** Static `shared_state_t` guarded by a hardware `spin_lock_t`.
 
@@ -77,7 +77,7 @@ Strict bus ownership ensures zero bus contention:
 | `src/font_bold7x8.c/.h` | Thick `7×8` clock digits & `4×5` `A`/`P` badges |
 | `src/font_5x7.c/.h` | Full ASCII `5×7` font (A–Z, a–z, 0–9, punctuation) |
 | `src/mini_games.c/.h` | `SNAKE`, `JUMP`, `PONG`, `BREAKOUT`, `SPACE IMPACT`, `DINO RUN` non-blocking game loops |
-| `src/ambient_shows.c/.h` | 30 animations (ambient, anime & Hindu symbols) |
+| `src/ambient_shows.c/.h` | 35 animations (ambient, anime, Hindu symbols, fire, matrix, ant, maze, sort) |
 | `src/anim_engine.c/.h` | Q16 tween/easing engine, ANIM SPEED, DIGIT FX |
-| `src/odo_engine.c/.h` | Reusable odometer-style vertical-roll engine (clock, menus, editors, timer) |
+| `src/odo_engine.c/.h` | Reusable odometer-style vertical-roll engine (clock, menus, editors, timer; tap-origin release guard, intensity cap, ultra-dim PWM, TKC4 preserved) |
 | `src/hw_selftest.c/.h` | Standalone Engineering / Factory Self-Test mode |
