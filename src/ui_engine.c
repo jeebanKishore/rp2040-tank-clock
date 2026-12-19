@@ -632,11 +632,11 @@ static void overlay_scrollbar(uint8_t fb[MAX7219_NUM_MODULES][8], uint8_t idx, u
 static void draw_text_with_scrollbar(const char *text, uint8_t idx, uint8_t count) {
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
     int total_w = font5x7_measure_text(text);
-    int x = (total_w < 38) ? ((38 - total_w) / 2) : 0;
-    for (int i = 0; text[i] != '\0' && x < 38; i++) {
+    int x = (total_w < 40) ? ((40 - total_w) / 2) : 0;
+    for (int i = 0; text[i] != '\0' && x < 39; i++) {
         const uint8_t *cols = NULL;
         uint8_t w = font5x7_get_glyph(text[i], &cols);
-        for (int c = 0; c < (int)w && x < 38; c++, x++) {
+        for (int c = 0; c < (int)w && x < 39; c++, x++) {
             for (int r = 0; r < 7; r++) {
                 if (cols[c] & (1u << r)) set_px(fb[x / 8], x % 8, r);
             }
@@ -648,33 +648,28 @@ static void draw_text_with_scrollbar(const char *text, uint8_t idx, uint8_t coun
 }
 
 // Renders a vertical slide transition between two menu strings (dir: +1 = scroll up, -1 = scroll down)
-static void render_menu_transition(const char *old_str, const char *new_str,
-                                   uint8_t step, int8_t dir) {
+static void blit_text_y(uint8_t fb[MAX7219_NUM_MODULES][8], const char *s, int dy) {
+    if (!s) return;
+    int w = font5x7_measure_text(s);
+    int x = (w < 40) ? (40 - w) / 2 : 0;
+    for (int i = 0; s[i] != '\0' && x < 40; i++) {
+        const uint8_t *cols = NULL;
+        uint8_t gw = font5x7_get_glyph(s[i], &cols);
+        for (int c = 0; c < (int)gw; c++, x++) {
+            if (x < 0 || x >= 40) continue;
+            for (int r = 0; r < 7; r++) {
+                int y = r + dy;
+                if ((cols[c] & (1u << r)) && y >= 0 && y < 8) set_px(fb[x / 8], x % 8, y);
+            }
+        }
+        x++;
+    }
+}
+static void render_menu_transition(const char *old_str, const char *new_str, uint8_t step, int8_t dir) {
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
-    for (int i = 0; i < 6 && old_str && old_str[i] != '\0'; i++) {
-        const uint8_t *cols = font5x7_get_cols(old_str[i]);
-        int x0 = 1 + i * 6;
-        for (int c = 0; c < 5 && (x0 + c) < 40; c++) {
-            for (int r = 0; r < 7; r++) {
-                if (cols[c] & (1u << r)) {
-                    int dy = r + (dir > 0 ? -(int)step : (int)step);
-                    if (dy >= 0 && dy < 8) set_px(fb[(x0 + c) / 8], (x0 + c) % 8, dy);
-                }
-            }
-        }
-    }
-    for (int i = 0; i < 6 && new_str && new_str[i] != '\0'; i++) {
-        const uint8_t *cols = font5x7_get_cols(new_str[i]);
-        int x0 = 1 + i * 6;
-        for (int c = 0; c < 5 && (x0 + c) < 40; c++) {
-            for (int r = 0; r < 7; r++) {
-                if (cols[c] & (1u << r)) {
-                    int dy = r + (dir > 0 ? (8 - (int)step) : ((int)step - 8));
-                    if (dy >= 0 && dy < 8) set_px(fb[(x0 + c) / 8], (x0 + c) % 8, dy);
-                }
-            }
-        }
-    }
+    int s = (int)step;
+    blit_text_y(fb, old_str, (dir > 0) ? -s : s);
+    blit_text_y(fb, new_str, (dir > 0) ? (8 - s) : (s - 8));
     max7219_flush(fb);
 }
 
@@ -1656,12 +1651,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     draw_or_scroll(al_eta_buf, now_ms);
                 } else if (brt_hud_until_ms != 0 && (int32_t)(brt_hud_until_ms - now_ms) > 0) {
                     if (b_step_t > 0) {
-                        uint8_t px = ease_out_px(now_ms - b_slide_start_t_ms, 180u, 8u);
+                        uint8_t px = ease_out_px(now_ms - b_slide_start_t_ms, anim_scale_dur(180u), 8u);
                         if (px >= 8u) { b_step_t = 0; b_old_t = b_cur_t; }
                         else b_step_t = px;
                     }
                     if (b_step_o > 0) {
-                        uint8_t px = ease_out_px(now_ms - b_slide_start_o_ms, 180u, 8u);
+                        uint8_t px = ease_out_px(now_ms - b_slide_start_o_ms, anim_scale_dur(180u), 8u);
                         if (px >= 8u) { b_step_o = 0; b_old_o = b_cur_o; }
                         else b_step_o = px;
                     }
@@ -1672,8 +1667,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     snprintf(line, sizeof(line), "%02u:%02u:%02u", disp_hr, st.min, st.sec);
                     max7219_draw_text(line);
                 } else if (st.ext.clock_face == 2u) {
-                    int16_t aq = (st.temp_c_q2 < 0) ? (int16_t)(-st.temp_c_q2) : st.temp_c_q2;
-                    snprintf(line, sizeof(line), "%02u:%02u %dC", disp_hr, st.min, aq / 4);
+                    if (((now_ms / 1000u) % 6u) < 4u) snprintf(line, sizeof(line), "%u:%02u", disp_hr, st.min);
+                    else { int16_t q = st.temp_c_q2; int16_t a = (q < 0) ? (int16_t)-q : q;
+                           snprintf(line, sizeof(line), "%s%d.%dC", (q < 0) ? "-" : "", a / 4, ((a % 4) * 25 + 5) / 10); }
                     max7219_draw_text(line);
                 } else if (st.ext.clock_face == 0u && st.ext.smart_mode &&
                            is_night_window(st.hour, st.min)) {
@@ -1805,7 +1801,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                        (screen == VIEW_TOP_MENU || screen == VIEW_SUB_ALRMS ||
                         screen == VIEW_SUB_GAMES || screen == VIEW_SUB_SHOW ||
                         screen == VIEW_SUB_SETUP)) {
-                uint8_t step = ease_out_px(now_ms - menu_slide_start_ms, 150u, 8u);
+                uint8_t step = ease_out_px(now_ms - menu_slide_start_ms, anim_scale_dur(150u), 8u);
                 if (step >= 8u) {
                     menu_slide_step = 0;
                     render_menu_transition(menu_old_str, menu_new_str, 8u, menu_slide_dir);
@@ -1837,16 +1833,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 // One-shot micro-hint after 6 s idle in any editor
                 draw_or_scroll(STR_EDIT_HINT, now_ms);
             } else if (screen == VIEW_EDIT_TIME) {
-                bool blk = ((now_ms / 250u) & 1u) != 0;
+                bool blk = ((now_ms / 250u) & 1u) != 0 && (uint32_t)(now_ms - last_input_ms) > 600u;
                 char hbuf[4], mbuf[4];
                 if (!st.settings.fmt_24h) {
                     uint8_t h12 = (ed_h % 12u) ? (ed_h % 12u) : 12u;
-                    snprintf(hbuf, sizeof(hbuf), (edit_field == 0 && blk) ? "  " : "%02u", h12);
-                    snprintf(mbuf, sizeof(mbuf), (edit_field == 1 && blk) ? "  " : "%02u", ed_m);
+                    snprintf(hbuf, sizeof(hbuf), (edit_field == 0 && blk) ? "\x01\x01" : "%02u", h12);
+                    snprintf(mbuf, sizeof(mbuf), (edit_field == 1 && blk) ? "\x01\x01" : "%02u", ed_m);
                     snprintf(line, sizeof(line), "%s:%s%c", hbuf, mbuf, (ed_h >= 12) ? 'P' : 'A');
                 } else {
-                    snprintf(hbuf, sizeof(hbuf), (edit_field == 0 && blk) ? "  " : "%02u", ed_h);
-                    snprintf(mbuf, sizeof(mbuf), (edit_field == 1 && blk) ? "  " : "%02u", ed_m);
+                    snprintf(hbuf, sizeof(hbuf), (edit_field == 0 && blk) ? "\x01\x01" : "%02u", ed_h);
+                    snprintf(mbuf, sizeof(mbuf), (edit_field == 1 && blk) ? "\x01\x01" : "%02u", ed_m);
                     snprintf(line, sizeof(line), "%s:%s", hbuf, mbuf);
                 }
                 max7219_draw_text(line);
@@ -1865,16 +1861,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 };
                 if (edit_field == 0) draw_or_scroll(en ? STR_ALARM_ON : STR_ALARM_OFF, now_ms);
                 else if (edit_field <= 2) {
-                    bool blk = ((now_ms / 250u) & 1u) != 0;
+                    bool blk = ((now_ms / 250u) & 1u) != 0 && (uint32_t)(now_ms - last_input_ms) > 600u;
                     char hbuf[4], mbuf[4];
                     if (!st.settings.fmt_24h) {
                         uint8_t h12 = (ah % 12u) ? (ah % 12u) : 12u;
-                        snprintf(hbuf, sizeof(hbuf), (edit_field == 1 && blk) ? "  " : "%02u", h12);
-                        snprintf(mbuf, sizeof(mbuf), (edit_field == 2 && blk) ? "  " : "%02u", am);
+                        snprintf(hbuf, sizeof(hbuf), (edit_field == 1 && blk) ? "\x01\x01" : "%02u", h12);
+                        snprintf(mbuf, sizeof(mbuf), (edit_field == 2 && blk) ? "\x01\x01" : "%02u", am);
                         snprintf(line, sizeof(line), "%s:%s%c", hbuf, mbuf, (ah >= 12) ? 'P' : 'A');
                     } else {
-                        snprintf(hbuf, sizeof(hbuf), (edit_field == 1 && blk) ? "  " : "%02u", ah);
-                        snprintf(mbuf, sizeof(mbuf), (edit_field == 2 && blk) ? "  " : "%02u", am);
+                        snprintf(hbuf, sizeof(hbuf), (edit_field == 1 && blk) ? "\x01\x01" : "%02u", ah);
+                        snprintf(mbuf, sizeof(mbuf), (edit_field == 2 && blk) ? "\x01\x01" : "%02u", am);
                         snprintf(line, sizeof(line), "%s:%s", hbuf, mbuf);
                     }
                     max7219_draw_text(line);
@@ -1885,16 +1881,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 };
                 if (edit_field == 0) draw_or_scroll(ed_ext.al3_en ? STR_ALARM_ON : STR_ALARM_OFF, now_ms);
                 else if (edit_field <= 2) {
-                    bool blk = ((now_ms / 250u) & 1u) != 0;
+                    bool blk = ((now_ms / 250u) & 1u) != 0 && (uint32_t)(now_ms - last_input_ms) > 600u;
                     char hbuf[4], mbuf[4];
                     if (!st.settings.fmt_24h) {
                         uint8_t h12 = (ed_ext.al3_hour % 12u) ? (ed_ext.al3_hour % 12u) : 12u;
-                        snprintf(hbuf, sizeof(hbuf), (edit_field == 1 && blk) ? "  " : "%02u", h12);
-                        snprintf(mbuf, sizeof(mbuf), (edit_field == 2 && blk) ? "  " : "%02u", ed_ext.al3_min);
+                        snprintf(hbuf, sizeof(hbuf), (edit_field == 1 && blk) ? "\x01\x01" : "%02u", h12);
+                        snprintf(mbuf, sizeof(mbuf), (edit_field == 2 && blk) ? "\x01\x01" : "%02u", ed_ext.al3_min);
                         snprintf(line, sizeof(line), "%s:%s%c", hbuf, mbuf, (ed_ext.al3_hour >= 12) ? 'P' : 'A');
                     } else {
-                        snprintf(hbuf, sizeof(hbuf), (edit_field == 1 && blk) ? "  " : "%02u", ed_ext.al3_hour);
-                        snprintf(mbuf, sizeof(mbuf), (edit_field == 2 && blk) ? "  " : "%02u", ed_ext.al3_min);
+                        snprintf(hbuf, sizeof(hbuf), (edit_field == 1 && blk) ? "\x01\x01" : "%02u", ed_ext.al3_hour);
+                        snprintf(mbuf, sizeof(mbuf), (edit_field == 2 && blk) ? "\x01\x01" : "%02u", ed_ext.al3_min);
                         snprintf(line, sizeof(line), "%s:%s", hbuf, mbuf);
                     }
                     max7219_draw_text(line);
