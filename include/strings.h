@@ -87,6 +87,8 @@
 #define STR_LOCK_OFF         "LOCK OFF"
 #define STR_SMART_ON         "SMART ON"
 #define STR_SMART_OFF        "SMART OFF"
+#define STR_SHUFFLE_ON       "SHUFFLE ON"
+#define STR_SHUFFLE_OFF      "SHUFFLE OFF"
 #define STR_LOCKED           "LOCKED"
 #define STR_UNLOCKED         "UNLOCKED"
 #define STR_HOLD_INPUT       "HOLD INP"

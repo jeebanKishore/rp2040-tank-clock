@@ -653,6 +653,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t qt_hold_start_ms = 0;
     bool     qt_hold_fired = false;
     char     qt_buf[12] = {0};
+    bool     show_shuffle = false;
+    uint32_t next_shuffle_ms = 0;
+    uint32_t shuffle_hud_until_ms = 0;
 
     // Timer & Stopwatch state
     uint32_t tmr_set_sec = 300u, tmr_rem_ms = 300000u, tmr_last_ms = 0;
@@ -1197,14 +1200,22 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
                 case VIEW_PLAY_SHOW:
                     if (btn == BTN_POWER || btn == BTN_MENU) {
+                        show_shuffle = false;
                         fader_set_target(&fader, compute_usb_brightness(&st), 0, false, now_ms);
                         screen = VIEW_SUB_SHOW;
+                    } else if (btn == BTN_AUTO) {
+                        show_shuffle = !show_shuffle;
+                        shuffle_hud_until_ms = now_ms + 900u;
+                        next_shuffle_ms = now_ms + 45000u;
+                        send_audio_cue(shared, lock, AUDIO_CUE_TICK);
                     } else if (btn == BTN_DOWN) {
                         active_show = (show_id_t)((active_show + 1) % SHOW_COUNT);
                         ambient_shows_start(active_show, now_ms);
+                        next_shuffle_ms = now_ms + 45000u;
                     } else if (btn == BTN_UP) {
                         active_show = (show_id_t)((active_show + SHOW_COUNT - 1) % SHOW_COUNT);
                         ambient_shows_start(active_show, now_ms);
+                        next_shuffle_ms = now_ms + 45000u;
                     }
                     break;
 
@@ -1633,7 +1644,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     send_audio_cue(shared, lock, AUDIO_CUE_TICK);
                 }
             } else if (screen == VIEW_PLAY_SHOW) {
-                ambient_shows_step(active_show, now_ms);
+                if (shuffle_hud_until_ms != 0 && (int32_t)(shuffle_hud_until_ms - now_ms) > 0) {
+                    draw_or_scroll(show_shuffle ? STR_SHUFFLE_ON : STR_SHUFFLE_OFF, now_ms);
+                } else {
+                    if (show_shuffle && (int32_t)(now_ms - next_shuffle_ms) >= 0) {
+                        active_show = (show_id_t)((active_show + 1) % SHOW_COUNT);
+                        ambient_shows_start(active_show, now_ms);
+                        next_shuffle_ms = now_ms + 45000u;
+                    }
+                    ambient_shows_step(active_show, now_ms);
+                }
             } else if (screen == VIEW_TIMER) {
                 uint32_t s = (tmr_rem_ms + 999u) / 1000u;
                 snprintf(line, sizeof(line), "%02lu:%02lu",
