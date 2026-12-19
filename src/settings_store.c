@@ -168,7 +168,8 @@ static void clamp_ext(ext_settings_t *e) {
     if (e->temp_offset_q2 < -20) e->temp_offset_q2 = -20;
     if (e->temp_offset_q2 > 20)  e->temp_offset_q2 = 20;
     if (e->desk_lock > 1)   e->desk_lock = 0;
-    if (e->clock_face > 2)  e->clock_face = 0;
+    if ((e->clock_face & 0x07u) > 2u) e->clock_face &= 0xF8u;
+    if (((e->clock_face >> 3) & 0x1Fu) > 17u) e->clock_face &= 0x07u;
     if (e->smart_mode > 1)  e->smart_mode = 1;
 }
 

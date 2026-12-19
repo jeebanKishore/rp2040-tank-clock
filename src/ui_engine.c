@@ -476,10 +476,10 @@ static void render_clock_screen(const shared_state_t *st,
         }
         cs[4] = '\0';
         uint16_t dur = st->usb_present ? anim_scale_dur(ODO_DUR_MS) : 0u;
-        if (snap || !clk_odo_init || clk_odo_face != st->ext.clock_face || !st->usb_present) {
+        if (snap || !clk_odo_init || clk_odo_face != EXT_GET_FACE(st->ext) || !st->usb_present) {
             odo_row_init(&clk_odo, cs);
             clk_odo_init = true;
-            clk_odo_face = st->ext.clock_face;
+            clk_odo_face = EXT_GET_FACE(st->ext);
         } else {
             odo_row_set(&clk_odo, cs, 1, now_ms, dur, anim_scale_dur(ODO_STAGGER_MS), ODO_OVS_ENABLE);
         }
@@ -1103,7 +1103,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 snprintf(qt_buf, sizeof(qt_buf), "QT %02uM", (unsigned)(tmr_set_sec / 60u));
                 qt_commit_ms = now_ms + 1500u; send_audio_cue(shared, lock, AUDIO_CUE_TICK);
             } else if (hold == BTN_UP) {
-                ed_ext = st.ext; ed_ext.clock_face = (uint8_t)((ed_ext.clock_face + 1u) % 3u); st.ext.clock_face = ed_ext.clock_face;
+                ed_ext = st.ext;
+                EXT_SET_FACE(ed_ext, (EXT_GET_FACE(ed_ext) + 1u) % 3u);
+                EXT_SET_FACE(st.ext, EXT_GET_FACE(ed_ext));
                 send_ext_cmd(shared, lock, &ed_ext); send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
             } else if (tap == BTN_MENU) { screen = VIEW_TOP_MENU; top_idx = 0; }
             else if (tap == BTN_UP || tap == BTN_DOWN || tap == BTN_INPUT) { screen = VIEW_INFO; info_enter_ms = now_ms; info_page = 0; }
@@ -1833,15 +1835,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                                    b_old_o, b_cur_o, b_step_o, show_b);
                 } else if (st.rtc_osf && ((now_ms / 1000u) & 1u)) {
                     draw_or_scroll(STR_SET_TIME, now_ms);
-                } else if (st.ext.clock_face == 1u) {
+                } else if (EXT_GET_FACE(st.ext) == 1u) {
                     snprintf(line, sizeof(line), "%02u:%02u:%02u", disp_hr, st.min, st.sec);
                     max7219_draw_text(line);
-                } else if (st.ext.clock_face == 2u) {
+                } else if (EXT_GET_FACE(st.ext) == 2u) {
                     if (((now_ms / 1000u) % 6u) < 4u) snprintf(line, sizeof(line), "%u:%02u", disp_hr, st.min);
                     else { int16_t q = st.temp_c_q2; int16_t a = (q < 0) ? (int16_t)-q : q;
                            snprintf(line, sizeof(line), "%s%d.%dC", (q < 0) ? "-" : "", a / 4, ((a % 4) * 25 + 5) / 10); }
                     max7219_draw_text(line);
-                } else if (st.ext.clock_face == 0u && st.ext.smart_mode &&
+                } else if (EXT_GET_FACE(st.ext) == 0u && st.ext.smart_mode &&
                            is_night_window(st.hour, st.min) && st.alarm_ringing == 0 && st.snooze_alarm_id == 0) {
                     // Smart Clock Anti-Burn-In Night Face: thin 5x7 digits
                     if (!st.settings.fmt_24h) {
