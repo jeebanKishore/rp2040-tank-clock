@@ -62,6 +62,7 @@ typedef enum {
     VIEW_EDIT_SMART,
     VIEW_EDIT_ANIM_SPEED,
     VIEW_EDIT_DIGIT_FX,
+    VIEW_EDIT_FONT,
     VIEW_SUB_RESET,
     VIEW_CONFIRM_RESET
 } ui_screen_t;
@@ -859,6 +860,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         spin_unlock(lock, irq0);
     }
     uint8_t init_b = st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS;
+    font_bold7x8_set_style((uint8_t)EXT_GET_FONT(st.ext));
+    font5x7_set_style((uint8_t)EXT_GET_FONT(st.ext));
     max7219_init(init_b);
 
     ui_screen_t screen = VIEW_CLOCK;
@@ -960,11 +963,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SHOW_AI_SNAKE, STR_SHOW_AI_JUMP, STR_SHOW_AI_PONG,
         STR_SHOW_AI_SPACE, STR_SHOW_AI_DINO
     };
-    static const char *const SUB_SETUP[12]  = {
+    static const char *const SUB_SETUP[13]  = {
         STR_SET_TIME, STR_SET_DATE, STR_SET_FORMAT,
         STR_SET_BRIGHTNESS, STR_SET_SOUND, STR_SET_DESK_LOCK,
         STR_SET_TEMP_CAL, STR_SET_SMART_MODE,
-        STR_SET_ANIM_SPEED, STR_SET_DIGIT_FX,
+        STR_SET_ANIM_SPEED, STR_SET_DIGIT_FX, STR_SET_FONT,
         STR_SET_RESET, STR_SET_HWTEST
     };
     static const char *const SUB_RESET[5] = {
@@ -1232,6 +1235,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
                 if (mask & RESET_MASK_SETTINGS) {
                     anim_set_global_speed(ANIM_SPEED_SMOOTH);
+                    font_bold7x8_set_style(0);
+                    font5x7_set_style(0);
                     st.settings.brightness = 0;
                     st.ext.smart_mode = 1;
                     st.ext.anim_cfg = (4u << 2);
@@ -1433,12 +1438,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_TOP_MENU;
                     else if (btn == BTN_DOWN) {
                         menu_old_str = SUB_SETUP[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 1u) % 12u);
+                        sub_idx = (uint8_t)((sub_idx + 1u) % 13u);
                         menu_new_str = SUB_SETUP[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_UP) {
                         menu_old_str = SUB_SETUP[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 11u) % 12u);
+                        sub_idx = (uint8_t)((sub_idx + 12u) % 13u);
                         menu_new_str = SUB_SETUP[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_INPUT || input_long_fired) {
@@ -1458,13 +1463,42 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                             else if (sub_idx == 7) screen = VIEW_EDIT_SMART;
                             else if (sub_idx == 8) screen = VIEW_EDIT_ANIM_SPEED;
                             else if (sub_idx == 9) screen = VIEW_EDIT_DIGIT_FX;
-                            else if (sub_idx == 10) { rst_idx = 0; screen = VIEW_SUB_RESET; }
+                            else if (sub_idx == 10) screen = VIEW_EDIT_FONT;
+                            else if (sub_idx == 11) { rst_idx = 0; screen = VIEW_SUB_RESET; }
                             else {
                                 run_selftest_with_yield(shared, lock);
                                 screen = VIEW_CLOCK;
                                 first_frame = true;
                             }
                         }
+                    }
+                    break;
+
+                case VIEW_EDIT_FONT:
+                    if (btn == BTN_MENU || btn == BTN_POWER) {
+                        uint8_t old_fn = (uint8_t)EXT_GET_FONT(st.ext);
+                        font_bold7x8_set_style(old_fn);
+                        font5x7_set_style(old_fn);
+                        send_audio_cue(shared, lock, AUDIO_CUE_BACK);
+                        cancel_hud_until_ms = now_ms + 500u;
+                        screen = VIEW_SUB_SETUP;
+                    } else if (btn == BTN_UP || btn == BTN_DOWN) {
+                        int d = (btn == BTN_UP) ? 1 : 3;
+                        uint8_t fn = (uint8_t)((EXT_GET_FONT(ed_ext) + d) & 0x03u);
+                        EXT_SET_FONT(ed_ext, fn);
+                        font_bold7x8_set_style(fn);
+                        font5x7_set_style(fn);
+                    } else if (btn == BTN_INPUT) {
+                        ext_settings_t out = st.ext;
+                        EXT_SET_FONT(out, EXT_GET_FONT(ed_ext));
+                        st.ext.anim_cfg = out.anim_cfg;
+                        uint8_t new_fn = (uint8_t)EXT_GET_FONT(out);
+                        font_bold7x8_set_style(new_fn);
+                        font5x7_set_style(new_fn);
+                        send_ext_cmd(shared, lock, &out);
+                        send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
+                        saved_hud_until_ms = now_ms + SAVED_HUD_MS;
+                        screen = VIEW_CLOCK;
                     }
                     break;
 
@@ -2286,6 +2320,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 snprintf(line, sizeof(line), "CAL %s%d.%02dC",
                          (oq < 0) ? "-" : "+", ao / 4, (ao % 4) * 25);
                 draw_or_scroll(line, now_ms);
+            } else if (screen == VIEW_EDIT_FONT) {
+                static const char *const FONT_NAMES[4] = {
+                    STR_FONT_CLASSIC, STR_FONT_IBM, STR_FONT_ARCADE, STR_FONT_SPECTRUM
+                };
+                draw_or_scroll(FONT_NAMES[EXT_GET_FONT(ed_ext)], now_ms);
             } else if (screen == VIEW_SUB_RESET) {
                 draw_or_scroll(SUB_RESET[rst_idx % 5u], now_ms);
             } else if (screen == VIEW_CONFIRM_RESET) {

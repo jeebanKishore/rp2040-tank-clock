@@ -83,6 +83,7 @@
 #define STR_SET_SMART_MODE   "SMART CLOCK"
 #define STR_SET_ANIM_SPEED   "ANIM SPEED"
 #define STR_SET_DIGIT_FX     "DIGIT FX"
+#define STR_SET_FONT         "FONT"
 #define STR_SET_RESET        "RESET"
 #define STR_SET_HWTEST       "HARDWARE TEST"
 
@@ -118,6 +119,10 @@
 #define STR_FX_DROP          "DROP"
 #define STR_FX_RAIN          "RAIN"
 #define STR_FX_WIPE          "WIPE"
+#define STR_FONT_CLASSIC     "CLASSIC"
+#define STR_FONT_IBM         "IBM BIOS"
+#define STR_FONT_ARCADE      "ARCADE"
+#define STR_FONT_SPECTRUM    "SPECTRUM"
 #define STR_RST_SETTINGS     "RESET SETTINGS"
 #define STR_RST_ALARMS       "RESET ALARMS"
 #define STR_RST_SCORES       "RESET SCORES"

@@ -100,13 +100,78 @@ static const font_entry_t FONT_TABLE[] = {
     {'z',  {0x44, 0x64, 0x54, 0x4C, 0x44}},
 };
 
+static uint8_t s_font5x7_style = 0;
+
+// IBM BIOS alternate glyphs (0-9 slashed/serifed, classic DOS terminals)
+static const font_entry_t FONT_IBM_OVR[] = {
+    {'0', {0x3E, 0x51, 0x49, 0x45, 0x3E}},
+    {'1', {0x00, 0x42, 0x7F, 0x40, 0x00}},
+    {'2', {0x42, 0x61, 0x51, 0x49, 0x46}},
+    {'3', {0x21, 0x41, 0x45, 0x4B, 0x31}},
+    {'4', {0x18, 0x14, 0x12, 0x7F, 0x10}},
+    {'5', {0x27, 0x45, 0x45, 0x45, 0x39}},
+    {'6', {0x3C, 0x4A, 0x49, 0x49, 0x30}},
+    {'7', {0x01, 0x71, 0x09, 0x05, 0x03}},
+    {'8', {0x36, 0x49, 0x49, 0x49, 0x36}},
+    {'9', {0x06, 0x49, 0x49, 0x29, 0x1E}},
+    {'A', {0x7C, 0x12, 0x11, 0x12, 0x7C}},
+    {'E', {0x7F, 0x49, 0x49, 0x41, 0x41}},
+    {'H', {0x7F, 0x08, 0x08, 0x08, 0x7F}},
+    {'I', {0x41, 0x41, 0x7F, 0x41, 0x41}},
+    {'M', {0x7F, 0x02, 0x0C, 0x02, 0x7F}},
+    {'O', {0x3E, 0x41, 0x41, 0x41, 0x3E}},
+    {'S', {0x26, 0x49, 0x49, 0x49, 0x32}},
+    {'T', {0x03, 0x01, 0x7F, 0x01, 0x03}},
+    {'W', {0x3F, 0x40, 0x30, 0x40, 0x3F}},
+};
+
+static uint8_t s_synth_cols[5];
+
+void font5x7_set_style(uint8_t style_id) {
+    s_font5x7_style = style_id & 0x03u;
+}
+
 const uint8_t *font5x7_get_cols(char ch) {
+    const uint8_t *base = FONT_TABLE[0].cols;
     for (unsigned i = 0; i < sizeof(FONT_TABLE) / sizeof(FONT_TABLE[0]); i++) {
         if (FONT_TABLE[i].ch == ch) {
-            return FONT_TABLE[i].cols;
+            base = FONT_TABLE[i].cols;
+            break;
         }
     }
-    return FONT_TABLE[0].cols;
+
+    if (s_font5x7_style == 0 || ch == ' ') {
+        return base;
+    }
+
+    if (s_font5x7_style == 1) { // IBM BIOS: DOS CP437 overrides
+        for (unsigned i = 0; i < sizeof(FONT_IBM_OVR) / sizeof(FONT_IBM_OVR[0]); i++) {
+            if (FONT_IBM_OVR[i].ch == ch) return FONT_IBM_OVR[i].cols;
+        }
+        return base;
+    }
+
+    if (s_font5x7_style == 2) { // ARCADE: chunky bold double-stroke transform
+        for (int c = 0; c < 5; c++) {
+            uint8_t v = base[c];
+            if (c > 0 && ch != ':' && ch != '.' && ch != ',' && ch != ';') {
+                v = (uint8_t)((v | base[c - 1]) & 0x7Fu);
+            }
+            s_synth_cols[c] = v;
+        }
+        return s_synth_cols;
+    }
+
+    // 3: SPECTRUM: sleek lifted thin style (clears bottom row / crisp top-aligned look)
+    for (int c = 0; c < 5; c++) {
+        uint8_t v = base[c];
+        // Drop redundant adjacent horizontal thickening on digits
+        if (ch >= '0' && ch <= '9' && c > 0 && (base[c] == 0x7F && base[c - 1] == 0x7F)) {
+            v = 0x00;
+        }
+        s_synth_cols[c] = (uint8_t)(v & 0x7Fu);
+    }
+    return s_synth_cols;
 }
 
 uint8_t font5x7_get_glyph(char ch, const uint8_t **out_cols) {
