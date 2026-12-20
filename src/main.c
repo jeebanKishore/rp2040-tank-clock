@@ -679,6 +679,8 @@ int main(void) {
                 clock_settings_t once_cfg;
 
                 irq = spin_lock_blocking(g_lock);
+                bool rtc_recovered = !g_shared.snap.rtc_ok;
+                clock_settings_t reinit_cfg = g_shared.snap.settings;
                 g_shared.snap.mcu_temp_q2 = mcu_q2;
                 g_shared.snap.sec         = rtc.sec;
                 g_shared.snap.min         = rtc.min;
@@ -776,9 +778,14 @@ int main(void) {
                     if (!stable_usb) {
                         sync_ds3231_irq_mode(false, &once_cfg, snooze_active, snooze_h, snooze_m);
                     }
+                } else if (rtc_recovered) {
+                    sync_ds3231_irq_mode(stable_usb, &reinit_cfg, snooze_active, snooze_h, snooze_m);
                 }
             } else {
                 if (++i2c_err_cnt >= 3) {
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.snap.rtc_ok = false;
+                    spin_unlock(g_lock, irq);
                     rtc_i2c_recover();
                     i2c_err_cnt = 0;
                 }
