@@ -19,6 +19,7 @@ typedef enum {
 
 void keypad_adc_init(void);
 uint16_t keypad_adc_read_raw(uint8_t adc_ch);
+int16_t keypad_adc_read_mcu_temp_q2(void);
 key1_id_t keypad_decode_key1(uint16_t raw, key1_id_t prev);
 key2_id_t keypad_decode_key2(uint16_t raw, key2_id_t prev);
 const char *keypad_key1_name(key1_id_t k);

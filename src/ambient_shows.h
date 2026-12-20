@@ -46,6 +46,7 @@ typedef enum {
     SHOW_AI_PONG,
     SHOW_AI_SPACE,
     SHOW_AI_DINO,
+    SHOW_AQUARIUM,
     SHOW_COUNT
 } show_id_t;
 

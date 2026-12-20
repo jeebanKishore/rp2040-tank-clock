@@ -1073,14 +1073,6 @@ static void fb_draw_char5x7(uint8_t fb[MAX7219_NUM_MODULES][8], int x0, int y0, 
     }
 }
 
-static void fb_draw_str5x7(uint8_t fb[MAX7219_NUM_MODULES][8], int x0, int y0, const char *s) {
-    int x = x0;
-    while (*s) {
-        fb_draw_char5x7(fb, x, y0, *s++);
-        x += 6;
-    }
-}
-
 static void fb_draw_str5x7_tight(uint8_t fb[MAX7219_NUM_MODULES][8], int x0, int y0, const char *s) {
     int x = x0;
     while (*s) {
@@ -1505,7 +1497,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SHOW_MAZE, STR_SHOW_SORT,
         STR_SHOW_HEART, STR_SHOW_ECG,
         STR_SHOW_AI_SNAKE, STR_SHOW_AI_JUMP, STR_SHOW_AI_PONG,
-        STR_SHOW_AI_SPACE, STR_SHOW_AI_DINO
+        STR_SHOW_AI_SPACE, STR_SHOW_AI_DINO, STR_SHOW_AQUARIUM
     };
     static const char *const SUB_SETUP[13]  = {
         STR_SET_TIME, STR_SET_DATE, STR_SET_FORMAT,
@@ -2535,7 +2527,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         if (edit_field != prev_edit_field) { edit_odo_init = false; prev_edit_field = edit_field; }
         // Render active screen
         if (!disp_sleep) {
-            char line[48];
+            char line[64];
             bool toast_cancel = hud_active_until(&cancel_hud_until_ms, now_ms);
             bool toast_lock   = hud_active_until(&lock_hud_until_ms, now_ms);
             bool toast_tmr    = tmr_done && screen != VIEW_TIMER && screen != VIEW_PLAY_GAME && ((now_ms / 500u) & 1u);
@@ -2837,13 +2829,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     int16_t q2 = st.temp_c_q2;
                     int16_t hi = st.temp_hi_q2;
                     int16_t lo = st.temp_lo_q2;
+                    int16_t mq = st.mcu_temp_q2;
                     int16_t aq = (q2 < 0) ? (int16_t)(-q2) : q2;
                     int16_t ah = (hi < 0) ? (int16_t)(-hi) : hi;
                     int16_t al = (lo < 0) ? (int16_t)(-lo) : lo;
-                    snprintf(line, sizeof(line), "TEMP %s%d.%dC  H:%s%d.%d L:%s%d.%d",
+                    int16_t am = (mq < 0) ? (int16_t)(-mq) : mq;
+                    snprintf(line, sizeof(line), "TEMP %s%d.%dC  H:%s%d.%d L:%s%d.%d  MCU %s%d.%dC",
                              (q2 < 0) ? "-" : "", aq / 4, ((aq % 4) * 25 + 5) / 10,
                              (hi < 0) ? "-" : "", ah / 4, ((ah % 4) * 25 + 5) / 10,
-                             (lo < 0) ? "-" : "", al / 4, ((al % 4) * 25 + 5) / 10);
+                             (lo < 0) ? "-" : "", al / 4, ((al % 4) * 25 + 5) / 10,
+                             (mq < 0) ? "-" : "", am / 4, ((am % 4) * 25 + 5) / 10);
                     info_dur = info_show(line, now_ms);
                 } else if (pg == 2) {
                     if (st.snooze_alarm_id != 0) {

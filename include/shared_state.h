@@ -134,6 +134,7 @@ typedef struct {
     int16_t  temp_c_q2;         // Calibrated quarter-degrees C (value * 4)
     int16_t  temp_hi_q2;        // RAM-only 24h high
     int16_t  temp_lo_q2;        // RAM-only 24h low
+    int16_t  mcu_temp_q2;       // RP2040 internal die temperature (0.25 C units)
     int8_t   temp_trend;        // -1 cooling, 0 steady, +1 warming
     uint16_t last_outage_min;   // Last mains outage duration (minutes)
     uint16_t cum_bat_min;       // Cumulative battery runtime (minutes)

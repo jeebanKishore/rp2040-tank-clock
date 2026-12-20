@@ -198,6 +198,25 @@ static const uint8_t SPRITE_DIYA[4][8] = {
     {0x04, 0x0C, 0x1C, 0x08, 0x00, 0xFF, 0x7E, 0x3C},
 };
 
+// Aquarium state: 4 swimming fish + 4 rising air bubbles
+typedef struct {
+    int16_t x_q8;
+    int16_t vx_q8;
+    uint8_t base_y;
+    uint8_t phase;
+    uint8_t big;
+} aq_fish_t;
+
+typedef struct {
+    uint8_t base_x;
+    int16_t y_q8;
+    uint8_t spd_q8;
+    uint8_t phase;
+} aq_bubble_t;
+
+static aq_fish_t   aq_fish[4];
+static aq_bubble_t aq_bub[4];
+
 static void draw_8x8_at(uint8_t fb[MAX7219_NUM_MODULES][8], int x_off, const uint8_t rows[8]) {
     for (int r = 0; r < 8; r++) {
         for (int c = 0; c < 8; c++) {
@@ -349,6 +368,16 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
     } break;
     case SHOW_SORT: {
         srt_alg = 0; srt_reset();
+    } break;
+    case SHOW_AQUARIUM: {
+        aq_fish[0] = (aq_fish_t){  4 * 256,  42, 2,  0, 1 };
+        aq_fish[1] = (aq_fish_t){ 30 * 256, -34, 4, 11, 1 };
+        aq_fish[2] = (aq_fish_t){ 14 * 256,  56, 1,  5, 0 };
+        aq_fish[3] = (aq_fish_t){ 24 * 256, -50, 5, 21, 0 };
+        aq_bub[0]  = (aq_bubble_t){ 14, 7 * 256, 26,  0 };
+        aq_bub[1]  = (aq_bubble_t){ 15, 3 * 256, 32,  8 };
+        aq_bub[2]  = (aq_bubble_t){ 27, 5 * 256, 22, 16 };
+        aq_bub[3]  = (aq_bubble_t){  4, 2 * 256, 28, 24 };
     } break;
     default:
         break;
@@ -1357,6 +1386,96 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             int hi = (y < yp) ? yp : y;
             if (ahead != 6 && hi - lo > 1) {
                 for (int r = lo; r <= hi; r++) fb_set(fb, x, r);
+            }
+        }
+    } break;
+    case SHOW_AQUARIUM: {
+        // 5-module underwater tank: swaying kelp, rising bubbles, 4 wagging fish
+        s_next_ms = now_ms + 24u;
+
+        // Subtle underwater caustic shimmer across the 5 modules
+        uint8_t z[MAX7219_NUM_MODULES];
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            uint8_t wave = SINE_32[((s_tick >> 2) + (uint32_t)(m * 6)) & 31u];
+            z[m] = (uint8_t)(2u + (wave >> 2)); // 2..5 intensity
+        }
+        max7219_set_module_intensities(z);
+
+        // 4 swaying seaweed/kelp stalks along the tank floor
+        static const uint8_t KELP_X[4] = { 3, 13, 27, 36 };
+        static const uint8_t KELP_H[4] = { 3,  4,  3,  4 };
+        for (int k = 0; k < 4; k++) {
+            int sway = (SINE_32[((s_tick >> 3) + (uint32_t)(k * 9)) & 31u] >= 8u) ? 1 : 0;
+            if (k & 1) sway = -sway;
+            int kx = KELP_X[k];
+            int kh = KELP_H[k];
+            for (int r = 0; r < kh; r++) {
+                int off = (r >= 2) ? sway : 0;
+                fb_set(fb, kx + off, 7 - r);
+            }
+        }
+        // Small bubbler stone at x=14..15, y=7
+        fb_set(fb, 14, 7);
+        fb_set(fb, 15, 7);
+
+        // 4 rising air bubbles with gentle horizontal wobble
+        for (int b = 0; b < 4; b++) {
+            aq_bub[b].y_q8 -= (int16_t)aq_bub[b].spd_q8;
+            if (aq_bub[b].y_q8 < -256) {
+                aq_bub[b].y_q8 = 6 * 256 + (int16_t)(next_rng() & 0x7Fu);
+            }
+            int by = aq_bub[b].y_q8 >> 8;
+            if (by >= 0 && by < H) {
+                int wob = (SINE_32[((s_tick >> 2) + aq_bub[b].phase) & 31u] >= 8u) ? 1 : 0;
+                fb_set(fb, (int)aq_bub[b].base_x + wob, by);
+            }
+        }
+
+        // 4 swimming fish (2 big 5x3, 2 small 3x3) with wagging tails and gentle bob
+        for (int f = 0; f < 4; f++) {
+            aq_fish[f].x_q8 += aq_fish[f].vx_q8;
+            if (aq_fish[f].vx_q8 > 0 && aq_fish[f].x_q8 > (W + 4) * 256) {
+                aq_fish[f].vx_q8 = (int16_t)(-aq_fish[f].vx_q8);
+            } else if (aq_fish[f].vx_q8 < 0 && aq_fish[f].x_q8 < -6 * 256) {
+                aq_fish[f].vx_q8 = (int16_t)(-aq_fish[f].vx_q8);
+            }
+
+            int fx = aq_fish[f].x_q8 >> 8;
+            int bob = (SINE_32[((s_tick >> 3) + aq_fish[f].phase) & 31u] >= 11u) ? 1 :
+                      (SINE_32[((s_tick >> 3) + aq_fish[f].phase) & 31u] <= 4u)  ? -1 : 0;
+            int fy = (int)aq_fish[f].base_y + bob;
+            if (fy < 1) fy = 1;
+            if (fy > 6) fy = 6;
+
+            int dir = (aq_fish[f].vx_q8 >= 0) ? 1 : -1;
+            bool wag = (((s_tick >> 2) + (uint32_t)f) & 1u) != 0;
+
+            if (aq_fish[f].big) {
+                // 5x3 big fish: nose at +2*dir, body at 0/+1*dir, peduncle at -1*dir, wagging tail at -2*dir
+                fb_set(fb, fx + 2 * dir, fy);
+                for (int dy = -1; dy <= 1; dy++) {
+                    fb_set(fb, fx + 1 * dir, fy + dy);
+                    fb_set(fb, fx,           fy + dy);
+                }
+                fb_set(fb, fx - 1 * dir, fy);
+                if (wag) {
+                    fb_set(fb, fx - 2 * dir, fy - 1);
+                    fb_set(fb, fx - 2 * dir, fy + 1);
+                } else {
+                    fb_set(fb, fx - 2 * dir, fy);
+                }
+            } else {
+                // 3x3 minnow: nose at +1*dir, body at 0, wagging tail at -1*dir
+                fb_set(fb, fx + 1 * dir, fy);
+                fb_set(fb, fx, fy - 1);
+                fb_set(fb, fx, fy);
+                fb_set(fb, fx, fy + 1);
+                if (wag) {
+                    fb_set(fb, fx - 1 * dir, fy - 1);
+                    fb_set(fb, fx - 1 * dir, fy + 1);
+                } else {
+                    fb_set(fb, fx - 1 * dir, fy);
+                }
             }
         }
     } break;

@@ -73,6 +73,7 @@
 #define STR_SHOW_AI_PONG     "AI PONG"
 #define STR_SHOW_AI_SPACE    "AI SPACE"
 #define STR_SHOW_AI_DINO     "AI DINO"
+#define STR_SHOW_AQUARIUM    "AQUARIUM"
 
 // Settings submenu
 #define STR_SET_TIME         "SET TIME"

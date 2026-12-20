@@ -16,6 +16,7 @@ void keypad_adc_init(void) {
     adc_init();                  // Enable ADC clock and power up the block
     adc_gpio_init(PIN_KEY1_ADC); // GP26 -> ADC0 (MENU / AUTO / DOWN ladder)
     adc_gpio_init(PIN_KEY2_ADC); // GP28 -> ADC2 (POWER / UP / INPUT ladder)
+    adc_set_temp_sensor_enabled(true); // Enable internal silicon temp sensor (ADC4)
 }
 
 // Sample a single ADC channel with one discarded settling read followed by
@@ -29,6 +30,15 @@ uint16_t keypad_adc_read_raw(uint8_t adc_ch) {
         sum += adc_read();    // Add each 12-bit reading (0..4095)
     }
     return (uint16_t)(sum / ADC_AVG_SAMPLES); // Return averaged raw ADC count
+}
+
+// Read RP2040 internal silicon temperature sensor (ADC4) in 0.25 C units (q2).
+int16_t keypad_adc_read_mcu_temp_q2(void) {
+    uint16_t raw = keypad_adc_read_raw(4u);
+    float v = (float)raw * (3.3f / 4096.0f);
+    float temp_c = 27.0f - (v - 0.706f) / 0.001721f;
+    float scaled = temp_c * 4.0f;
+    return (int16_t)((scaled >= 0.0f) ? (scaled + 0.5f) : (scaled - 0.5f));
 }
 
 // Decode ADC0 (GP26) voltage band into a logical KEY1 ID with hysteresis:

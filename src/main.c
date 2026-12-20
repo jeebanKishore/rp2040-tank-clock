@@ -385,7 +385,7 @@ static void poll_usb_cli(bool stable_usb, ds3231_state_t *rtc,
                     int mo = 0, dy = 0, sh = 0;
                     char lbl[16] = {0};
                     if (sscanf(line + 10, "%d-%d %d %15[^\r\n]", &mo, &dy, &sh, lbl) == 4 &&
-                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh < 42) {
+                        mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31 && sh >= 0 && sh < 43) {
                         uint8_t slot = MAX_SPECIAL_EVENTS;
                         for (uint8_t i = 0; i < MAX_SPECIAL_EVENTS; i++) {
                             special_event_t tmp = {0};
@@ -456,10 +456,11 @@ int main(void) {
     g_shared.snap.month     = rtc.month;
     g_shared.snap.year      = rtc.year;
     int16_t init_cal_q2 = (int16_t)(rtc.temp_c_q2 + (int16_t)g_shared.snap.ext.temp_offset_q2);
-    g_shared.snap.temp_c_q2  = init_cal_q2;
-    g_shared.snap.temp_hi_q2 = init_cal_q2;
-    g_shared.snap.temp_lo_q2 = init_cal_q2;
-    g_shared.snap.temp_trend = 0;
+    g_shared.snap.temp_c_q2   = init_cal_q2;
+    g_shared.snap.temp_hi_q2  = init_cal_q2;
+    g_shared.snap.temp_lo_q2  = init_cal_q2;
+    g_shared.snap.mcu_temp_q2 = keypad_adc_read_mcu_temp_q2();
+    g_shared.snap.temp_trend  = 0;
     g_shared.snap.rtc_osf   = rtc.osf;
     g_shared.snap.rtc_ok    = (rtc.month >= 1 && rtc.month <= 12);
 
@@ -672,11 +673,13 @@ int main(void) {
             }
             next_rtc_ms = now_ms + (stable_usb ? (sqw_alive ? 1500u : 200u) : 5000u);
             if (ds3231_read_state(&rtc)) {
+                int16_t mcu_q2 = keypad_adc_read_mcu_temp_q2();
                 i2c_err_cnt = 0;
                 bool save_once_disable = false;
                 clock_settings_t once_cfg;
 
                 irq = spin_lock_blocking(g_lock);
+                g_shared.snap.mcu_temp_q2 = mcu_q2;
                 g_shared.snap.sec         = rtc.sec;
                 g_shared.snap.min         = rtc.min;
                 g_shared.snap.hour        = rtc.hour;
