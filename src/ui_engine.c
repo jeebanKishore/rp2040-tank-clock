@@ -81,11 +81,16 @@ typedef enum {
 // 4x4 crisp A / P glyphs for Module [0] when rows 4..7 are used by alarm badge
 static const uint8_t AMPM_4X4[2][4] = {
     {0x06, 0x09, 0x0F, 0x09}, // A: .##. / #..# / #### / #..#
-    {0x0E, 0x09, 0x0E, 0x08}, // P: ###. / #..# / ###. / #...
+    {0x0E, 0x0A, 0x0E, 0x08}, // P: ###. / #.#. / ###. / #...
 };
 
-// Compact 3x3 plug (USB) and battery (bat) icons (rows 0..2, cols 0..2)
-static const uint8_t PLUG_3X3[3] = {0x05, 0x07, 0x02}; // #.# / ### / .#.
+// Compact 3x3 4-phase AC wave (USB) and battery (bat) icons (rows 0..2, cols 0..2)
+static const uint8_t AC_WAVE_3X3[4][3] = {
+    {0x04, 0x02, 0x01}, // #.. / .#. / ..#
+    {0x00, 0x05, 0x02}, // ... / #.# / .#.
+    {0x01, 0x02, 0x04}, // ..# / .#. / #..
+    {0x02, 0x05, 0x00}, // .#. / #.# / ...
+};
 static const uint8_t BAT_3X3[3]  = {0x02, 0x07, 0x07}; // .#. / ### / ###
 
 // Compact 3x5 digits for alarm numbers '1', '2', '3' (5 rows of 3 bits)
@@ -166,13 +171,16 @@ static void draw_bell_alarm_badge(uint8_t fb[MAX7219_NUM_MODULES][8], int x0, in
     bool any_ring = (st->alarm_ringing >= 1u && st->alarm_ringing <= 3u);
     bool show_bell = any_ring ? blink_on : is_alarm_vis(st, aid, now_ms, blink_on);
     if (show_bell) {
-        // 4x5 bell body
-        fb_put(fb, x0 + 1, y0 + 0); fb_put(fb, x0 + 2, y0 + 0);
-        for (int r = 1; r <= 3; r++) {
+        // 4x5 bell body (tapered .##. top on rows 0..1, full #### base on rows 2..3)
+        for (int r = 0; r <= 1; r++) {
+            fb_put(fb, x0 + 1, y0 + r); fb_put(fb, x0 + 2, y0 + r);
+        }
+        for (int r = 2; r <= 3; r++) {
             for (int c = 0; c < 4; c++) fb_put(fb, x0 + c, y0 + r);
         }
-        // Clapper sways 1 px left/right while ringing
-        int clapper_x = any_ring ? ((((now_ms / 150u) & 1u) == 0) ? 1 : 2) : 1;
+        // Clapper bounces back-and-forth across all 4 columns while ringing
+        static const uint8_t CLAPPER_SWING[6] = {0, 1, 2, 3, 2, 1};
+        int clapper_x = any_ring ? CLAPPER_SWING[(now_ms / 110u) % 6u] : 1;
         fb_put(fb, x0 + clapper_x, y0 + 4);
     }
 
@@ -411,11 +419,13 @@ static void draw_bell_alarm_badge_4h(uint8_t fb[MAX7219_NUM_MODULES][8], int x0,
     bool any_ring = (st->alarm_ringing >= 1u && st->alarm_ringing <= 3u);
     bool show_bell = any_ring ? blink_on : is_alarm_vis(st, aid, now_ms, blink_on);
     if (show_bell) {
-        fb_put(fb, x0 + 1, y0 + 0); fb_put(fb, x0 + 2, y0 + 0);
-        for (int r = 1; r <= 2; r++) {
-            for (int c = 0; c < 4; c++) fb_put(fb, x0 + c, y0 + r);
+        // 4x4 bell body (tapered .##. top on rows 0..1, full #### base on row 2)
+        for (int r = 0; r <= 1; r++) {
+            fb_put(fb, x0 + 1, y0 + r); fb_put(fb, x0 + 2, y0 + r);
         }
-        int clapper_x = any_ring ? ((((now_ms / 150u) & 1u) == 0) ? 1 : 2) : 1;
+        for (int c = 0; c < 4; c++) fb_put(fb, x0 + c, y0 + 2);
+        static const uint8_t CLAPPER_SWING[6] = {0, 1, 2, 3, 2, 1};
+        int clapper_x = any_ring ? CLAPPER_SWING[(now_ms / 110u) % 6u] : 1;
         fb_put(fb, x0 + clapper_x, y0 + 3);
     }
 
@@ -812,13 +822,12 @@ static void render_clock_screen(const ui_snapshot_t *st,
                                 bool snap,
                                 uint8_t fx_cur[4], const uint32_t fx_t0[4],
                                 const uint16_t fx_dur[4], uint32_t fx_seed) {
-    (void)wave_frame;
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
 
-    // Module [0]: Top-left = tiny 3x3 plug (USB) / battery (bat, blinks 0.5 Hz if >= 180 min)
+    // Module [0]: Top-left = 3x3 AC wave (USB) / battery (bat, blinks 0.5 Hz if >= 180 min)
     bool show_pwr = st->usb_present || (st->cum_bat_min < 180u) || (((now_ms / 1000u) & 1u) == 0);
     if (show_pwr) {
-        const uint8_t *icon = st->usb_present ? PLUG_3X3 : BAT_3X3;
+        const uint8_t *icon = st->usb_present ? AC_WAVE_3X3[wave_frame & 3u] : BAT_3X3;
         for (int r = 0; r < 3; r++) {
             for (int c = 0; c < 3; c++) {
                 if (icon[r] & (1u << (2 - c))) set_px(fb[0], c, r);
@@ -1072,126 +1081,131 @@ static void fb_draw_str5x7(uint8_t fb[MAX7219_NUM_MODULES][8], int x0, int y0, c
     }
 }
 
-// Retro 4-second USB plugged-in power-surge / lock-on animation
+static void fb_draw_str5x7_tight(uint8_t fb[MAX7219_NUM_MODULES][8], int x0, int y0, const char *s) {
+    int x = x0;
+    while (*s) {
+        char c = *s++;
+        if (c == ' ') {
+            x += 3;
+        } else {
+            fb_draw_char5x7(fb, x, y0, c);
+            x += 6;
+        }
+    }
+}
+
+// Smooth 4-second USB plugged-in animation ("USB IN" fits cleanly in 40x8)
 __attribute__((noinline))
 static void render_usb_plug_anim(uint32_t el) {
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
 
-    if (el < 550u) {
-        // Phase 1: CRT center scanline expands outward with spark tips
-        int half = (int)((el * 20u) / 550u);
-        if (half > 20) half = 20;
-        for (int x = 20 - half; x < 20 + half; x++) {
-            fb_set_xy(fb, x, 3);
-            if (x == 20 - half || x == 20 + half - 1 || ((x + (int)(el >> 5)) & 3) == 0) {
-                fb_set_xy(fb, x, 4);
+    if (el < 1100u) {
+        // Phase 1: Plug slides smoothly into socket + solid charge bar fills
+        int px = (el < 650u) ? (-4 + (int)((el * 8u) / 650u)) : 4;
+        // Cable tail, body, and prongs
+        fb_set_xy(fb, px, 3); fb_set_xy(fb, px, 4);
+        for (int x = px + 1; x <= px + 4; x++) {
+            for (int y = 1; y <= 6; y++) fb_set_xy(fb, x, y);
+        }
+        fb_set_xy(fb, px + 5, 2); fb_set_xy(fb, px + 6, 2);
+        fb_set_xy(fb, px + 5, 5); fb_set_xy(fb, px + 6, 5);
+
+        // Receptacle bracket at x=12..15
+        for (int x = 12; x <= 14; x++) { fb_set_xy(fb, x, 1); fb_set_xy(fb, x, 6); }
+        for (int y = 1; y <= 6; y++) fb_set_xy(fb, 15, y);
+
+        // Framed solid charge bar at x=17..39
+        for (int x = 17; x <= 39; x++) { fb_set_xy(fb, x, 1); fb_set_xy(fb, x, 6); }
+        fb_set_xy(fb, 17, 2); fb_set_xy(fb, 17, 5);
+        fb_set_xy(fb, 39, 2); fb_set_xy(fb, 39, 5);
+        if (el >= 350u) {
+            int fill = (int)(((el - 350u) * 21u) / 750u);
+            if (fill > 21) fill = 21;
+            for (int x = 18; x < 18 + fill; x++) {
+                for (int y = 2; y <= 5; y++) fb_set_xy(fb, x, y);
             }
         }
-        // Spark flares on leading edges
-        fb_set_xy(fb, 20 - half, 2); fb_set_xy(fb, 20 - half, 5);
-        fb_set_xy(fb, 19 + half, 2); fb_set_xy(fb, 19 + half, 5);
-    } else if (el < 1450u) {
-        // Phase 2: Retro USB plug icon slides in from left & locks into charge bar
-        uint32_t p = el - 550u;
-        int fill = (int)((p * 29u) / 900u);
-        if (fill > 29) fill = 29;
-        // Plug icon on left (x=1..7)
-        bool flash = ((p / 110u) & 1u) != 0;
-        if (p > 650u || flash) {
-            fb_set_xy(fb, 1, 2); fb_set_xy(fb, 1, 5); // prongs
-            fb_set_xy(fb, 2, 2); fb_set_xy(fb, 2, 5);
-            for (int y = 1; y <= 6; y++) fb_set_xy(fb, 3, y);
-            for (int x = 3; x <= 6; x++) { fb_set_xy(fb, x, 1); fb_set_xy(fb, x, 6); }
-            for (int y = 2; y <= 5; y++) fb_set_xy(fb, 6, y);
-            fb_set_xy(fb, 7, 3); fb_set_xy(fb, 7, 4); // cable tail
+    } else if (el < 3400u) {
+        // Phase 2: Crisp 5x7 lightning bolt (x=1..5) + "USB IN" (x=8..39) + smooth rail pulse
+        uint32_t p = el - 1100u;
+        // Solid 5x7 lightning bolt at x=1..5, y=0..6
+        fb_set_xy(fb, 4, 0);
+        fb_set_xy(fb, 3, 1); fb_set_xy(fb, 4, 1);
+        fb_set_xy(fb, 2, 2); fb_set_xy(fb, 3, 2);
+        fb_set_xy(fb, 1, 3); fb_set_xy(fb, 2, 3); fb_set_xy(fb, 3, 3); fb_set_xy(fb, 4, 3); fb_set_xy(fb, 5, 3);
+        fb_set_xy(fb, 3, 4); fb_set_xy(fb, 4, 4);
+        fb_set_xy(fb, 2, 5); fb_set_xy(fb, 3, 5);
+        fb_set_xy(fb, 2, 6);
+
+        fb_draw_str5x7_tight(fb, 8, 0, "USB IN");
+
+        // Smooth 3-px energy pulse gliding across row 7 under text
+        int head = 8 + (int)(((p % 900u) * 32u) / 900u);
+        for (int k = 0; k < 3; k++) {
+            int gx = head - k;
+            if (gx >= 8 && gx <= 39) fb_set_xy(fb, gx, 7);
         }
-        // Segmented retro charge bar (x=10..38)
-        for (int x = 10; x <= 38; x++) {
-            fb_set_xy(fb, x, 1);
-            fb_set_xy(fb, x, 6);
-            int rel = x - 10;
-            if (rel < fill && (rel % 3 != 2)) {
-                fb_set_xy(fb, x, 3);
-                fb_set_xy(fb, x, 4);
-                if (rel < fill - 2) {
-                    fb_set_xy(fb, x, 2);
-                    fb_set_xy(fb, x, 5);
-                }
-            }
-        }
-    } else if (el < 3550u) {
-        // Phase 3: Crisp "USB IN" + pulsing lightning bolt + racing rail pixels
-        uint32_t p = el - 1450u;
-        int phase = (int)((p / 75u) % 40u);
-        // Lightning bolt icon (x=1..6)
-        if (((p / 160u) & 1u) == 0 || p > 900u) {
-            fb_set_xy(fb, 4, 0); fb_set_xy(fb, 3, 1);
-            fb_set_xy(fb, 2, 2); fb_set_xy(fb, 3, 2); fb_set_xy(fb, 4, 2); fb_set_xy(fb, 5, 2);
-            fb_set_xy(fb, 3, 3); fb_set_xy(fb, 4, 3);
-            fb_set_xy(fb, 1, 4); fb_set_xy(fb, 2, 4); fb_set_xy(fb, 3, 4); fb_set_xy(fb, 4, 4);
-            fb_set_xy(fb, 3, 5); fb_set_xy(fb, 2, 6);
-        }
-        fb_draw_str5x7(fb, 9, 0, "USB IN");
-        // Subtle racing energy ticks on top & bottom rails
-        fb_set_xy(fb, phase, 7);
-        fb_set_xy(fb, (phase + 20) % 40, 7);
-        fb_set_xy(fb, 39 - phase, 0);
     } else {
-        // Phase 4: Clean retro horizontal shutter wipe-out to clock
-        uint32_t p = el - 3550u;
-        int wipe = (int)((p * 20u) / 450u);
+        // Phase 3: Clean symmetric curtain close to clock
+        uint32_t p = el - 3400u;
+        int wipe = (int)((p * 20u) / 600u);
         if (wipe > 20) wipe = 20;
         for (int x = wipe; x < 40 - wipe; x++) {
             fb_set_xy(fb, x, 3);
             fb_set_xy(fb, x, 4);
         }
-        fb_set_xy(fb, wipe, 2); fb_set_xy(fb, wipe, 5);
-        fb_set_xy(fb, 39 - wipe, 2); fb_set_xy(fb, 39 - wipe, 5);
+        if (wipe < 20) {
+            for (int y = 1; y <= 6; y++) {
+                fb_set_xy(fb, wipe, y);
+                fb_set_xy(fb, 39 - wipe, y);
+            }
+        }
     }
 
     max7219_flush(fb);
 }
 
-// Retro 2-second USB detached animation with CRT collapse to blackout
+// Smooth 2-second USB detached animation with clean CRT collapse to blackout
 __attribute__((noinline))
 static void render_usb_unplug_anim(uint32_t el) {
     uint8_t fb[MAX7219_NUM_MODULES][8] = {0};
 
-    if (el < 1200u) {
-        // Phase 1: "NO USB" + blinking severed plug + draining bottom rail
-        bool blink = ((el / 150u) & 1u) == 0;
-        if (blink) {
-            // Simple X / disconnected marker on left (x=0..4)
-            for (int i = 0; i < 5; i++) {
-                fb_set_xy(fb, i, 1 + i);
-                fb_set_xy(fb, 4 - i, 1 + i);
-            }
+    if (el < 1250u) {
+        // Phase 1: Clean 5x7 battery icon (x=1..5) + "NO USB" (x=8..39) + draining rail
+        fb_set_xy(fb, 2, 0); fb_set_xy(fb, 3, 0); fb_set_xy(fb, 4, 0);
+        for (int x = 1; x <= 5; x++) { fb_set_xy(fb, x, 1); fb_set_xy(fb, x, 6); }
+        for (int y = 2; y <= 5; y++) { fb_set_xy(fb, 1, y); fb_set_xy(fb, 5, y); }
+        if (((el / 220u) & 1u) == 0) {
+            fb_set_xy(fb, 2, 5); fb_set_xy(fb, 3, 5); fb_set_xy(fb, 4, 5);
         }
-        fb_draw_str5x7(fb, 6, 0, "NO USB");
-        int rem = 40 - (int)((el * 40u) / 1200u);
+
+        fb_draw_str5x7_tight(fb, 8, 0, "NO USB");
+
+        int rem = 40 - (int)((el * 40u) / 1250u);
         if (rem < 0) rem = 0;
         for (int x = 0; x < rem; x++) fb_set_xy(fb, x, 7);
-    } else if (el < 1650u) {
-        // Phase 2: CRT vertical squish toward center rows 3..4
-        uint32_t p = el - 1200u;
+    } else if (el < 1700u) {
+        // Phase 2: Solid CRT vertical squish toward center rows 3..4
+        uint32_t p = el - 1250u;
         int gap = 3 - (int)((p * 3u) / 450u);
         if (gap < 0) gap = 0;
         for (int x = 0; x < 40; x++) {
-            if ((x & 1) == 0 || gap == 0) {
-                fb_set_xy(fb, x, 3 - gap);
-                fb_set_xy(fb, x, 4 + gap);
-            }
+            fb_set_xy(fb, x, 3 - gap);
+            fb_set_xy(fb, x, 4 + gap);
         }
     } else {
-        // Phase 3: Classic CRT single-line collapse to center dot and off
-        uint32_t p = el - 1650u;
-        int half = 20 - (int)((p * 20u) / 350u);
+        // Phase 3: Solid CRT single-line collapse to center dot and off
+        uint32_t p = el - 1700u;
+        int half = 20 - (int)((p * 20u) / 300u);
         if (half < 0) half = 0;
-        if (p < 320u) {
-            for (int x = 20 - half; x <= 20 + half; x++) {
+        if (p < 270u) {
+            for (int x = 20 - half; x < 20 + half; x++) {
                 fb_set_xy(fb, x, 3);
+                fb_set_xy(fb, x, 4);
             }
-            if (half <= 2) fb_set_xy(fb, 20, 4);
+            if (half == 0) {
+                fb_set_xy(fb, 19, 3); fb_set_xy(fb, 20, 3);
+            }
         }
     }
 
@@ -2459,7 +2473,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             max7219_set_shutdown(true);
         }
 
-        // Update 5-zone hardware intensity (soft Module [0] status panel on USB clock view only)
+        // Update uniform hardware intensity across all 5 modules (with optional hourly shimmer wave)
         if (screen != VIEW_PLAY_SHOW && !disp_sleep) {
             bool hud_active = pwr_stopping || (usb_anim_kind != 0u) ||
                               hud_active_until(&snz_off_until_ms, now_ms) ||
@@ -2468,37 +2482,31 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                               hud_active_until(&saved_hud_until_ms, now_ms) ||
                               hud_active_until(&al_eta_until_ms, now_ms) ||
                               hud_active_until(&brt_hud_until_ms, now_ms);
-            if (screen == VIEW_CLOCK && st.usb_present && st.ext.smart_mode && !hud_active) {
-                uint8_t main_b = fader.cur;
-                uint8_t status_b = (main_b >= 3u) ? (uint8_t)(main_b - 2u) : (main_b > 0u ? (uint8_t)(main_b - 1u) : 0u);
-                active_mod_brt[0] = status_b; // Subtle status panel (AC wave, A/P, AL1/AL2)
-                active_mod_brt[1] = main_b;   // Bold 7x8 clock digits
-                active_mod_brt[2] = main_b;
-                active_mod_brt[3] = main_b;
-                active_mod_brt[4] = main_b;
-                if (shimmer_start_ms != 0) {
-                    uint32_t el = now_ms - shimmer_start_ms;
-                    if (el < 350u) {
-                        int crest = (int)((el * 5u) / 350u);
-                        if (crest >= 0 && crest < MAX7219_NUM_MODULES) {
-                            uint8_t v = (uint8_t)(active_mod_brt[crest] + 4u);
-                            active_mod_brt[crest] = (v > 15u) ? 15u : v;
-                        }
-                    } else {
-                        shimmer_start_ms = 0;
+            uint8_t base_b = fader.cur;
+            if (hud_active_until(&lp_pulse_until_ms, now_ms)) {
+                uint8_t pv = (uint8_t)(base_b + 3u);
+                base_b = (pv > 15u) ? 15u : pv;
+            }
+            for (int m = 0; m < MAX7219_NUM_MODULES; m++) active_mod_brt[m] = base_b;
+
+            bool shimmer_active = false;
+            if (screen == VIEW_CLOCK && st.usb_present && st.ext.smart_mode && !hud_active && shimmer_start_ms != 0) {
+                uint32_t el = now_ms - shimmer_start_ms;
+                if (el < 350u) {
+                    int crest = (int)((el * 5u) / 350u);
+                    if (crest >= 0 && crest < MAX7219_NUM_MODULES) {
+                        uint8_t v = (uint8_t)(active_mod_brt[crest] + 4u);
+                        active_mod_brt[crest] = (v > 15u) ? 15u : v;
+                        shimmer_active = true;
                     }
+                } else {
+                    shimmer_start_ms = 0;
                 }
+            }
+            if (shimmer_active) {
                 max7219_set_module_intensities(active_mod_brt);
             } else {
-                for (int m = 0; m < MAX7219_NUM_MODULES; m++) active_mod_brt[m] = fader.cur;
-                if (hud_active_until(&lp_pulse_until_ms, now_ms)) {
-                    uint8_t pv = (uint8_t)(fader.cur + 3u);
-                    if (pv > 15u) pv = 15u;
-                    for (int m = 0; m < MAX7219_NUM_MODULES; m++) active_mod_brt[m] = pv;
-                    max7219_set_intensity(pv);
-                } else {
-                    max7219_set_intensity(fader.cur);
-                }
+                max7219_set_intensity(base_b);
             }
         }
 

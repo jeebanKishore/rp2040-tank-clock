@@ -212,7 +212,7 @@ static uint32_t epoch_from_ymdhms(uint8_t y00, uint8_t mo, uint8_t dy,
 }
 
 // Non-blocking USB CDC Serial CLI: SYNC, STAT, TEST, AL, SYS, EVENT ADD/LIST/DEL.
-static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
+static void poll_usb_cli(bool stable_usb, ds3231_state_t *rtc,
                          telemetry_store_t *tel) {
     static char line[96];
     static uint8_t pos = 0;
@@ -230,13 +230,14 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                         dy >= 1 && dy <= 31 && hh >= 0 && hh <= 23 &&
                         mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59) {
                         ds3231_state_t live_rtc = *rtc;
-                        (void)ds3231_read_state(&live_rtc);
+                        bool live_ok = ds3231_read_state(&live_rtc);
                         uint32_t new_ep = epoch_from_ymdhms((uint8_t)(yr - 2000), (uint8_t)mo,
                                                             (uint8_t)dy, (uint8_t)hh, (uint8_t)mm, (uint8_t)ss);
                         uint32_t rtc_ep = epoch_from_ymdhms(live_rtc.year, live_rtc.month, live_rtc.date,
                                                             live_rtc.hour, live_rtc.min, live_rtc.sec);
                         bool trimmed = false;
-                        if (tel->last_sync_epoch_s > 0 && new_ep > tel->last_sync_epoch_s) {
+                        if (live_ok && !live_rtc.osf &&
+                            tel->last_sync_epoch_s > 0 && new_ep > tel->last_sync_epoch_s) {
                             uint32_t elapsed_s = new_ep - tel->last_sync_epoch_s;
                             if (elapsed_s >= 7u * 86400u) {
                                 int64_t diff_s = (int64_t)rtc_ep - (int64_t)new_ep;
@@ -257,6 +258,20 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                         bool ok1 = ds3231_set_date(y00, (uint8_t)mo, (uint8_t)dy, dow);
                         bool ok2 = ds3231_set_time((uint8_t)hh, (uint8_t)mm, (uint8_t)ss);
                         if (ok1 && ok2) {
+                            rtc->year = y00; rtc->month = (uint8_t)mo; rtc->date = (uint8_t)dy;
+                            rtc->day = dow; rtc->hour = (uint8_t)hh; rtc->min = (uint8_t)mm;
+                            rtc->sec = (uint8_t)ss; rtc->osf = false;
+                            uint32_t irq = spin_lock_blocking(g_lock);
+                            g_shared.snap.sec     = (uint8_t)ss;
+                            g_shared.snap.min     = (uint8_t)mm;
+                            g_shared.snap.hour    = (uint8_t)hh;
+                            g_shared.snap.day     = dow;
+                            g_shared.snap.date    = (uint8_t)dy;
+                            g_shared.snap.month   = (uint8_t)mo;
+                            g_shared.snap.year    = y00;
+                            g_shared.snap.rtc_osf = false;
+                            g_shared.snap.rtc_ok  = true;
+                            spin_unlock(g_lock, irq);
                             tel->last_sync_epoch_s = new_ep;
                             (void)telemetry_save(tel);
                             printf("%s\n", trimmed ? "OK SYNC DRIFT TRIMMED" : "OK SYNC");
@@ -290,10 +305,11 @@ static void poll_usb_cli(bool stable_usb, const ds3231_state_t *rtc,
                         else if (hm < 19u * 60u + 30u)               hw_brt = APP_AUTO_BRT_DAY;
                         else                                         hw_brt = APP_AUTO_BRT_EVENING;
                     }
-                    printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u BRT=%u(HW=%u) AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) WD=%u\n",
+                    printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u OSF=%u BRT=%u(HW=%u) AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) WD=%u\n",
                            rtc->year, rtc->month, rtc->date, rtc->hour, rtc->min, rtc->sec,
                            neg ? "-" : "", aq / 4, ((aq % 4) * 25 + 5) / 10,
                            stable_usb ? 1u : 0u, sqw_lck ? 1u : 0u,
+                           rtc->osf ? 1u : 0u,
                            cfg_snap.brightness, hw_brt,
                            cfg_snap.al1_en, cfg_snap.al1_hour, cfg_snap.al1_min,
                            cfg_snap.al2_en, cfg_snap.al2_hour, cfg_snap.al2_min,

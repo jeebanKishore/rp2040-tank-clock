@@ -141,14 +141,14 @@ bool ds3231_set_time(uint8_t hour24, uint8_t min, uint8_t sec) {
     uint8_t stat_reg = 0x0F;
     uint8_t stat_val = 0;
     if (i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, &stat_reg, 1, true,
-                             RTC_I2C_TIMEOUT_US) == 1 &&
+                             RTC_I2C_TIMEOUT_US) != 1 ||
         i2c_read_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, &stat_val, 1, false,
-                            RTC_I2C_TIMEOUT_US) == 1) {
-        uint8_t clr[2] = {0x0F, (uint8_t)(stat_val & ~0x80u)};
-        (void)i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, clr, 2, false,
-                                   RTC_I2C_TIMEOUT_US);
+                            RTC_I2C_TIMEOUT_US) != 1) {
+        return false;
     }
-    return true;
+    uint8_t clr[2] = {0x0F, (uint8_t)(stat_val & ~0x80u)};
+    return i2c_write_timeout_us(RTC_I2C_PORT, DS3231_I2C_ADDR, clr, 2, false,
+                                RTC_I2C_TIMEOUT_US) == 2;
 }
 
 // Write day-of-week, date, month, and 2-digit year (0x03..0x06).
