@@ -91,6 +91,7 @@
 #define STR_SET_RESET        "RESET"
 #define STR_SET_REBOOT       "REBOOT"
 #define STR_SET_HWTEST       "HARDWARE TEST"
+#define STR_SET_BUILD_INFO   "BUILD INFO"
 #define STR_REBOOT_ASK       "REBOOT? HOLD INPUT"
 #define STR_REBOOTING        "REBOOTING"
 #define STR_SCROLL_NORM      "SCR NORMAL"

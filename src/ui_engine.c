@@ -75,6 +75,7 @@ typedef enum {
     VIEW_EDIT_DIGIT_FX,
     VIEW_EDIT_FONT,
     VIEW_EDIT_SCROLL,
+    VIEW_BUILD_INFO,
     VIEW_SUB_RESET,
     VIEW_CONFIRM_RESET,
     VIEW_CONFIRM_REBOOT
@@ -1477,6 +1478,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t menu_slide_start_ms = 0;
     uint32_t next_anim_ms = 0, next_emi_ms = 0;
     uint8_t  info_page = 0;
+    uint32_t info_enter_ms = 0;
     uint8_t  sys_page = 0;
     ui_screen_t info_ret_screen = VIEW_CLOCK;
     ui_screen_t reboot_ret_screen = VIEW_CLOCK;
@@ -1517,12 +1519,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SHOW_AI_SNAKE, STR_SHOW_AI_JUMP, STR_SHOW_AI_PONG,
         STR_SHOW_AI_SPACE, STR_SHOW_AI_DINO, STR_SHOW_AQUARIUM
     };
-    static const char *const SUB_SETUP[15]  = {
+    static const char *const SUB_SETUP[16]  = {
         STR_SET_TIME, STR_SET_DATE, STR_SET_FORMAT,
         STR_SET_BRIGHTNESS, STR_SET_SOUND, STR_SET_DESK_LOCK,
         STR_SET_TEMP_CAL, STR_SET_SMART_MODE,
         STR_SET_ANIM_SPEED, STR_SET_DIGIT_FX, STR_SET_FONT,
-        STR_SET_SCROLL, STR_SET_RESET, STR_SET_REBOOT, STR_SET_HWTEST
+        STR_SET_SCROLL, STR_SET_RESET, STR_SET_REBOOT, STR_SET_HWTEST,
+        STR_SET_BUILD_INFO
     };
     static const char *const SUB_RESET[5] = {
         STR_RST_SETTINGS, STR_RST_ALARMS, STR_RST_SCORES,
@@ -1816,7 +1819,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
             }
             else if (tap == BTN_UP || tap == BTN_DOWN || tap == BTN_INPUT) {
-                screen = VIEW_INFO; info_page = 0; info_ret_screen = VIEW_CLOCK;
+                screen = VIEW_INFO; info_page = 0; info_enter_ms = now_ms; info_ret_screen = VIEW_CLOCK;
                 snprintf(slide_old_buf, sizeof(slide_old_buf), "%02u:%02u", st.hour, st.min);
                 snprintf(slide_new_buf, sizeof(slide_new_buf), "DATE");
                 menu_old_str = slide_old_buf; menu_new_str = slide_new_buf;
@@ -1991,11 +1994,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (btn == BTN_DOWN) {
                         menu_old_str = INFO_LABELS[info_page];
                         info_page = (uint8_t)((info_page + 1u) % 4u);
+                        info_enter_ms = now_ms;
                         menu_new_str = INFO_LABELS[info_page];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
                     } else if (btn == BTN_UP) {
                         menu_old_str = INFO_LABELS[info_page];
                         info_page = (uint8_t)((info_page + 3u) % 4u);
+                        info_enter_ms = now_ms;
                         menu_new_str = INFO_LABELS[info_page];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
                     } else if (btn == BTN_MENU || btn == BTN_POWER) {
@@ -2131,12 +2136,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
                     } else if (btn == BTN_DOWN) {
                         menu_old_str = SUB_SETUP[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 1u) % 15u);
+                        sub_idx = (uint8_t)((sub_idx + 1u) % 16u);
                         menu_new_str = SUB_SETUP[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_UP) {
                         menu_old_str = SUB_SETUP[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 14u) % 15u);
+                        sub_idx = (uint8_t)((sub_idx + 15u) % 16u);
                         menu_new_str = SUB_SETUP[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_INPUT || input_long_fired) {
@@ -2173,12 +2178,36 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                                     reboot_holding = false;
                                     screen = VIEW_CONFIRM_REBOOT;
                                 }
-                            } else {
+                            } else if (sub_idx == 14) {
                                 run_selftest_with_yield(shared, lock);
                                 screen = VIEW_CLOCK;
                                 first_frame = true;
+                            } else {
+                                edit_field = 0;
+                                screen = VIEW_BUILD_INFO;
+                                menu_old_str = SUB_SETUP[15];
+                                menu_new_str = "FW DATE";
+                                menu_slide_step = 1; menu_slide_dir = 1;
+                                menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
                             }
                         }
+                    }
+                    break;
+
+                case VIEW_BUILD_INFO:
+                    if (btn == BTN_UP || btn == BTN_DOWN) {
+                        uint8_t prev_p = edit_field;
+                        edit_field = (uint8_t)(edit_field ^ 1u);
+                        menu_old_str = prev_p ? "RP2040" : "FW DATE";
+                        menu_new_str = edit_field ? "RP2040" : "FW DATE";
+                        menu_slide_step = 1; menu_slide_dir = (btn == BTN_DOWN) ? 1 : -1;
+                        menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
+                    } else if (btn == BTN_MENU || btn == BTN_POWER || btn == BTN_INPUT) {
+                        screen = VIEW_SUB_SETUP;
+                        menu_old_str = edit_field ? "RP2040" : "FW DATE";
+                        menu_new_str = SUB_SETUP[sub_idx];
+                        menu_slide_step = 1; menu_slide_dir = -1;
+                        menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
                     }
                     break;
 
@@ -3144,6 +3173,20 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         draw_or_scroll(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
                     }
                 }
+                // Auto-cycle & return to clock only when opened from clock quick-peek (not MENU -> INFO)
+                if (info_ret_screen == VIEW_CLOCK) {
+                    int w = font5x7_measure_text(line);
+                    uint32_t info_dur = (w <= 40) ? 4000u :
+                                        (APP_SCROLL_LEAD_MS + APP_SCROLL_TAIL_MS + 2u * (uint32_t)(w - 40) * APP_SCROLL_PX_MS);
+                    if ((uint32_t)(now_ms - info_enter_ms) >= info_dur) {
+                        uint8_t next_pg = (uint8_t)((info_page + 1u) % 4u);
+                        if (info_page == 3u && next_pg == 0u) {
+                            screen = VIEW_CLOCK;
+                        }
+                        info_page = next_pg;
+                        info_enter_ms = now_ms;
+                    }
+                }
             } else if (screen == VIEW_SYS_STATS) {
                 bool stale = (st.sys.last_ms == 0u) || ((uint32_t)(now_ms - st.sys.last_ms) > 5000u);
                 if (stale) {
@@ -3297,6 +3340,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 };
                 if (edit_field == 0) draw_or_scroll(SCR_SPD[EXT_GET_SCROLL_SPEED(ed_ext) % 3u], now_ms);
                 else draw_or_scroll(EXT_GET_SCROLL_MODE(ed_ext) ? STR_SCROLL_LOOP : STR_SCROLL_PING, now_ms);
+            } else if (screen == VIEW_BUILD_INFO) {
+                if (edit_field == 0) {
+                    snprintf(line, sizeof(line), "FW %s %s", __DATE__, __TIME__);
+                } else {
+                    snprintf(line, sizeof(line), "RP2040 4MB SDK %s", PICO_SDK_VERSION_STRING);
+                }
+                draw_or_scroll(line, now_ms);
             } else if (screen == VIEW_SUB_RESET) {
                 draw_or_scroll(SUB_RESET[rst_idx % 5u], now_ms);
             } else if (screen == VIEW_CONFIRM_RESET) {
