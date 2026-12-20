@@ -45,10 +45,10 @@ typedef struct {
 
 #define EXT_GET_ANIM_SPEED(e) ((e).anim_cfg & 0x03u)
 #define EXT_GET_DIGIT_FX(e)   (((e).anim_cfg >> 2) & 0x07u)
-#define EXT_GET_FONT(e)       (((e).anim_cfg >> 5) & 0x03u)
+#define EXT_GET_FONT(e)       (((e).anim_cfg >> 5) & 0x07u)
 #define EXT_SET_ANIM_SPEED(e, s) ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x03u) | ((s) & 0x03u)))
 #define EXT_SET_DIGIT_FX(e, f)   ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x1Cu) | (((f) & 0x07u) << 2)))
-#define EXT_SET_FONT(e, fn)      ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0x60u) | (((fn) & 0x03u) << 5)))
+#define EXT_SET_FONT(e, fn)      ((e).anim_cfg = (uint8_t)(((e).anim_cfg & ~0xE0u) | (((fn) & 0x07u) << 5)))
 #define EXT_GET_FACE(e)        ((e).clock_face & 0x07u)
 #define EXT_SET_FACE(e, f)     ((e).clock_face = (uint8_t)(((e).clock_face & 0xF8u) | ((f) & 0x07u)))
 #define EXT_GET_FX_EXT(e)      (((e).clock_face >> 3) & 0x1Fu)

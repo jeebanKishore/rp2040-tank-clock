@@ -2183,8 +2183,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     break;
 
                 case VIEW_EDIT_FONT: {
-                    static const char *const FONT_NAMES[4] = {
-                        STR_FONT_CLASSIC, STR_FONT_IBM, STR_FONT_ARCADE, STR_FONT_SPECTRUM
+                    static const char *const FONT_NAMES[8] = {
+                        STR_FONT_CLASSIC, STR_FONT_IBM, STR_FONT_ARCADE, STR_FONT_SPECTRUM,
+                        STR_FONT_CHUNKY_8X6, STR_FONT_LIGHT_8X6, STR_FONT_CHUNKY_8X, STR_FONT_LIGHT_8X
                     };
                     if (btn == BTN_MENU || btn == BTN_POWER) {
                         uint8_t old_fn = (uint8_t)EXT_GET_FONT(st.ext);
@@ -2194,9 +2195,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         cancel_hud_until_ms = now_ms + 500u;
                         screen = VIEW_SUB_SETUP;
                     } else if (btn == BTN_UP || btn == BTN_DOWN) {
-                        int d = (btn == BTN_UP) ? 1 : 3;
+                        int d = (btn == BTN_UP) ? 1 : 7;
                         uint8_t prev_fn = (uint8_t)EXT_GET_FONT(ed_ext);
-                        uint8_t fn = (uint8_t)((prev_fn + d) & 0x03u);
+                        uint8_t fn = (uint8_t)((prev_fn + d) & 0x07u);
                         EXT_SET_FONT(ed_ext, fn);
                         font_bold7x8_set_style(fn);
                         font5x7_set_style(fn);
@@ -3285,10 +3286,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                          (oq < 0) ? "-" : "+", ao / 4, (ao % 4) * 25);
                 draw_or_scroll(line, now_ms);
             } else if (screen == VIEW_EDIT_FONT) {
-                static const char *const FONT_NAMES[4] = {
-                    STR_FONT_CLASSIC, STR_FONT_IBM, STR_FONT_ARCADE, STR_FONT_SPECTRUM
+                static const char *const FONT_NAMES[8] = {
+                    STR_FONT_CLASSIC, STR_FONT_IBM, STR_FONT_ARCADE, STR_FONT_SPECTRUM,
+                    STR_FONT_CHUNKY_8X6, STR_FONT_LIGHT_8X6, STR_FONT_CHUNKY_8X, STR_FONT_LIGHT_8X
                 };
-                draw_or_scroll(FONT_NAMES[EXT_GET_FONT(ed_ext)], now_ms);
+                draw_or_scroll(FONT_NAMES[EXT_GET_FONT(ed_ext) & 0x07u], now_ms);
             } else if (screen == VIEW_EDIT_SCROLL) {
                 static const char *const SCR_SPD[3] = {
                     STR_SCROLL_NORM, STR_SCROLL_SLOW, STR_SCROLL_FAST

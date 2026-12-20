@@ -137,9 +137,9 @@ static const font_entry_t FONT_IBM_OVR[] = {
 // Scratch buffer for procedurally transformed styles (ARCADE / SPECTRUM)
 static uint8_t s_synth_cols[5];
 
-// Set the active 5x7 UI/scrolling font style (masked to 0..3).
+// Set the active 5x7 UI/scrolling font style (masked to 0..7).
 void font5x7_set_style(uint8_t style_id) {
-    s_font5x7_style = style_id & 0x03u;
+    s_font5x7_style = style_id & 0x07u;
 }
 
 // Return 5 column bytes for ASCII character ch in the active font style.
@@ -164,7 +164,7 @@ const uint8_t *font5x7_get_cols(char ch) {
         return base;
     }
 
-    if (s_font5x7_style == 2) { // ARCADE: chunky bold double-stroke transform
+    if (s_font5x7_style == 2 || s_font5x7_style == 4 || s_font5x7_style == 6) { // ARCADE / CHUNKY: bold double-stroke transform
         for (int c = 0; c < 5; c++) {
             uint8_t v = base[c];
             if (c > 0 && ch != ':' && ch != '.' && ch != ',' && ch != ';') {
