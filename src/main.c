@@ -284,7 +284,7 @@ static void poll_usb_cli(bool stable_usb, ds3231_state_t *rtc,
                 } else if (strcmp(line, "STAT") == 0) {
                     uint32_t irq = spin_lock_blocking(g_lock);
                     int16_t q2 = g_shared.snap.temp_c_q2;
-                    uint8_t smart = g_shared.snap.ext.smart_mode;
+                    uint8_t smart = (uint8_t)EXT_GET_SMART(g_shared.snap.ext);
                     bool sqw_lck = g_shared.snap.sqw_locked;
                     clock_settings_t cfg_snap = g_shared.snap.settings;
                     spin_unlock(g_lock, irq);
@@ -941,6 +941,12 @@ int main(void) {
                     }
                     break;
                 }
+                case CORE_CMD_REBOOT:
+                    stdio_flush();
+                    sleep_ms(40);
+                    watchdog_reboot(0, 0, 0);
+                    while (true) { tight_loop_contents(); }
+                    break;
                 default:
                     break;
             }

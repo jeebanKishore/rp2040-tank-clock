@@ -53,6 +53,12 @@ typedef struct {
 #define EXT_SET_FACE(e, f)     ((e).clock_face = (uint8_t)(((e).clock_face & 0xF8u) | ((f) & 0x07u)))
 #define EXT_GET_FX_EXT(e)      (((e).clock_face >> 3) & 0x1Fu)
 #define EXT_SET_FX_EXT(e, x)   ((e).clock_face = (uint8_t)(((e).clock_face & 0x07u) | (((x) & 0x1Fu) << 3)))
+#define EXT_GET_SMART(e)       ((e).smart_mode & 0x01u)
+#define EXT_SET_SMART(e, s)    ((e).smart_mode = (uint8_t)(((e).smart_mode & ~0x01u) | ((s) & 0x01u)))
+#define EXT_GET_SCROLL_SPEED(e)   (((e).smart_mode >> 1) & 0x03u)
+#define EXT_SET_SCROLL_SPEED(e,v) ((e).smart_mode = (uint8_t)(((e).smart_mode & ~0x06u) | (((v) & 0x03u) << 1)))
+#define EXT_GET_SCROLL_MODE(e)    (((e).smart_mode >> 3) & 0x01u)
+#define EXT_SET_SCROLL_MODE(e,m)  ((e).smart_mode = (uint8_t)(((e).smart_mode & ~0x08u) | (((m) & 0x01u) << 3)))
 
 typedef struct {
     uint16_t breakout_hi;
@@ -71,7 +77,8 @@ typedef enum {
     CORE_CMD_SAVE_SCORES,
     CORE_CMD_RESET,
     CORE_CMD_STOP_ALARM,
-    CORE_CMD_SNOOZE_ALARM
+    CORE_CMD_SNOOZE_ALARM,
+    CORE_CMD_REBOOT
 } core_cmd_type_t;
 
 // Bitmask for CORE_CMD_RESET (p1)

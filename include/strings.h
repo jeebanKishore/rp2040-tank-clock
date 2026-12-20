@@ -87,8 +87,17 @@
 #define STR_SET_ANIM_SPEED   "ANIM SPEED"
 #define STR_SET_DIGIT_FX     "DIGIT FX"
 #define STR_SET_FONT         "FONT"
+#define STR_SET_SCROLL       "SCROLL"
 #define STR_SET_RESET        "RESET"
+#define STR_SET_REBOOT       "REBOOT"
 #define STR_SET_HWTEST       "HARDWARE TEST"
+#define STR_REBOOT_ASK       "REBOOT? HOLD INPUT"
+#define STR_REBOOTING        "REBOOTING"
+#define STR_SCROLL_NORM      "SCR NORMAL"
+#define STR_SCROLL_SLOW      "SCR SLOW"
+#define STR_SCROLL_FAST      "SCR FAST"
+#define STR_SCROLL_PING      "PING-PONG"
+#define STR_SCROLL_LOOP      "MARQUEE"
 
 // Status / Feedback banners
 #define STR_SAVED            "SAVED"
