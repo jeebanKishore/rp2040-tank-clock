@@ -77,6 +77,7 @@ typedef enum {
     VIEW_EDIT_DIGIT_FX,
     VIEW_EDIT_FONT,
     VIEW_EDIT_SCROLL,
+    VIEW_EDIT_DST,
     VIEW_BUILD_INFO,
     VIEW_SUB_RESET,
     VIEW_CONFIRM_RESET,
@@ -1626,13 +1627,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SHOW_HIGHWAY,
         STR_SHOW_RANDOM
     };
-    static const char *const SUB_SETUP[16]  = {
+    static const char *const SUB_SETUP[17]  = {
         STR_SET_TIME, STR_SET_DATE, STR_SET_FORMAT,
         STR_SET_BRIGHTNESS, STR_SET_SOUND, STR_SET_DESK_LOCK,
         STR_SET_TEMP_CAL, STR_SET_SMART_MODE,
         STR_SET_ANIM_SPEED, STR_SET_DIGIT_FX, STR_SET_FONT,
-        STR_SET_SCROLL, STR_SET_RESET, STR_SET_REBOOT, STR_SET_HWTEST,
-        STR_SET_BUILD_INFO
+        STR_SET_SCROLL, STR_SET_DST, STR_SET_RESET, STR_SET_REBOOT,
+        STR_SET_HWTEST, STR_SET_BUILD_INFO
     };
     static const char *const SUB_RESET[5] = {
         STR_RST_SETTINGS, STR_RST_ALARMS, STR_RST_SCORES,
@@ -2281,12 +2282,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
                     } else if (btn == BTN_DOWN) {
                         menu_old_str = SUB_SETUP[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 1u) % 16u);
+                        sub_idx = (uint8_t)((sub_idx + 1u) % 17u);
                         menu_new_str = SUB_SETUP[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_UP) {
                         menu_old_str = SUB_SETUP[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 15u) % 16u);
+                        sub_idx = (uint8_t)((sub_idx + 16u) % 17u);
                         menu_new_str = SUB_SETUP[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_INPUT || input_long_fired) {
@@ -2316,21 +2317,22 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                             else if (sub_idx == 9) screen = VIEW_EDIT_DIGIT_FX;
                             else if (sub_idx == 10) screen = VIEW_EDIT_FONT;
                             else if (sub_idx == 11) screen = VIEW_EDIT_SCROLL;
-                            else if (sub_idx == 12) { rst_idx = 0; screen = VIEW_SUB_RESET; menu_old_str = SUB_SETUP[12]; menu_new_str = SUB_RESET[0]; menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS; }
-                            else if (sub_idx == 13) {
+                            else if (sub_idx == 12) screen = VIEW_EDIT_DST;
+                            else if (sub_idx == 13) { rst_idx = 0; screen = VIEW_SUB_RESET; menu_old_str = SUB_SETUP[13]; menu_new_str = SUB_RESET[0]; menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS; }
+                            else if (sub_idx == 14) {
                                 if (st.alarm_ringing == 0) {
                                     reboot_ret_screen = VIEW_SUB_SETUP;
                                     reboot_holding = false;
                                     screen = VIEW_CONFIRM_REBOOT;
                                 }
-                            } else if (sub_idx == 14) {
+                            } else if (sub_idx == 15) {
                                 run_selftest_with_yield(shared, lock);
                                 screen = VIEW_CLOCK;
                                 first_frame = true;
                             } else {
                                 edit_field = 0;
                                 screen = VIEW_BUILD_INFO;
-                                menu_old_str = SUB_SETUP[15];
+                                menu_old_str = SUB_SETUP[16];
                                 menu_new_str = "FW DATE";
                                 menu_slide_step = 1; menu_slide_dir = 1;
                                 menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
@@ -2392,6 +2394,34 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         screen = VIEW_CLOCK;
                     }
                 } break;
+
+                case VIEW_EDIT_DST: {
+                    static const char *const DST_NAMES[4] = {
+                        STR_DST_OFF, STR_DST_ON, STR_DST_US, STR_DST_EU
+                    };
+                    if (btn == BTN_MENU || btn == BTN_POWER) {
+                        send_audio_cue(shared, lock, AUDIO_CUE_BACK);
+                        cancel_hud_until_ms = now_ms + 500u;
+                        screen = VIEW_SUB_SETUP;
+                    } else if (btn == BTN_UP || btn == BTN_DOWN) {
+                        uint8_t prev_d = (uint8_t)EXT_GET_DST(ed_ext);
+                        uint8_t next_d = (uint8_t)((prev_d + ((btn == BTN_UP) ? 1u : 3u)) % 4u);
+                        EXT_SET_DST(ed_ext, next_d);
+                        menu_old_str = DST_NAMES[prev_d & 3u];
+                        menu_new_str = DST_NAMES[next_d];
+                        menu_slide_step = 1; menu_slide_dir = (btn == BTN_DOWN) ? 1 : -1;
+                        menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
+                    } else if (btn == BTN_INPUT) {
+                        ext_settings_t out = st.ext;
+                        EXT_SET_DST(out, EXT_GET_DST(ed_ext));
+                        st.ext.smart_mode = out.smart_mode;
+                        send_ext_cmd(shared, lock, &out);
+                        send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
+                        saved_hud_until_ms = now_ms + SAVED_HUD_MS;
+                        screen = VIEW_CLOCK;
+                    }
+                    break;
+                }
 
                 case VIEW_EDIT_SCROLL: {
                     static const char *const SCR_SPD[3] = {
@@ -3663,6 +3693,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     STR_FONT_CHUNKY_8X6, STR_FONT_LIGHT_8X6, STR_FONT_CHUNKY_8X, STR_FONT_LIGHT_8X
                 };
                 draw_or_scroll(FONT_NAMES[EXT_GET_FONT(ed_ext) & 0x07u], now_ms);
+            } else if (screen == VIEW_EDIT_DST) {
+                static const char *const DST_NAMES[4] = {
+                    STR_DST_OFF, STR_DST_ON, STR_DST_US, STR_DST_EU
+                };
+                draw_or_scroll(DST_NAMES[EXT_GET_DST(ed_ext) & 3u], now_ms);
             } else if (screen == VIEW_EDIT_SCROLL) {
                 static const char *const SCR_SPD[3] = {
                     STR_SCROLL_NORM, STR_SCROLL_SLOW, STR_SCROLL_FAST

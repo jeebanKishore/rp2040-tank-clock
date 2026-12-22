@@ -200,7 +200,7 @@ static void clamp_ext(ext_settings_t *e) {
     if (e->desk_lock > 1)   e->desk_lock = 0;
     // All 8 watch faces (0..7) and extended FX (0..17) are valid
     if (((e->clock_face >> 3) & 0x1Fu) > 17u) e->clock_face &= 0x07u;
-    e->smart_mode &= 0x0Fu;
+    e->smart_mode &= 0x3Fu; // bits 0:smart, 1..2:scroll_spd, 3:scroll_mode, 4..5:dst
     if (EXT_GET_SCROLL_SPEED(*e) > 2u) EXT_SET_SCROLL_SPEED(*e, 0u);
     if (EXT_GET_DIGIT_FX(*e) > 4u) EXT_SET_DIGIT_FX(*e, 4u);
 }

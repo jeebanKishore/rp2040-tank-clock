@@ -65,6 +65,13 @@ typedef struct {
 #define EXT_SET_SCROLL_SPEED(e,v) ((e).smart_mode = (uint8_t)(((e).smart_mode & ~0x06u) | (((v) & 0x03u) << 1)))
 #define EXT_GET_SCROLL_MODE(e)    (((e).smart_mode >> 3) & 0x01u)
 #define EXT_SET_SCROLL_MODE(e,m)  ((e).smart_mode = (uint8_t)(((e).smart_mode & ~0x08u) | (((m) & 0x01u) << 3)))
+// DST mode packed in bits 4..5 of smart_mode: 0=OFF, 1=MANUAL +1H, 2=US, 3=EU
+#define EXT_GET_DST(e)            (((e).smart_mode >> 4) & 0x03u)
+#define EXT_SET_DST(e,d)          ((e).smart_mode = (uint8_t)(((e).smart_mode & ~0x30u) | (((d) & 0x03u) << 4)))
+#define DST_MODE_OFF              0u
+#define DST_MODE_ON               1u
+#define DST_MODE_US               2u
+#define DST_MODE_EU               3u
 
 typedef struct {
     uint16_t breakout_hi;

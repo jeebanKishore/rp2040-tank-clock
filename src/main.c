@@ -442,6 +442,69 @@ static void poll_usb_cli(bool stable_usb, ds3231_state_t *rtc,
     }
 }
 
+// Return days in month m (1..12) for year 2000+y00.
+static uint8_t dst_days_in_month(uint8_t y00, uint8_t m) {
+    static const uint8_t DIM[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    if (m < 1u || m > 12u) return 30u;
+    if (m == 2u && ((uint16_t)(2000u + y00) % 4u) == 0u) return 29u;
+    return DIM[m - 1u];
+}
+
+// Return day-of-month (1..31) of the n-th Sunday (n=1..5; 0=last) in month m.
+static uint8_t dst_sunday_dom(uint8_t y00, uint8_t m, uint8_t n) {
+    uint8_t dim = dst_days_in_month(y00, m);
+    uint8_t dow1 = calc_dow_ds3231((uint16_t)(2000u + y00), m, 1u); // 1=Sun..7=Sat
+    uint8_t first_sun = (uint8_t)(1u + ((8u - dow1) % 7u));
+    if (n == 0u) {
+        uint8_t s = first_sun;
+        while ((uint8_t)(s + 7u) <= dim) s = (uint8_t)(s + 7u);
+        return s;
+    }
+    return (uint8_t)(first_sun + (n - 1u) * 7u);
+}
+
+// True when Daylight Saving Time (+1 h offset from standard RTC time) is active.
+static bool dst_is_active(uint8_t mode, uint8_t y00, uint8_t m, uint8_t d, uint8_t h) {
+    if (mode == DST_MODE_ON) return true;
+    if (mode == DST_MODE_US) {
+        // 2nd Sunday of March 02:00 -> 1st Sunday of November 01:00 std (02:00 DST)
+        uint8_t mar_s = dst_sunday_dom(y00, 3u, 2u);
+        uint8_t nov_s = dst_sunday_dom(y00, 11u, 1u);
+        if (m > 3u && m < 11u) return true;
+        if (m == 3u)  return (d > mar_s) || (d == mar_s && h >= 2u);
+        if (m == 11u) return (d < nov_s) || (d == nov_s && h < 1u);
+        return false;
+    }
+    if (mode == DST_MODE_EU) {
+        // Last Sunday of March 01:00 -> Last Sunday of October 01:00
+        uint8_t mar_s = dst_sunday_dom(y00, 3u, 0u);
+        uint8_t oct_s = dst_sunday_dom(y00, 10u, 0u);
+        if (m > 3u && m < 10u) return true;
+        if (m == 3u)  return (d > mar_s) || (d == mar_s && h >= 1u);
+        if (m == 10u) return (d < oct_s) || (d == oct_s && h < 1u);
+        return false;
+    }
+    return false;
+}
+
+// Apply +1 h DST offset cleanly with midnight/month/year/DOW rollover.
+static void apply_dst_local(uint8_t mode, uint8_t *y00, uint8_t *m, uint8_t *d,
+                            uint8_t *dow, uint8_t *h) {
+    if (!dst_is_active(mode, *y00, *m, *d, *h)) return;
+    if (++(*h) >= 24u) {
+        *h = 0u;
+        *dow = (uint8_t)((*dow % 7u) + 1u);
+        uint8_t dim = dst_days_in_month(*y00, *m);
+        if (++(*d) > dim) {
+            *d = 1u;
+            if (++(*m) > 12u) {
+                *m = 1u;
+                *y00 = (uint8_t)((*y00 + 1u) % 100u);
+            }
+        }
+    }
+}
+
 // Core 0 entry point: hardware init, Core 1 launch, and main supervisory loop.
 int main(void) {
     // 1. Safe output states first (GP7/GP8 LOW)
@@ -739,17 +802,25 @@ int main(void) {
                     g_shared.snap.snooze_rem_min = 0;
                 }
 
-                // Check Alarms & Snooze on minute boundary
+                // Check Alarms & Snooze on minute boundary (using local DST time)
+                uint8_t ly = rtc.year, lm = rtc.month, ld = rtc.date, ldow = rtc.day, lh = rtc.hour;
+                apply_dst_local((uint8_t)EXT_GET_DST(g_shared.snap.ext), &ly, &lm, &ld, &ldow, &lh);
+                g_shared.snap.hour  = lh;
+                g_shared.snap.day   = ldow;
+                g_shared.snap.date  = ld;
+                g_shared.snap.month = lm;
+                g_shared.snap.year  = ly;
+
                 if (rtc.min != last_trig_min) {
                     last_trig_min = rtc.min;
                     bool al1_hit = g_shared.snap.settings.al1_en &&
-                                   rtc.hour == g_shared.snap.settings.al1_hour &&
+                                   lh == g_shared.snap.settings.al1_hour &&
                                    rtc.min == g_shared.snap.settings.al1_min &&
-                                   alarm_day_matches(AL_GET_MODE(g_shared.snap.settings.al1_mode), rtc.day);
+                                   alarm_day_matches(AL_GET_MODE(g_shared.snap.settings.al1_mode), ldow);
                     bool al2_hit = g_shared.snap.settings.al2_en &&
-                                   rtc.hour == g_shared.snap.settings.al2_hour &&
+                                   lh == g_shared.snap.settings.al2_hour &&
                                    rtc.min == g_shared.snap.settings.al2_min &&
-                                   alarm_day_matches(AL_GET_MODE(g_shared.snap.settings.al2_mode), rtc.day);
+                                   alarm_day_matches(AL_GET_MODE(g_shared.snap.settings.al2_mode), ldow);
 
                     if (al1_hit && AL_GET_MODE(g_shared.snap.settings.al1_mode) == 3) {
                         g_shared.snap.settings.al1_en = 0;
