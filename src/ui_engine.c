@@ -81,11 +81,13 @@ typedef enum {
     VIEW_CONFIRM_REBOOT
 } ui_screen_t;
 
+#if !APP_AMPM_ICON
 // 4x4 crisp A / P glyphs for Module [0] when rows 4..7 are used by alarm badge
 static const uint8_t AMPM_4X4[2][4] = {
     {0x06, 0x09, 0x0F, 0x09}, // A: .##. / #..# / #### / #..#
     {0x0E, 0x0A, 0x0E, 0x08}, // P: ###. / #.#. / ###. / #...
 };
+#endif
 
 // Compact 3x3 4-phase AC wave (USB) and battery (bat) icons (rows 0..2, cols 0..2)
 static const uint8_t AC_WAVE_3X3[4][3] = {
@@ -850,6 +852,48 @@ static void render_clock_screen(const ui_snapshot_t *st,
     bool any_alarm = is_alarm_active(st, 1u) || is_alarm_active(st, 2u) || is_alarm_active(st, 3u);
     bool show_tmr_bar = tmr_run && tmr_set_sec > 0;
     if (!st->settings.fmt_24h) {
+#if APP_AMPM_ICON
+        bool is_pm = (st->hour >= 12);
+        bool anim_ok = st->usb_present && !(st->ext.smart_mode && is_night_window(st->hour, st->min));
+        int ry = any_alarm ? 0 : 1;
+        if (!is_pm) {
+            /* Sun (AM): solid center dot + 4 rays alternating '+' and 'x' */
+            bool diag = anim_ok && (((now_ms / 800u) & 1u) != 0);
+            set_px(fb[0], 6, ry + 1);
+            if (!diag) {
+                set_px(fb[0], 6, ry);     set_px(fb[0], 6, ry + 2);
+                set_px(fb[0], 5, ry + 1); set_px(fb[0], 7, ry + 1);
+            } else {
+                set_px(fb[0], 5, ry);     set_px(fb[0], 7, ry);
+                set_px(fb[0], 5, ry + 2); set_px(fb[0], 7, ry + 2);
+            }
+        } else {
+            /* Moon (PM): 3x3 C-crescent + 1 softly twinkling star */
+            set_px(fb[0], 6, ry);     set_px(fb[0], 7, ry);
+            set_px(fb[0], 5, ry + 1);
+            set_px(fb[0], 6, ry + 2); set_px(fb[0], 7, ry + 2);
+            bool star_on = !anim_ok || (((now_ms / 1000u) & 1u) == 0);
+            if (star_on) set_px(fb[0], 7, ry + 1);
+        }
+        if (!any_alarm) {
+            if (show_tmr_bar) {
+                uint32_t total_ms = tmr_set_sec * 1000u;
+                int lit = (int)((tmr_rem_ms * 8u + total_ms - 1u) / total_ms);
+                if (lit > 8) lit = 8;
+                for (int c = 0; c < lit; c++) set_px(fb[0], c, 6);
+            }
+        } else {
+            // If timer is also running, alternate rows 4..7 every 2s so nothing clips
+            if (show_tmr_bar && (((now_ms / 2000u) & 1u) != 0) && st->alarm_ringing == 0) {
+                uint32_t total_ms = tmr_set_sec * 1000u;
+                int lit = (int)((tmr_rem_ms * 8u + total_ms - 1u) / total_ms);
+                if (lit > 8) lit = 8;
+                for (int c = 0; c < lit; c++) set_px(fb[0], c, 6);
+            } else {
+                draw_bell_alarm_badge_4h(fb, 0, 4, st, now_ms, blink_on);
+            }
+        }
+#else
         if (!any_alarm) {
             // Reclaim bottom half: larger 4x5 A/P glyph + optional timer bar on row 6
             const uint8_t *ap = font_bold7x8_ampm((st->hour >= 12) ? 'P' : 'A');
@@ -882,6 +926,7 @@ static void render_clock_screen(const ui_snapshot_t *st,
                 draw_bell_alarm_badge_4h(fb, 0, 4, st, now_ms, blink_on);
             }
         }
+#endif
     } else {
         // 24H mode: full 4x5 bell + 3x5 digit on rows 3..7; timer bar on row 2 when active
         if (show_tmr_bar) {
@@ -1526,7 +1571,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SHOW_MAZE, STR_SHOW_SORT,
         STR_SHOW_HEART, STR_SHOW_ECG,
         STR_SHOW_AI_SNAKE, STR_SHOW_AI_JUMP, STR_SHOW_AI_PONG,
-        STR_SHOW_AI_SPACE, STR_SHOW_AI_DINO, STR_SHOW_AQUARIUM
+        STR_SHOW_AI_SPACE, STR_SHOW_AI_DINO, STR_SHOW_AQUARIUM,
+        STR_SHOW_MOON
     };
     static const char *const SUB_SETUP[16]  = {
         STR_SET_TIME, STR_SET_DATE, STR_SET_FORMAT,

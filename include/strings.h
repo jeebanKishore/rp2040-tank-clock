@@ -74,6 +74,7 @@
 #define STR_SHOW_AI_SPACE    "AI SPACE"
 #define STR_SHOW_AI_DINO     "AI DINO"
 #define STR_SHOW_AQUARIUM    "AQUARIUM"
+#define STR_SHOW_MOON        "LUNAR CYCLE"
 
 // Settings submenu
 #define STR_SET_TIME         "SET TIME"

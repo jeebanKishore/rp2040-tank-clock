@@ -41,6 +41,7 @@ add_executable(tank_clock
     src/anim_engine.c
     src/odo_engine.c
     src/fx_engine.c
+    src/moon_phase.c
     src/hw_selftest.c
 )
 

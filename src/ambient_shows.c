@@ -7,6 +7,7 @@
 // ============================================================================
 
 #include "ambient_shows.h"
+#include "moon_phase.h"
 #include "anim_engine.h"
 #include "config.h"
 #include "max7219.h"
@@ -382,6 +383,11 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
     default:
         break;
     }
+}
+
+static void fb_set_cb(int x, int y, void *ctx) {
+    uint8_t (*buf)[8] = (uint8_t (*)[8])ctx;
+    fb_set(buf, x, y);
 }
 
 // Advance and render one frame of ambient show id at timestamp now_ms.
@@ -1477,6 +1483,25 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
                     fb_set(fb, fx - 1 * dir, fy);
                 }
             }
+        }
+    } break;
+    case SHOW_MOON: {
+        s_next_ms = now_ms + 75u;
+        max7219_set_intensity(4);
+        /* Gentle twinkling stars in left (0..13) and right (26..39) wings */
+        static const uint8_t SX[10] = {1, 4, 7, 10, 12, 27, 30, 33, 36, 38};
+        static const uint8_t SY[10] = {1, 5, 2, 6, 3, 2, 6, 1, 4, 6};
+        for (int i = 0; i < 10; i++) {
+            uint8_t ph = (uint8_t)((s_tick + (uint16_t)i * 7u) & 31u);
+            if (ph < 22u) fb_set(fb, SX[i], SY[i]);
+        }
+        /* Full lunar cycle timelapse (256 phases -> ~19.2 s per full synodic cycle) */
+        uint8_t phase = (uint8_t)(s_tick & 0xFFu);
+        moon_draw_disc(phase, 16, (moon_put_fn)fb_set_cb, fb);
+        /* Subtle rim cue at New Moon so the disc position stays readable */
+        if (phase < 10u || phase > 246u) {
+            fb_set(fb, 18, 0); fb_set(fb, 21, 0);
+            fb_set(fb, 18, 7); fb_set(fb, 21, 7);
         }
     } break;
     default: {
