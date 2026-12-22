@@ -20,6 +20,7 @@
 #include "max7219.h"
 #include "mini_games.h"
 #include "fx_engine.h"
+#include "moon_phase.h"
 #include "odo_engine.h"
 #include "settings_store.h"
 #include "pico/stdlib.h"
@@ -436,6 +437,13 @@ static void draw_bell_alarm_badge_4h(uint8_t fb[MAX7219_NUM_MODULES][8], int x0,
 
     if (is_alarm_vis(st, aid, now_ms, blink_on)) {
         draw_mini_digit_3x4(fb, x0 + 5, y0, aid);
+    }
+}
+
+static void moon_put_fb(int x, int y, void *ctx) {
+    uint8_t (*fb)[8] = (uint8_t (*)[8])ctx;
+    if (x >= 0 && x < MAX7219_NUM_MODULES * 8 && y >= 0 && y < 8) {
+        set_px(fb[x / 8], x % 8, y);
     }
 }
 
@@ -2046,16 +2054,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     break;
 
                 case VIEW_INFO: {
-                    static const char *const INFO_LABELS[4] = { "DATE", "TEMP", "ALARMS", "POWER" };
+                    static const char *const INFO_LABELS[5] = { "DATE", "TEMP", "ALARMS", "POWER", "MOON" };
                     if (btn == BTN_DOWN) {
                         menu_old_str = INFO_LABELS[info_page];
-                        info_page = (uint8_t)((info_page + 1u) % 4u);
+                        info_page = (uint8_t)((info_page + 1u) % 5u);
                         info_enter_ms = now_ms;
                         menu_new_str = INFO_LABELS[info_page];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
                     } else if (btn == BTN_UP) {
                         menu_old_str = INFO_LABELS[info_page];
-                        info_page = (uint8_t)((info_page + 3u) % 4u);
+                        info_page = (uint8_t)((info_page + 4u) % 5u);
                         info_enter_ms = now_ms;
                         menu_new_str = INFO_LABELS[info_page];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
@@ -3224,7 +3232,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         snprintf(line, sizeof(line), "ALARMS OFF");
                     }
                     draw_or_scroll(line, now_ms);
-                } else {
+                } else if (pg == 3) {
                     if (st.last_outage_min > 0 || st.cum_bat_min > 0) {
                         snprintf(line, sizeof(line), "CUT %02uM  BAT %02uH%02uM",
                                  st.last_outage_min, st.cum_bat_min / 60u, st.cum_bat_min % 60u);
@@ -3232,15 +3240,42 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     } else {
                         draw_or_scroll(st.usb_present ? STR_USB_POWER : STR_BATTERY, now_ms);
                     }
+                } else {
+                    uint8_t pq = moon_phase_q8(st.year, st.month, st.date, st.hour, st.min, st.sec);
+                    uint8_t pct = moon_illum_pct(pq);
+                    uint8_t age_d = (uint8_t)(((uint32_t)pq * 30u + 128u) >> 8);
+                    snprintf(line, sizeof(line), "%s %u%% D%u/29", moon_phase_name(pq), (unsigned)pct, (unsigned)age_d);
+                    if ((uint32_t)(now_ms - info_enter_ms) < 2500u) {
+                        uint8_t mfb[MAX7219_NUM_MODULES][8] = {0};
+                        moon_draw_disc(pq, 1, moon_put_fb, mfb);
+                        char pbuf[8];
+                        snprintf(pbuf, sizeof(pbuf), "%u%%", (unsigned)pct);
+                        int pw = font5x7_measure_text(pbuf);
+                        int px = 11 + ((29 > pw) ? (29 - pw) / 2 : 0);
+                        for (int i = 0; pbuf[i] != '\0' && px < 40; i++) {
+                            const uint8_t *cols = NULL;
+                            uint8_t gw = font5x7_get_glyph(pbuf[i], &cols);
+                            for (int c = 0; c < (int)gw && px < 40; c++, px++) {
+                                for (int r = 0; r < 7; r++) {
+                                    if (cols[c] & (1u << r)) set_px(mfb[px / 8], px % 8, r);
+                                }
+                            }
+                            px++;
+                        }
+                        max7219_flush(mfb);
+                    } else {
+                        draw_or_scroll(line, now_ms);
+                    }
                 }
                 // Auto-cycle & return to clock only when opened from clock quick-peek (not MENU -> INFO)
                 if (info_ret_screen == VIEW_CLOCK) {
                     int w = font5x7_measure_text(line);
                     uint32_t info_dur = (w <= 40) ? 4000u :
                                         (APP_SCROLL_LEAD_MS + APP_SCROLL_TAIL_MS + 2u * (uint32_t)(w - 40) * APP_SCROLL_PX_MS);
+                    if (info_page == 4u) info_dur += 2500u;
                     if ((uint32_t)(now_ms - info_enter_ms) >= info_dur) {
-                        uint8_t next_pg = (uint8_t)((info_page + 1u) % 4u);
-                        if (info_page == 3u && next_pg == 0u) {
+                        uint8_t next_pg = (uint8_t)((info_page + 1u) % 5u);
+                        if (info_page == 4u && next_pg == 0u) {
                             screen = VIEW_CLOCK;
                         }
                         info_page = next_pg;

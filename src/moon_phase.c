@@ -1,24 +1,26 @@
 #include "moon_phase.h"
 #include <stdbool.h>
 
-/* Known New Moon: 2000-01-06 18:14:00 UTC = 5*86400 + 18*3600 + 14*60 = 497640 s
-   after 2000-01-01 00:00:00. Mean synodic month = 29.530588853 days = 2551443 s. */
-#define MOON_EPOCH_OFF_S  497640LL
-#define MOON_SYNODIC_S    2551443LL
+/* Meeus-based integer lunar phase calculator (zero float/double, zero <math.h>).
+   Mean elongation D, Sun mean anomaly M, Moon mean anomaly Mp are tracked in
+   units of 1/256 turn (0..255 == 0..360 deg), scaled in Q16 to avoid drift. */
+static const uint16_t C90[17] = {
+    256, 255, 251, 245, 237, 226, 213, 198,
+    181, 162, 142, 121,  98,  74,  50,  25, 0
+};
 
-static int16_t moon_cos_q8(uint8_t phase_q8) {
-    /* Map 0..255 to cos(2*pi*phase/256)*256: 0->+256, 64->0, 128->-256, 192->0. */
-    static const uint16_t C90[17] = {
-        256, 255, 251, 245, 237, 226, 213, 198,
-        181, 162, 142, 121,  98,  74,  50,  25, 0
-    };
-    uint8_t q = phase_q8 & 63u;
-    uint8_t quad = (phase_q8 >> 6) & 3u;
+static int16_t moon_cos_q8(uint8_t angle_q8) {
+    uint8_t q = angle_q8 & 63u;
+    uint8_t quad = (angle_q8 >> 6) & 3u;
     uint8_t idx = (quad == 0 || quad == 2) ? q : (uint8_t)(64u - q);
     uint8_t seg = idx >> 2;
     uint8_t frac = idx & 3u;
     int32_t v = (int32_t)C90[seg] + (((int32_t)C90[seg + 1] - (int32_t)C90[seg]) * (int32_t)frac) / 4;
     return (quad == 1 || quad == 2) ? (int16_t)(-v) : (int16_t)v;
+}
+
+static int16_t moon_sin_q8(uint8_t angle_q8) {
+    return moon_cos_q8((uint8_t)(angle_q8 - 64u));
 }
 
 static bool is_leap_y(uint16_t y) {
@@ -38,15 +40,44 @@ static uint32_t days_from_2000(uint8_t year, uint8_t month, uint8_t date) {
     return days;
 }
 
+/* Converts days since J2000.0 (2000-01-01 12:00 UTC) into Q8 angle (0..255). */
+static uint8_t angle_q8(int64_t d_s, int64_t base_deg_x1000, int64_t rate_deg_per_day_x1e6) {
+    /* total_deg_x1e6 = base*1000 + d_s * rate / 86400 */
+    int64_t deg_x1e6 = base_deg_x1000 * 1000LL + (d_s * rate_deg_per_day_x1e6) / 86400LL;
+    int64_t mod = deg_x1e6 % 360000000LL;
+    if (mod < 0) mod += 360000000LL;
+    return (uint8_t)((mod * 256LL) / 360000000LL);
+}
+
 uint8_t moon_phase_q8(uint8_t year, uint8_t month, uint8_t date,
                       uint8_t hour, uint8_t min, uint8_t sec) {
-    int64_t total_s = (int64_t)days_from_2000(year, month, date) * 86400LL
-                    + (int64_t)hour * 3600LL
-                    + (int64_t)min * 60LL
-                    + (int64_t)sec;
-    int64_t age = (total_s - MOON_EPOCH_OFF_S) % MOON_SYNODIC_S;
-    if (age < 0) age += MOON_SYNODIC_S;
-    return (uint8_t)((age * 256LL) / MOON_SYNODIC_S);
+    /* Seconds since J2000.0 (2000-01-01 12:00:00 UTC) */
+    int64_t d_s = (int64_t)days_from_2000(year, month, date) * 86400LL
+                + (int64_t)hour * 3600LL
+                + (int64_t)min * 60LL
+                + (int64_t)sec
+                - 43200LL;
+
+    /* Mean angles (degrees x 1000) and rates (deg/day x 1e6) from Meeus:
+       D  = 297.8501921 + 12.1907491144 * d
+       M  = 357.5291092 +  0.9856002818 * d
+       Mp = 134.9633964 + 13.0649929502 * d */
+    uint8_t D  = angle_q8(d_s, 297850LL, 12190749LL);
+    uint8_t M  = angle_q8(d_s, 357529LL,   985600LL);
+    uint8_t Mp = angle_q8(d_s, 134963LL, 13064993LL);
+
+    /* Primary equation-of-center, evection & variation terms in Q8 turn units.
+       1 deg = 256/360 = 0.7111 Q8 units -> coeff_mdeg * 256 / 360000. */
+    int32_t corr_mdeg =
+          6289 * (int32_t)moon_sin_q8(Mp) / 256
+        - 2100 * (int32_t)moon_sin_q8(M)  / 256
+        - 1274 * (int32_t)moon_sin_q8((uint8_t)(2u * D - Mp)) / 256
+        -  658 * (int32_t)moon_sin_q8((uint8_t)(2u * D)) / 256
+        -  214 * (int32_t)moon_sin_q8((uint8_t)(2u * Mp)) / 256
+        -  110 * (int32_t)moon_sin_q8(D) / 256;
+
+    int32_t elong_q8 = (int32_t)D + (corr_mdeg * 256) / 360000;
+    return (uint8_t)(elong_q8 & 0xFF);
 }
 
 uint8_t moon_illum_pct(uint8_t phase_q8) {
@@ -68,7 +99,7 @@ const char *moon_phase_name(uint8_t phase_q8) {
 
 void moon_draw_disc(uint8_t phase_q8, int x0, moon_put_fn put, void *ctx) {
     if (!put) return;
-    /* Half-width of an 8x8 disc centered at (3.5, 3.5) in doubled units (radius ~ 7.2) */
+    /* Half-width of an 8x8 disc centered at (3.5, 3.5) in doubled units */
     static const int8_t HALF_DX[8] = {4, 6, 7, 7, 7, 7, 6, 4};
     int16_t c = moon_cos_q8(phase_q8); /* +256 new, 0 quarter, -256 full */
     bool waxing = (phase_q8 < 128u);
@@ -76,7 +107,7 @@ void moon_draw_disc(uint8_t phase_q8, int x0, moon_put_fn put, void *ctx) {
     for (int y = 0; y < 8; y++) {
         int dy = 2 * y - 7;
         int hw = HALF_DX[y];
-        int x_term = (hw * (int)c) / 256; /* terminator position in doubled dx units */
+        int x_term = (hw * (int)c) / 256;
         for (int x = 0; x < 8; x++) {
             int dx = 2 * x - 7;
             if (dx * dx + dy * dy > 56) continue;
