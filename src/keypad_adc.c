@@ -32,13 +32,15 @@ uint16_t keypad_adc_read_raw(uint8_t adc_ch) {
     return (uint16_t)(sum / ADC_AVG_SAMPLES); // Return averaged raw ADC count
 }
 
-// Read RP2040 internal silicon temperature sensor (ADC4) in 0.25 C units (q2).
+// Read RP2040 internal silicon temperature sensor (ADC4) in 0.25 C units (Q2).
+// Integer-only Q16 math: T_q2 = 1748.90645 - 1.87254866 * raw
 int16_t keypad_adc_read_mcu_temp_q2(void) {
-    uint16_t raw = keypad_adc_read_raw(4u);
-    float v = (float)raw * (3.3f / 4096.0f);
-    float temp_c = 27.0f - (v - 0.706f) / 0.001721f;
-    float scaled = temp_c * 4.0f;
-    return (int16_t)((scaled >= 0.0f) ? (scaled + 0.5f) : (scaled - 0.5f));
+    int32_t raw = (int32_t)keypad_adc_read_raw(4u);
+    int32_t val_q16 = 114616333 - (raw * 122719);
+    if (val_q16 >= 0) {
+        return (int16_t)((val_q16 + 32768) >> 16);
+    }
+    return (int16_t)(-(((-val_q16) + 32768) >> 16));
 }
 
 // Decode ADC0 (GP26) voltage band into a logical KEY1 ID with hysteresis:
