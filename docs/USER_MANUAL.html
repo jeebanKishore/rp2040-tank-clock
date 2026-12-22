@@ -328,7 +328,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
     <button class="sc-btn" data-sc="snake">Play SNAKE</button>
     <button class="sc-btn" data-sc="stats">PC Stats</button>
     <button class="sc-btn" data-sc="timer">Timer</button>
-    <button class="sc-btn" data-sc="settings">Settings (16)</button>
+    <button class="sc-btn" data-sc="settings">Settings (17)</button>
     <button class="sc-btn" data-sc="usbcut">Toggle Power Cut</button>
   </div>
 
@@ -354,7 +354,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
       <span class="badge dark" style="margin-left:5px;">40×8 Red LED · Dual-Core RP2040 · UPS Backed</span>
       <h1>Desktop Tank Clock</h1>
       <p style="font-size:10.5pt;color:var(--muted);max-width:95%;">
-        Complete operating guide for every owner—from one-page quick start basics, to daily alarms with <strong>6 selectable tunes</strong>, games, <strong>66 ambient shows</strong> (+ <code>RANDOM</code> &amp; opt-in <code>SFX</code>), the <strong>SKY Sun/Moon Tracker</strong>, integer <strong>Meeus Lunar Phase Engine</strong>, PC telemetry, and all <strong>16 settings</strong>.
+        Complete operating guide for every owner—from one-page quick start basics, to daily alarms with <strong>6 selectable tunes</strong>, games, <strong>66 ambient shows</strong> (+ <code>RANDOM</code> &amp; opt-in <code>SFX</code>), the <strong>SKY Sun/Moon Tracker</strong>, integer <strong>Meeus Lunar Phase Engine</strong>, PC telemetry, and all <strong>17 settings</strong>.
       </p>
     </div>
 
@@ -836,7 +836,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
           <li>All 8 Watch Faces &amp; 5 <code>INFO</code> Pages (incl. <code>MOON</code>)</li>
           <li><code>VIEW_SKY</code> bust, parabolic arc, dusk stars &amp; module brightness</li>
           <li>Alarms 1/2/3, Chime, Timer, Quick Timer, Stopwatch</li>
-          <li>6 Games, <strong>66 Ambient Shows</strong> (+ <code>RANDOM</code>/<code>SFX</code>), PC Stats &amp; <strong>16 Settings</strong></li>
+          <li>6 Games, <strong>66 Ambient Shows</strong> (+ <code>RANDOM</code>/<code>SFX</code>), PC Stats &amp; <strong>17 Settings</strong></li>
         </ul>
       </div>
     </div>
@@ -927,7 +927,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
         <tr><td>6</td><td><strong>PC STATS</strong></td><td>6-page live host telemetry dashboard (<code>4-QUAD</code>, <code>CPU</code>, <code>GPU</code>, <code>RAM</code>, <code>DISK</code>, <code>NET</code>)</td></tr>
         <tr><td>7</td><td><strong>INFO</strong></td><td>5 pages: <code>DATE</code>, <code>TEMP</code> (w/ H/L &amp; MCU), <code>ALARMS</code>, <code>POWER</code>, <code>MOON</code></td></tr>
         <tr><td>8</td><td><strong>SKY</strong></td><td>Compact bust Sun/Moon parabolic arc tracker, dusk stars &amp; per-module brightness</td></tr>
-        <tr><td>9</td><td><strong>SETTINGS</strong></td><td><strong>16</strong> configuration, customization, reset, reboot &amp; diagnostic tools</td></tr>
+        <tr><td>9</td><td><strong>SETTINGS</strong></td><td><strong>17</strong> configuration, customization, DST, reset, reboot &amp; diagnostic tools</td></tr>
       </tbody>
     </table>
   </section>
@@ -973,7 +973,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
           <li><strong>Dusk-to-Dawn Starfield:</strong> Progressive twinkling stars appear from <strong>18:00</strong> (2–4 stars), thicken through <strong>19:00</strong> (5–9), peak at <strong>20:00–03:59</strong> (10 stars), and fade at <strong>04:00–05:59</strong>.</li>
           <li><strong>Meeus Lunar Math:</strong> Pure-integer Q8 orbital calculation (6 terms: <code>Mp</code>, <code>M</code>, <code>2D−Mp</code>, <code>2D</code>, <code>2Mp</code>, <code>D</code>; zero float/double).</li>
           <li><strong>Synced Everywhere:</strong> Drives the Clock PM 3×3 Moon icon, <code>VIEW_SKY</code> night Moon, <code>INFO → MOON</code> 8×8 disc, and <code>SHOW_MOON</code> (<code>LUNAR CYCLE</code>).</li>
-          <li><em>Note:</em> DS3231 stores local time, so the phase matches UTC-based Meeus ephemeris within your local timezone offset.</li>
+          <li><em>Note:</em> Uses fixed <code>MOON_TZ_OFFSET_MIN = 330</code> (IST, UTC+05:30) in <code>src/moon_phase.c</code> to convert local DS3231 time to UTC before Meeus calculation.</li>
         </ul>
       </div>
     </div>
@@ -1008,7 +1008,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
       </tbody>
     </table>
 
-    <h2>6. All 16 Settings (<code>MENU → SETTINGS</code>)</h2>
+    <h2>6. All 17 Settings (<code>MENU → SETTINGS</code>)</h2>
     <table>
       <thead><tr><th>#</th><th>Setting</th><th>Options / Behavior</th></tr></thead>
       <tbody>
@@ -1024,10 +1024,11 @@ tr { break-inside: avoid; page-break-inside: avoid; }
         <tr><td>10</td><td><code>DIGIT FX</code></td><td><code>ROLL</code>, <code>DROP</code>, <code>RAIN</code>, <code>WIPE</code>, <code>ODOMETER</code> (carry ripple)</td></tr>
         <tr><td>11</td><td><code>FONT</code></td><td>8 fonts: <code>CLASSIC</code>, <code>IBM BIOS</code>, <code>ARCADE</code>, <code>SPECTRUM</code>, <code>CHUNKY 8X6</code>, <code>LIGHT 8X6</code>, <code>CHUNKY 8X</code>, <code>LIGHT 8X</code></td></tr>
         <tr><td>12</td><td><code>SCROLL</code></td><td>Speed (<code>SCR NORMAL</code>, <code>SCR SLOW</code>, <code>SCR FAST</code>) &amp; mode (<code>PING-PONG</code> / <code>MARQUEE</code>)</td></tr>
-        <tr><td>13</td><td><code>RESET</code></td><td>5 scoped resets: <code>RESET SETTINGS</code>, <code>RESET ALARMS</code>, <code>RESET SCORES</code>, <code>RESET TELEMETRY</code>, <code>FACTORY RESET</code> (confirm: hold <span class="k">INPUT</span> 2 s)</td></tr>
-        <tr><td>14</td><td><code>REBOOT</code></td><td>Clean software reboot (confirm: hold <span class="k">INPUT</span> 2 s)</td></tr>
-        <tr><td>15</td><td><code>HARDWARE TEST</code></td><td>Factory self-test of RTC, EEPROM, MAX7219 chain, keypad ADC, buzzer, and USB detect</td></tr>
-        <tr><td>16</td><td><code>BUILD INFO</code></td><td>Firmware version, build date, and compile configuration readout</td></tr>
+        <tr><td>13</td><td><code>DST</code></td><td>Daylight Saving Time: <code>DST OFF</code> (default), <code>DST +1H</code> (manual), <code>DST US</code>, or <code>DST EU</code> (DS3231 stays on standard time)</td></tr>
+        <tr><td>14</td><td><code>RESET</code></td><td>5 scoped resets: <code>RESET SETTINGS</code>, <code>RESET ALARMS</code>, <code>RESET SCORES</code>, <code>RESET TELEMETRY</code>, <code>FACTORY RESET</code> (confirm: hold <span class="k">INPUT</span> 2 s)</td></tr>
+        <tr><td>15</td><td><code>REBOOT</code></td><td>Clean software reboot (confirm: hold <span class="k">INPUT</span> 2 s)</td></tr>
+        <tr><td>16</td><td><code>HARDWARE TEST</code></td><td>Factory self-test of RTC, EEPROM, MAX7219 chain, keypad ADC, buzzer, and USB detect</td></tr>
+        <tr><td>17</td><td><code>BUILD INFO</code></td><td>Firmware version, build date, and compile configuration readout</td></tr>
       </tbody>
     </table>
   </section>
@@ -1061,9 +1062,19 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
         <tr><td><span class="scr">LOCKED</span> on key press</td><td>Desk Lock is enabled</td><td>Hold <span class="k">MENU</span> for 2 seconds until <span class="scr">UNLOCKED</span> appears.</td></tr>
         <tr><td><span class="scr">NO RTC</span> warning</td><td>DS3231 I²C bus unresponsive</td><td>Run <code>SETTINGS → HARDWARE TEST</code> and check coin cell/wiring.</td></tr>
         <tr><td><span class="scr">KEY ERR</span></td><td>Stuck button or ADC drift</td><td>Release all top keys; inspect for debris under keypad caps.</td></tr>
-        <tr><td>Moon phase off by ~1 day</td><td>DS3231 holds local time, Meeus expects UTC</td><td>Normal within ±TZ offset; phase tracks smoothly every day.</td></tr>
       </tbody>
     </table>
+
+    <h2>9. Battery &amp; Service (18650 Backup Cell)</h2>
+    <div class="card soft">
+      <div class="card-t">UPS Backup Cell — Periodic Service Item</div>
+      <ul>
+        <li><strong>Cell type:</strong> One genuine <strong>18650 Li-ion cell</strong> (3.7 V nominal) powering the IP5306 UPS backup stage. Use only reputable, undamaged cells — never salvaged or dented cells.</li>
+        <li><strong>Expected backup time:</strong> Depends on cell capacity (mAh) and battery age. During outages, the clock sleeps at 1/32 brightness and wakes only for brief peeks (exact runtime varies by cell and should be checked on your unit).</li>
+        <li><strong>How to replace:</strong> Unplug the rear USB-C cable first. Remove the rear enclosure screws, carefully slide out the worn 18650 cell, insert the replacement observing <strong><code>+</code> / <code>−</code> polarity</strong>, reassemble, and reconnect USB-C to recharge.</li>
+        <li><strong>Signs it is wearing out:</strong> Display cuts out immediately or within a few minutes of unplugging USB-C, unusually short battery uptime in <code>INFO → POWER</code>, or any swelling, leakage, or warmth while charging.</li>
+      </ul>
+    </div>
 
     <div class="card green" style="margin-top:8px;">
       <div class="card-t">Care &amp; Maintenance</div>
@@ -1317,7 +1328,7 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
   ];
   const SETTINGS_LIST = [
     'SET TIME','SET DATE','FORMAT','BRIGHTNESS','SOUND','DESK LOCK','TEMP CAL','SMART CLOCK',
-    'ANIM SPEED','DIGIT FX','FONT','SCROLL','RESET','REBOOT','HARDWARE TEST','BUILD INFO'
+    'ANIM SPEED','DIGIT FX','FONT','SCROLL','DST','RESET','REBOOT','HARDWARE TEST','BUILD INFO'
   ];
   const INFO_LABELS = ['DATE','TEMP','ALARMS','POWER','MOON'];
   const SYS_LABELS = ['4-QUAD','CPU','GPU','RAM','DISK','NET'];
@@ -1326,7 +1337,7 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
   const FONT_NAMES = ['CLASSIC','IBM BIOS','ARCADE','SPECTRUM','CHUNKY 8X6','LIGHT 8X6','CHUNKY 8X','LIGHT 8X'];
   const SPD_NAMES = ['SMOOTH','ZEN','CLASSIC','TURBO'];
 
-  // Populate clickable 44-show grid in the manual body
+  // Populate clickable 66-show grid in the manual body
   const showGrid = document.getElementById('showGrid');
   SHOWS_LIST.forEach(([name, desc], idx) => {
     const d = document.createElement('div');
@@ -1440,7 +1451,7 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
       SYS_STATS: 'PC STATS: ↓/↑ Switch Page (4-QUAD/CPU/GPU/RAM/DISK/NET) · MENU Back',
       TIMER: 'TIMER: ↑/↓ ±1m · INPUT Start/Pause · MENU Back',
       STOPWATCH: 'STOPWATCH: INPUT Start/Pause · DOWN Reset · MENU Back',
-      SUB_SETUP: 'SETTINGS (16): ↓/↑ Browse · INPUT Toggle/Preview · MENU Back'
+      SUB_SETUP: 'SETTINGS (17): ↓/↑ Browse · INPUT Toggle/Preview · MENU Back'
     };
     document.getElementById('simHint').textContent = hints[state.screen] || 'Use MENU to go back';
   }
@@ -1592,19 +1603,32 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
     } else if (b === 'POWER') {
       if (state.alarmRinging) { state.alarmRinging = 0; showHud('ALARM OFF', 1800); }
       else if (state.snoozeMin > 0) { state.snoozeMin = 0; showHud('SNOOZE OFF', 1600); }
-      else showHud('REBOOTING', 1500);
+      else showHud('REBOOT? HOLD INP', 2200);
     }
     updatePills();
   }
 
-  // Wire physical buttons with tap vs hold progress bar
+  // Wire physical buttons & keyboard with tap vs hold progress bar (pointerleave cancels cleanly)
+  const btnCtrl = {};
   document.querySelectorAll('.hw-btn').forEach(btn => {
     const b = btn.dataset.btn;
     const bar = btn.querySelector('.hold-bar');
     let timer = null, raf = null, startT = 0, fired = false;
-    const holdDur = (b === 'POWER') ? 3000 : (b === 'MENU' ? 2000 : 800);
+    const getHoldDur = () => {
+      if (b === 'POWER') return (state.alarmRinging || state.snoozeMin > 0) ? 3000 : 8000;
+      if (b === 'MENU') return 2000;
+      return 800;
+    };
+    const clearVisual = () => {
+      btn.classList.remove('pressed');
+      if (raf) { cancelAnimationFrame(raf); raf = null; }
+      bar.style.width = '0%';
+      state.holdPct = 0;
+    };
     const down = (e) => {
-      e.preventDefault();
+      if (e) e.preventDefault();
+      if (timer) return;
+      const holdDur = getHoldDur();
       btn.classList.add('pressed');
       startT = performance.now(); fired = false;
       const tickBar = () => {
@@ -1614,30 +1638,46 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
         if (b === 'POWER' && state.alarmRinging) state.holdPct = p;
         if (p < 1) raf = requestAnimationFrame(tickBar);
       };
-      timer = setTimeout(() => { fired = true; bar.style.width='0%'; state.holdPct=0; onHold(b); timer=null; }, holdDur);
+      timer = setTimeout(() => { fired = true; clearVisual(); timer = null; onHold(b); }, holdDur);
       raf = requestAnimationFrame(tickBar);
     };
     const up = () => {
-      btn.classList.remove('pressed');
-      if (raf) cancelAnimationFrame(raf);
-      bar.style.width = '0%'; state.holdPct = 0;
+      clearVisual();
       if (timer) { clearTimeout(timer); timer = null; if (!fired) onTap(b); }
     };
+    const cancel = () => {
+      clearVisual();
+      if (timer) { clearTimeout(timer); timer = null; }
+    };
+    btnCtrl[b] = { down, up, cancel };
     btn.addEventListener('pointerdown', down);
     btn.addEventListener('pointerup', up);
-    btn.addEventListener('pointerleave', up);
-    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', cancel);
+    btn.addEventListener('pointercancel', cancel);
   });
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts with real hold support (ignore OS key repeat)
+  const keyToBtn = (k) => {
+    if (k==='m'||k==='M'||k==='Escape') return 'MENU';
+    if (k==='ArrowDown') return 'DOWN';
+    if (k==='ArrowUp') return 'UP';
+    if (k==='Enter') return 'INPUT';
+    if (k==='a'||k==='A') return 'AUTO';
+    if (k==='p'||k==='P') return 'POWER';
+    return null;
+  };
   window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.repeat) return;
+    const b = keyToBtn(e.key);
+    if (!b) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') e.preventDefault();
+    btnCtrl[b].down(null);
+  });
+  window.addEventListener('keyup', (e) => {
     if (e.target.tagName === 'INPUT') return;
-    if (e.key==='m'||e.key==='M'||e.key==='Escape') onTap('MENU');
-    else if (e.key==='ArrowDown') { e.preventDefault(); onTap('DOWN'); }
-    else if (e.key==='ArrowUp') { e.preventDefault(); onTap('UP'); }
-    else if (e.key==='Enter') onTap('INPUT');
-    else if (e.key==='a'||e.key==='A') onTap('AUTO');
-    else if (e.key==='p'||e.key==='P') onTap('POWER');
+    const b = keyToBtn(e.key);
+    if (!b) return;
+    btnCtrl[b].up();
   });
 
   // Scenario pills

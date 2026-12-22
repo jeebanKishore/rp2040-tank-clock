@@ -49,13 +49,20 @@ static uint8_t angle_q8(int64_t d_s, int64_t base_deg_x1000, int64_t rate_deg_pe
     return (uint8_t)((mod * 256LL) / 360000000LL);
 }
 
+/* Local timezone offset from UTC in minutes (IST = UTC+05:30 = +330).
+   Set to 0 if the DS3231 stores UTC. */
+#ifndef MOON_TZ_OFFSET_MIN
+#define MOON_TZ_OFFSET_MIN 330
+#endif
+
 uint8_t moon_phase_q8(uint8_t year, uint8_t month, uint8_t date,
                       uint8_t hour, uint8_t min, uint8_t sec) {
-    /* Seconds since J2000.0 (2000-01-01 12:00:00 UTC) */
+    /* Seconds since J2000.0 (2000-01-01 12:00:00 UTC), converting local time to UTC */
     int64_t d_s = (int64_t)days_from_2000(year, month, date) * 86400LL
                 + (int64_t)hour * 3600LL
                 + (int64_t)min * 60LL
                 + (int64_t)sec
+                - (int64_t)MOON_TZ_OFFSET_MIN * 60LL
                 - 43200LL;
 
     /* Mean angles (degrees x 1000) and rates (deg/day x 1e6) from Meeus:
