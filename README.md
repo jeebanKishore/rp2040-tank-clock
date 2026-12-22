@@ -91,3 +91,24 @@ cmake --build build --target tank_clock
 - [REVIEW_CHECKLIST.md](REVIEW_CHECKLIST.md) — Embedded audit checklist and resolved items.
 - [RP2040_OPTIMIZATIONS.md](RP2040_OPTIMIZATIONS.md) — Completed bare-metal RP2040 optimization log (#1–#7 all Done).
 - `CODE_BUNDLE_CORE.md` & `CODE_BUNDLE_UI.md` — Verbatim source bundles for offline/external review.
+
+## Future Enhancements
+
+### On-Device Calendar / Event & Birthday Reminders
+Builds directly on the existing `MAX_SPECIAL_EVENTS = 8` EEPROM slots (`special_event_t`: `month`, `day`, `show_id`, `label[16]`) and `event_load()` / `event_save()` / `event_delete()` helpers in `src/settings_store.h` (already exposed via USB-C CLI `EVENT ADD/LIST/DEL` and `docs/CLOCK_CONSOLE.html`).
+
+- **Menu Entry:** Add `EVENTS` to `TOP_MENU` (or nested under `MENU → ALARMS`).
+- **Slot Browser (`VIEW_SUB_EVENTS`):** Browse slots `1..8` showing `"1 12-25 XMAS"` or `"3 EMPTY"` with `UP`/`DOWN` (odometer roll), `INPUT` to edit/create, `MENU`/`POWER` to go back.
+- **Event Editor (`VIEW_EDIT_EVENT`):**
+  1. **Action** *(occupied slots only)*: `EDIT` / `DELETE`.
+  2. **Date (`MM-DD`):** Odometer-rolled month (`01..12`) and day (`01..31`, clamped to month length).
+  3. **Show Theme (`show_id`):** Pick the linked celebration show (`FIREWORKS`, `HEART`, `DIYA`, `LANTERNS`, `SNOWFALL`, etc.).
+  4. **Message (max 15 chars):**
+     - Quick presets first: `CUSTOM`, `BIRTHDAY`, `ANNIV`, `PARTY`, `MEETING`, `TRIP`, `PAYDAY`.
+     - Manual character editor: 6–7 char sliding window with blinking row-7 cursor (`UP`/`DOWN` cycles `A–Z`, `0–9`, space, `-`, `!`, `OK`; `INPUT` accepts & advances; `AUTO` backspaces; `MENU` hold `1 s` finishes; `POWER` cancels).
+  5. **Save:** Core 1 dispatches `CORE_CMD_SAVE_EVENT` / `CORE_CMD_DEL_EVENT` to Core 0 (never touching I²C directly) → `SAVED`.
+- **On-Day Display Behavior:**
+  - Periodic daytime banner scroll on Clock Home (USB only, suppressed during Smart Night window) + optional corner indicator dot.
+  - Optional morning celebration chime + ~30 s playback of the linked `show_id`.
+  - Optional `INFO` countdown (`"TODAY: BDAY MOM"` / `"NEXT 12-25 XMAS 3D"`).
+- **Open Decisions:** Keep `MAX_SPECIAL_EVENTS = 8` vs. expand; yearly `MM-DD` only vs. one-time dated events; top-level `MENU → EVENTS` vs. under `MENU → ALARMS`.
