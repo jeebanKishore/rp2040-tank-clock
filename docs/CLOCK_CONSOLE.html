@@ -184,7 +184,7 @@ th { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color
         <input type="time" id="al2Time" value="08:30">
         <button id="btnSetAl2" disabled>Send AL2</button>
       </div>
-      <p class="note">Sends <code>AL 1|2 HH:MM 0|1</code> and saves to EEPROM as <code>DAILY</code>. Configure Alarm 3 (alt-day, weekly, monthly, gentle) on the clock under <code>MENU → ALARMS</code>.</p>
+      <p class="note">Sends <code>AL 1|2 HH:MM 0|1</code> and saves to EEPROM as <code>DAILY</code> (preserves each alarm's selected buzzer tune). Choose tunes (<code>RAMP</code>, <code>CASIO</code>, <code>SOS</code>, <code>PULSE</code>, <code>GALLOP</code>, <code>URGENT</code>) and Alarm 3 on the clock under <code>MENU → ALARMS</code>.</p>
     </section>
 
     <!-- STATUS DASHBOARD -->
@@ -220,7 +220,7 @@ th { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color
       <div class="row" style="margin-top:4px;">
         <select id="evMonth" title="Month"></select>
         <input type="number" id="evDay" min="1" max="31" value="1" style="width:68px;" title="Day">
-        <select id="evShow" title="Show ID (0..42)"></select>
+        <select id="evShow" title="Show ID (0..65)"></select>
         <input type="text" id="evLabel" maxlength="15" placeholder="Label (max 15 chars)" style="flex:1;min-width:150px;">
         <button id="btnAddEvent" disabled>Add Event</button>
       </div>
@@ -228,7 +228,7 @@ th { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color
         <thead><tr><th>Slot</th><th>Date (MM-DD)</th><th>Show</th><th>Label</th><th>Action</th></tr></thead>
         <tbody id="evTbody"><tr><td colspan="5" style="color:var(--muted);">Connect and click "Load Events".</td></tr></tbody>
       </table>
-      <p class="note">Firmware CLI currently validates <code>show_id</code> in range <code>0..42</code> (<code>LUNAR CYCLE</code> index 43 is selectable on-device only).</p>
+      <p class="note">Firmware CLI accepts all 66 shows (<code>0..65</code>, bounded by <code>SHOW_COUNT</code>).</p>
     </section>
 
     <!-- RAW CONSOLE -->
@@ -256,7 +256,10 @@ th { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color
     'SCANNER','EQUALIZER','FIREWORKS','WARP','PENDULUM','HELIX','RIPPLES','FIREFLIES',
     'LAVA','WATER','SAND','CRADLE','ORBIT','STRING','FIRE','MATRIX',
     'LANGTON ANT','MAZE','SORTING','HEART','ECG','AI SNAKE','AI JUMP','AI PONG',
-    'AI SPACE','AI DINO','AQUARIUM'
+    'AI SPACE','AI DINO','AQUARIUM','LUNAR CYCLE',
+    'NIGHT TRAIN','HEARTH','SNOWFALL','LIGHTHOUSE','METEORS','AURORA','PLASMA','BOIDS','SONAR',
+    'LANTERNS','CANDLE','INCENSE','SKYLINE','STORM','TIDE','MOON SEA','DANDELION','PULSAR','EMBERS','POND RIPPLE',
+    'FOUNTAIN','HIGHWAY'
   ];
 
   // Populate selects

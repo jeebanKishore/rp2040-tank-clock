@@ -324,7 +324,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
     <button class="sc-btn" data-sc="sky">SKY Tracker</button>
     <button class="sc-btn" data-sc="moon">INFO: MOON</button>
     <button class="sc-btn" data-sc="alarm">Ring Alarm 1</button>
-    <button class="sc-btn" data-sc="shows">Shows (44)</button>
+    <button class="sc-btn" data-sc="shows">Shows (66)</button>
     <button class="sc-btn" data-sc="snake">Play SNAKE</button>
     <button class="sc-btn" data-sc="stats">PC Stats</button>
     <button class="sc-btn" data-sc="timer">Timer</button>
@@ -354,7 +354,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
       <span class="badge dark" style="margin-left:5px;">40×8 Red LED · Dual-Core RP2040 · UPS Backed</span>
       <h1>Desktop Tank Clock</h1>
       <p style="font-size:10.5pt;color:var(--muted);max-width:95%;">
-        Complete operating guide for every owner—from one-page quick start basics, to daily alarms, games, <strong>44 ambient shows</strong>, the <strong>SKY Sun/Moon Tracker</strong>, integer <strong>Meeus Lunar Phase Engine</strong>, PC telemetry, and all <strong>16 settings</strong>.
+        Complete operating guide for every owner—from one-page quick start basics, to daily alarms with <strong>6 selectable tunes</strong>, games, <strong>66 ambient shows</strong> (+ <code>RANDOM</code> &amp; opt-in <code>SFX</code>), the <strong>SKY Sun/Moon Tracker</strong>, integer <strong>Meeus Lunar Phase Engine</strong>, PC telemetry, and all <strong>16 settings</strong>.
       </p>
     </div>
 
@@ -836,7 +836,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
           <li>All 8 Watch Faces &amp; 5 <code>INFO</code> Pages (incl. <code>MOON</code>)</li>
           <li><code>VIEW_SKY</code> bust, parabolic arc, dusk stars &amp; module brightness</li>
           <li>Alarms 1/2/3, Chime, Timer, Quick Timer, Stopwatch</li>
-          <li>6 Games, <strong>44 Ambient Shows</strong>, PC Stats &amp; <strong>16 Settings</strong></li>
+          <li>6 Games, <strong>66 Ambient Shows</strong> (+ <code>RANDOM</code>/<code>SFX</code>), PC Stats &amp; <strong>16 Settings</strong></li>
         </ul>
       </div>
     </div>
@@ -884,7 +884,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
           <li><strong>Stop Completely:</strong> Hold <span class="k pwr">POWER</span> for <strong>3 seconds</strong> until the progress bar fills → <span class="scr">ALARM OFF</span>.</li>
           <li><strong>Cancel Snooze Early:</strong> On Clock Home, hold <span class="k pwr">POWER</span> for 3 s → <span class="scr">SNOOZE OFF</span>.</li>
           <li><strong>Escalating Tone:</strong> 0–20 s gentle blip → 20–45 s double-beep → 45–90 s triple-beep → 90 s+ urgent (auto-stops at 3 min).</li>
-          <li><strong>Alarm 3 Gentle Mode:</strong> Soft double-pip every 30 s; tap any key to dismiss.</li>
+          <li><strong>Alarm Tunes (AL1/AL2/AL3):</strong> Choose <code>RAMP</code>, <code>CASIO</code>, <code>SOS</code>, <code>PULSE</code>, <code>GALLOP</code>, or <code>URGENT</code> in the alarm editor (live buzzer preview on <span class="k">UP</span>/<span class="k">DOWN</span>).</li>
         </ul>
       </div>
       <div class="card amber">
@@ -923,7 +923,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
         <tr><td>2</td><td><strong>TIMER</strong></td><td>Countdown timer (Quick Timer presets: <code>5m, 10m, 15m, 25m, 45m</code> via 1 s <span class="k">INPUT</span> hold)</td></tr>
         <tr><td>3</td><td><strong>STOPWATCH</strong></td><td>Elapsed timer with 0.1 s resolution (Start/Pause/Reset)</td></tr>
         <tr><td>4</td><td><strong>GAMES</strong></td><td>6 Arcade games (USB only): Snake, Jump, Pong, Breakout, Space Impact, Dino Run</td></tr>
-        <tr><td>5</td><td><strong>SHOWS</strong></td><td><strong>44</strong> ambient &amp; AI shows (USB only), including <code>AQUARIUM</code> &amp; <code>LUNAR CYCLE</code></td></tr>
+        <tr><td>5</td><td><strong>SHOWS</strong></td><td><strong>66</strong> ambient &amp; AI shows (USB only) + <strong><code>RANDOM</code></strong> shuffle mode; press <span class="k">INPUT</span> while playing to toggle opt-in <strong><code>SFX ON/OFF</code></strong>, <span class="k">AUTO</span> to toggle 45 s random rotation</td></tr>
         <tr><td>6</td><td><strong>PC STATS</strong></td><td>6-page live host telemetry dashboard (<code>4-QUAD</code>, <code>CPU</code>, <code>GPU</code>, <code>RAM</code>, <code>DISK</code>, <code>NET</code>)</td></tr>
         <tr><td>7</td><td><strong>INFO</strong></td><td>5 pages: <code>DATE</code>, <code>TEMP</code> (w/ H/L &amp; MCU), <code>ALARMS</code>, <code>POWER</code>, <code>MOON</code></td></tr>
         <tr><td>8</td><td><strong>SKY</strong></td><td>Compact bust Sun/Moon parabolic arc tracker, dusk stars &amp; per-module brightness</td></tr>
@@ -991,8 +991,8 @@ tr { break-inside: avoid; page-break-inside: avoid; }
       </tbody>
     </table>
 
-    <h2>4. Complete List of All 44 Ambient Shows (USB Only)</h2>
-    <p style="font-size:8pt;color:var(--muted);">Click any show chip below to preview it in the simulator above!</p>
+    <h2>4. Complete List of All 66 Ambient Shows + <code>RANDOM</code> (USB Only)</h2>
+    <p style="font-size:8pt;color:var(--muted);">Select <strong><code>RANDOM</code></strong> at the end of the menu for non-repeating 45 s random rotation. While playing any show, press <span class="k">INPUT</span> to toggle opt-in buzzer <strong><code>SFX ON/OFF</code></strong> (muted when Sound is off or during Smart Night). Click any chip below to preview in the simulator!</p>
     <div class="show-grid" id="showGrid"></div>
 
     <h2>5. All 6 Arcade Games (USB Only)</h2>
@@ -1048,9 +1048,9 @@ AL &lt;1|2&gt; HH:MM [0|1]                         — Set Alarm 1 or 2 as DAILY
 SYS cpu ram_p ram_u ram_t dsk_p dsk_u dsk_t dn up [gpu]
                                              — Feed PC STATS (9 or 10 ints; expires after 5 s)
 EVENT LIST                                   — List stored special-event slots
-EVENT ADD MM-DD &lt;show_id 0..42&gt; &lt;label&gt;      — Add special event (max 15-char label)
+EVENT ADD MM-DD &lt;show_id 0..65&gt; &lt;label&gt;      — Add special event (max 15-char label)
 EVENT DEL &lt;slot&gt;                             — Delete event slot by index</div>
-    <p style="font-size:8pt;color:var(--muted);"><em>Note:</em> Face 0 also switches to the <strong>Smart Night Face</strong> (thin 5×7 <code>HH:MM</code> + <code>A/P</code> and 3 bottom-right alarm dots) during <code>23:00–06:29</code> when <code>SMART CLOCK</code> is ON and no alarm is ringing/snoozed. <code>EVENT ADD</code> currently checks <code>show_id &lt; 43</code> (<code>0..42</code>), so <code>LUNAR CYCLE</code> (<code>43</code>) is not yet selectable via CLI.</p>
+    <p style="font-size:8pt;color:var(--muted);"><em>Note:</em> Face 0 also switches to the <strong>Smart Night Face</strong> (thin 5×7 <code>HH:MM</code> + <code>A/P</code> and 3 bottom-right alarm dots) during <code>23:00–06:29</code> when <code>SMART CLOCK</code> is ON and no alarm is ringing/snoozed. <code>AL 1|2 HH:MM [0|1]</code> preserves each alarm's chosen tune (<code>RAMP</code>..<code>URGENT</code>). <code>EVENT ADD</code> accepts all 66 shows (<code>0..65</code>, dynamically bounded by <code>SHOW_COUNT</code>).</p>
 
     <h2>8. Troubleshooting &amp; Care</h2>
     <table>
@@ -1305,7 +1305,15 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
     ['ORBIT','Twin planets'], ['STRING','Plucked wave'], ['FIRE','Campfire glow'], ['MATRIX','Digital rain'],
     ['LANGTON ANT','Emergent ant'], ['MAZE','Path walker'], ['SORTING','Bubble bars'], ['HEART','Beat icon'],
     ['ECG','Heart trace'], ['AI SNAKE','Auto snake'], ['AI JUMP','Auto runner'], ['AI PONG','Auto rally'],
-    ['AI SPACE','Auto shooter'], ['AI DINO','Auto dino'], ['AQUARIUM','Swimming fish'], ['LUNAR CYCLE','Full Meeus moon']
+    ['AI SPACE','Auto shooter'], ['AI DINO','Auto dino'], ['AQUARIUM','Swimming fish'], ['LUNAR CYCLE','Full Meeus moon'],
+    ['NIGHT TRAIN','Steam loco + smoke'], ['HEARTH','Center fire + embers'], ['SNOWFALL','Drifting snowbank'],
+    ['LIGHTHOUSE','Fresnel beam sweep'], ['METEORS','Diagonal shooting star'], ['AURORA','Shimmer curtains'],
+    ['PLASMA','Bayer dither waves'], ['BOIDS','Flocking birds'], ['SONAR','Sweep + decay blips'],
+    ['LANTERNS','Floating sky lamps'], ['CANDLE','5 draft-flicker candles'], ['INCENSE','Curling smoke ribbon'],
+    ['SKYLINE','City + red beacon'], ['STORM','Lightning + rain'], ['TIDE','8s surf cycle'],
+    ['MOON SEA','Water reflection'], ['DANDELION','Drifting seed puffs'], ['PULSAR','Space beacon probe'],
+    ['EMBERS','Glowing coal bed'], ['POND RIPPLE','2D wave equation'], ['FOUNTAIN','Parabolic droplets'],
+    ['HIGHWAY','Night parallax drive']
   ];
   const SETTINGS_LIST = [
     'SET TIME','SET DATE','FORMAT','BRIGHTNESS','SOUND','DESK LOCK','TEMP CAL','SMART CLOCK',
@@ -1425,8 +1433,8 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
       SKY: 'SKY: ↑/↓ Scrub ±1h · MENU/INPUT Back',
       TOP_MENU: 'TOP MENU: ↓/↑ Scroll · INPUT Enter · MENU Home',
       SUB_ALRMS: 'ALARMS: ↓/↑ Select · INPUT Toggle · MENU Back',
-      SUB_SHOW: 'SHOWS (44): ↓/↑ Browse · INPUT Play · MENU Back',
-      PLAY_SHOW: 'PLAYING SHOW: ↓/↑ Prev/Next Show · MENU Back',
+      SUB_SHOW: 'SHOWS (66+RANDOM): ↓/↑ Browse · INPUT Play · MENU Back',
+      PLAY_SHOW: 'PLAYING SHOW: ↓/↑ Prev/Next · INPUT SFX · AUTO Shuffle · MENU Back',
       SUB_GAMES: 'GAMES (6): ↓/↑ Browse · INPUT Play · MENU Back',
       PLAY_GAME: 'SNAKE: ↑/↓/INPUT/AUTO Steer · MENU Exit',
       SYS_STATS: 'PC STATS: ↓/↑ Switch Page (4-QUAD/CPU/GPU/RAM/DISK/NET) · MENU Back',
