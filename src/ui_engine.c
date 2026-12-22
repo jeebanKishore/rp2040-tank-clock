@@ -448,6 +448,37 @@ static void moon_put_fb(int x, int y, void *ctx) {
     }
 }
 
+/* Draws a 3x3 lunar phase icon centered at (cx, cy) synced with moon_phase_q8. */
+static void draw_moon_3x3(uint8_t fb[MAX7219_NUM_MODULES][8], int cx, int cy,
+                          uint8_t phase_q8, bool star_on) {
+    static const uint8_t M3[8][3] = {
+        {0x02, 0x00, 0x02}, /* 0 New Moon: top & bottom dim rim */
+        {0x03, 0x01, 0x03}, /* 1 Waxing Crescent: right arc */
+        {0x03, 0x03, 0x03}, /* 2 First Quarter: right 2 cols */
+        {0x03, 0x07, 0x03}, /* 3 Waxing Gibbous */
+        {0x07, 0x07, 0x07}, /* 4 Full Moon: solid 3x3 disc */
+        {0x06, 0x07, 0x06}, /* 5 Waning Gibbous */
+        {0x06, 0x06, 0x06}, /* 6 Last Quarter: left 2 cols */
+        {0x06, 0x04, 0x06}, /* 7 Waning Crescent: left arc */
+    };
+    uint8_t oct = (uint8_t)(((uint8_t)(phase_q8 + 16u) >> 5) & 7u);
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) {
+            if (M3[oct][r] & (1u << (2 - c))) {
+                int px = cx + c - 1, py = cy + r - 1;
+                if (px >= 0 && px < MAX7219_NUM_MODULES * 8 && py >= 0 && py < 8)
+                    set_px(fb[px / 8], px % 8, py);
+            }
+        }
+    }
+    if (star_on && (oct == 0u || oct == 1u || oct == 7u)) {
+        int sx = cx + ((oct == 7u) ? 1 : ((oct == 1u) ? -1 : 0));
+        int sy = cy;
+        if (sx >= 0 && sx < MAX7219_NUM_MODULES * 8 && sy >= 0 && sy < 8)
+            set_px(fb[sx / 8], sx % 8, sy);
+    }
+}
+
 static void fx_put_clock(int x, int y, void *ctx) {
     fx_ctx_t *k = (fx_ctx_t *)ctx;
     int gx = k->x0 + x;
@@ -877,12 +908,10 @@ static void render_clock_screen(const ui_snapshot_t *st,
                 set_px(fb[0], 5, ry + 2); set_px(fb[0], 7, ry + 2);
             }
         } else {
-            /* Moon (PM): 3x3 C-crescent + 1 softly twinkling star */
-            set_px(fb[0], 6, ry);     set_px(fb[0], 7, ry);
-            set_px(fb[0], 5, ry + 1);
-            set_px(fb[0], 6, ry + 2); set_px(fb[0], 7, ry + 2);
+            /* Moon (PM): 3x3 real Meeus lunar phase + twinkling star */
+            uint8_t pq = moon_phase_q8(st->year, st->month, st->date, st->hour, st->min, st->sec);
             bool star_on = !anim_ok || (((now_ms / 1000u) & 1u) == 0);
-            if (star_on) set_px(fb[0], 7, ry + 1);
+            draw_moon_3x3(fb, 6, ry + 1, pq, star_on);
         }
         if (!any_alarm) {
             if (show_tmr_bar) {
@@ -3360,17 +3389,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                             set_px(sfb[px / 8], px % 8, py);
                     }
                 } else {
-                    static const int8_t MX[5] = {0, 1, -1, 0, 1};
-                    static const int8_t MY[5] = {-1, -1, 0, 1, 1};
-                    for (int k = 0; k < 5; k++) {
-                        int px = x_cur + MX[k], py = y_cur + MY[k];
-                        if (px >= 0 && px < 40 && py >= 0 && py < 8)
-                            set_px(sfb[px / 8], px % 8, py);
-                    }
+                    uint8_t pq = moon_phase_q8(st.year, st.month, st.date, st.hour, st.min, st.sec);
                     bool star_on = !anim_ok || (((now_ms / 1000u) & 1u) == 0);
-                    int sx = x_cur + 1, sy = y_cur;
-                    if (star_on && sx >= 0 && sx < 40 && sy >= 0 && sy < 8)
-                        set_px(sfb[sx / 8], sx % 8, sy);
+                    draw_moon_3x3(sfb, x_cur, y_cur, pq, star_on);
                 }
 
                 max7219_flush(sfb);
