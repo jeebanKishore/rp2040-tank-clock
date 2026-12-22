@@ -313,7 +313,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
     <button class="hw-btn" data-btn="DOWN"><span class="kl">DOWN</span><span class="kh">Home: DATE<br>Menu: Next / −</span><div class="hold-bar"></div></button>
     <button class="hw-btn" data-btn="UP"><span class="kl">UP</span><span class="kh">Home: TEMP<br>Hold: Face</span><div class="hold-bar"></div></button>
     <button class="hw-btn" data-btn="INPUT"><span class="kl">INPUT</span><span class="kh">Home: SKY<br>Menu: Select</span><div class="hold-bar"></div></button>
-    <button class="hw-btn" data-btn="AUTO"><span class="kl">AUTO</span><span class="kh">Tap: Clock Face<br>Edit: Next</span><div class="hold-bar"></div></button>
+    <button class="hw-btn" data-btn="AUTO"><span class="kl">AUTO</span><span class="kh">Tap: Brightness<br>0=Auto, 1–16</span><div class="hold-bar"></div></button>
     <button class="hw-btn pwr" data-btn="POWER"><span class="kl">POWER</span><span class="kh">Tap: Sleep/Back<br>Hold 3s: Stop AL</span><div class="hold-bar"></div></button>
   </div>
 
@@ -461,7 +461,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
         <tr><td><span class="k">DOWN</span></td><td>Quick-peek <strong>DATE</strong> (<code>INFO</code> pg 0)</td><td>—</td><td>Next item / Decrease value</td></tr>
         <tr><td><span class="k">UP</span></td><td>Quick-peek <strong>TEMP</strong> (<code>INFO</code> pg 1)</td><td><strong>0.8 s:</strong> Next Watch Face</td><td>Previous item / Increase value</td></tr>
         <tr><td><span class="k">INPUT</span></td><td>Open <strong>SKY</strong> Sun/Moon Tracker</td><td>—</td><td>Select / Confirm / Start-Pause</td></tr>
-        <tr><td><span class="k">AUTO</span></td><td>Cycle Watch Face</td><td>—</td><td>Next field in editors / Back</td></tr>
+        <tr><td><span class="k">AUTO</span></td><td>Cycle Brightness (<code>AUTO</code>, then <code>1–16</code> on USB)</td><td>Auto-repeat (+3 steps)</td><td>Next / Reset in Stopwatch</td></tr>
         <tr><td><span class="k pwr">POWER</span></td><td>Sleep / Wake display</td><td><strong>3 s:</strong> Stop alarm / cancel snooze<br><strong>8 s:</strong> Reboot prompt</td><td>Back to previous menu</td></tr>
       </tbody>
     </table>
@@ -530,7 +530,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
     </div>
 
     <h2>1. All 8 Watch Faces</h2>
-    <p>Cycle faces with <span class="k">AUTO</span> (tap) or <span class="k">UP</span> (hold 0.8 s) on Clock Home.</p>
+    <p>Cycle faces with <span class="k">UP</span> (hold 0.8 s) on Clock Home.</p>
     <table>
       <thead><tr><th>#</th><th>Face Name</th><th>Layout Description</th></tr></thead>
       <tbody>
@@ -932,6 +932,7 @@ EVENT &lt;ADD|LIST|DEL&gt; ...         — Manage stored calendar events</div>
     locked: false,
     sound: true,
     dispSleep: false,
+    brtSetting: 0, // 0 = AUTO, 1..16 = manual (0x00..0x0F)
     alarmArmed: [true, false, false],
     alarmRinging: 0,
     snoozeMin: 0,
@@ -986,6 +987,7 @@ EVENT &lt;ADD|LIST|DEL&gt; ...         — Manage stored calendar events</div>
   function isNight(h, m){ return (h >= 23 || h < 6 || (h === 6 && m < 30)); }
   function baseBrightness(h, m){
     if (!state.usb) return 0;
+    if (state.brtSetting > 0) return state.brtSetting - 1;
     if (state.smart && isNight(h, m)) return 0;
     if (h >= 23 || h < 6 || (h === 6 && m < 30)) return 0;
     if (h < 9) return 1;
@@ -1004,7 +1006,7 @@ EVENT &lt;ADD|LIST|DEL&gt; ...         — Manage stored calendar events</div>
     document.getElementById('pillModBrt').textContent = 'MOD BRT: [' + modBrt.join(',') + ']';
 
     const hints = {
-      CLOCK: 'Clock Home: ↓ DATE · ↑ TEMP · INPUT SKY · MENU Open · AUTO Face',
+      CLOCK: 'Clock Home: ↓ DATE · ↑ TEMP · INPUT SKY · AUTO Bright · MENU Open · Hold ↑ Face',
       INFO: 'INFO: ↓/↑ Next/Prev Page (DATE/TEMP/ALARMS/POWER/MOON) · MENU Back',
       SKY: 'SKY: ↑/↓ Scrub ±1h · MENU/INPUT Back',
       TOP_MENU: 'TOP MENU: ↓/↑ Scroll · INPUT Enter · MENU Home',
@@ -1049,7 +1051,11 @@ EVENT &lt;ADD|LIST|DEL&gt; ...         — Manage stored calendar events</div>
         else if (b === 'DOWN') { state.screen='INFO'; state.infoPage=0; state.infoEnterMs=now; startSlide('CLOCK','DATE',1); }
         else if (b === 'UP') { state.screen='INFO'; state.infoPage=1; state.infoEnterMs=now; startSlide('CLOCK','TEMP',1); }
         else if (b === 'INPUT') { state.screen='SKY'; state.skyHrOff=0; state.skyEnterMs=now; }
-        else if (b === 'AUTO') { state.face = (state.face + 1) % FACE_NAMES.length; showHud(FACE_NAMES[state.face], 900); }
+        else if (b === 'AUTO') {
+          if (!state.usb) { showHud('ON BATTERY', 1200); break; }
+          state.brtSetting = (state.brtSetting >= 16) ? 0 : (state.brtSetting + 1);
+          showHud(state.brtSetting === 0 ? 'AUTO BRT' : ('B:' + String(state.brtSetting).padStart(2,'0')), 1100);
+        }
         else if (b === 'POWER') { state.dispSleep = !state.dispSleep; }
         break;
       case 'INFO':
