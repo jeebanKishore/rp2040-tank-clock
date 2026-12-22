@@ -1,0 +1,1489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RP2040 Desktop Tank Clock — Interactive User Manual</title>
+<style>
+:root {
+  --ink: #16181c;
+  --muted: #525763;
+  --border: #d4d8df;
+  --bg-soft: #f5f6f8;
+  --red: #c81e1e;
+  --red-soft: #fdf2f2;
+  --amber-soft: #fffbeb;
+  --amber: #b45309;
+  --blue-soft: #eff6ff;
+  --blue: #1d4ed8;
+  --green-soft: #f0fdf4;
+  --green: #15803d;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  color: var(--ink);
+  background: #e6e8ec;
+  font-size: 9.8pt;
+  line-height: 1.44;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* Sticky top bar */
+.print-bar {
+  position: sticky; top: 0; z-index: 100;
+  background: #16181c; color: #fff;
+  padding: 9px 20px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font-size: 12.5px; box-shadow: 0 2px 10px rgba(0,0,0,0.25);
+  flex-wrap: wrap;
+}
+.print-bar .bar-actions { display: flex; gap: 8px; align-items: center; }
+.print-bar button, .print-bar a.bar-link {
+  background: var(--red); color: #fff; border: none; text-decoration: none;
+  padding: 7px 14px; border-radius: 6px; font-weight: 700; font-size: 12px;
+  cursor: pointer; letter-spacing: 0.02em; display: inline-flex; align-items: center; gap: 5px;
+}
+.print-bar a.bar-link { background: #2c3038; }
+.print-bar button:hover { background: #a81717; }
+.print-bar a.bar-link:hover { background: #3b404b; }
+
+/* Interactive Simulator Deck (hidden when printing) */
+.sim-shell {
+  max-width: 210mm;
+  margin: 16px auto 12px;
+  background: linear-gradient(180deg, #24272d 0%, #17191d 100%);
+  border: 1.5px solid #353942;
+  border-radius: 14px;
+  padding: 14px 16px 13px;
+  color: #f3f4f6;
+  box-shadow: 0 10px 28px rgba(0,0,0,0.26);
+}
+.sim-head {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  margin-bottom: 10px;
+}
+.sim-title {
+  font-weight: 800; font-size: 13px; letter-spacing: 0.05em; text-transform: uppercase;
+  display: flex; align-items: center; gap: 8px;
+}
+.sim-dot {
+  width: 9px; height: 9px; border-radius: 50%; background: #ff2b2b;
+  box-shadow: 0 0 8px #ff2b2b;
+}
+.sim-sub { font-size: 11px; color: #b7bdc8; }
+.sim-bezel {
+  background: linear-gradient(180deg, #d7dbe0 0%, #bfc4cc 52%, #a2a8b1 100%);
+  border-radius: 11px;
+  padding: 12px 14px;
+  border: 2px solid #5f646d;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.65);
+}
+.sim-glass {
+  background: #0c0404;
+  border: 3px solid #2b2d32;
+  border-radius: 8px;
+  padding: 8px;
+  box-shadow: inset 0 2px 12px rgba(0,0,0,0.9);
+}
+#ledSvg { width: 100%; height: auto; display: block; }
+.sim-meta-row {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+  margin-top: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px; color: #d1d5db;
+}
+.sim-pill {
+  display: inline-block; padding: 2px 8px; border-radius: 99px;
+  background: #2b2f38; border: 1px solid #404652; color: #fff; font-weight: 700;
+}
+.sim-pill.red { background: #5a1212; border-color: #9e2626; color: #ffc7c7; }
+.sim-keys {
+  display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px;
+  margin-top: 10px;
+}
+.hw-btn {
+  appearance: none; border: 1.5px solid #111317;
+  background: linear-gradient(180deg, #32363f 0%, #1d1f25 100%);
+  color: #fff; border-radius: 8px; padding: 9px 4px 7px;
+  cursor: pointer; user-select: none; -webkit-user-select: none;
+  position: relative; overflow: hidden;
+  box-shadow: 0 3px 0 #0b0c0f, inset 0 1px 0 rgba(255,255,255,0.14);
+  transition: transform 0.05s ease, box-shadow 0.05s ease;
+  text-align: center;
+}
+.hw-btn:active, .hw-btn.pressed {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #0b0c0f;
+}
+.hw-btn.pwr {
+  background: linear-gradient(180deg, #e03131 0%, #a61e1e 100%);
+  border-color: #6b1111;
+  box-shadow: 0 3px 0 #4d0b0b, inset 0 1px 0 rgba(255,255,255,0.25);
+}
+.hw-btn .kl { display: block; font-size: 11.5px; font-weight: 900; letter-spacing: 0.05em; }
+.hw-btn .kh { display: block; font-size: 9px; color: #c7ccd6; margin-top: 2px; line-height: 1.15; }
+.hw-btn.pwr .kh { color: #ffe0e0; }
+.hold-bar {
+  position: absolute; left: 0; bottom: 0; height: 3px; width: 0%;
+  background: #ff4545; pointer-events: none;
+}
+.sim-scenarios {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px;
+  padding-top: 9px; border-top: 1px solid #30343d;
+  align-items: center;
+}
+.sim-scenarios .sc-lbl {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: #9aa1ad;
+  font-weight: 700; margin-right: 4px;
+}
+.sc-btn {
+  background: #272b34; color: #e5e7eb; border: 1px solid #3e4452;
+  border-radius: 6px; padding: 4px 8px; font-size: 10.5px; font-weight: 700;
+  cursor: pointer;
+}
+.sc-btn:hover { background: #373d4a; color: #fff; }
+.sc-btn.active { background: var(--red); border-color: #ff5555; color: #fff; }
+.sim-controls {
+  display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+  margin-top: 8px; font-size: 11px; color: #cbd0da;
+}
+.sim-controls label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.sim-controls input[type="range"] { width: 130px; accent-color: var(--red); }
+
+/* Manual Document Layout */
+.doc-wrap { max-width: 210mm; margin: 14px auto 40px; }
+.page {
+  background: #fff; width: 210mm; min-height: 297mm;
+  padding: 13mm 14mm 14mm; margin: 0 auto 16px;
+  box-shadow: 0 4px 18px rgba(0,0,0,0.12);
+  position: relative; page-break-after: always; break-after: page;
+}
+.page:last-child { page-break-after: auto; break-after: auto; }
+.flow-section {
+  background: #fff; width: 210mm;
+  padding: 13mm 14mm 15mm; margin: 0 auto 16px;
+  box-shadow: 0 4px 18px rgba(0,0,0,0.12);
+}
+.run-hdr {
+  display: flex; justify-content: space-between; align-items: center;
+  border-bottom: 1.5px solid var(--ink);
+  padding-bottom: 4px; margin-bottom: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 7.8pt; font-weight: 700; letter-spacing: 0.08em; color: var(--muted);
+}
+.run-hdr .tag { color: var(--red); }
+h1 { font-size: 22pt; line-height: 1.08; margin: 4px 0 5px; letter-spacing: -0.02em; font-weight: 900; }
+h2 {
+  font-size: 13.5pt; line-height: 1.2; margin: 14px 0 7px;
+  padding-bottom: 3px; border-bottom: 2px solid var(--ink);
+  font-weight: 800; letter-spacing: -0.01em;
+  page-break-after: avoid; break-after: avoid;
+}
+h3 {
+  font-size: 10.5pt; margin: 11px 0 4px; font-weight: 800; color: #1f2329;
+  page-break-after: avoid; break-after: avoid;
+}
+p { margin: 0 0 6px; }
+ul, ol { margin: 4px 0 8px; padding-left: 18px; }
+li { margin-bottom: 2.5px; }
+.k {
+  display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 8pt; font-weight: 800; padding: 1px 6px; border-radius: 4px;
+  background: #1f2228; color: #fff; letter-spacing: 0.03em;
+}
+.k.pwr { background: var(--red); }
+.scr {
+  display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 8pt; font-weight: 800; padding: 1px 5px; border-radius: 3px;
+  background: #1a0b0b; color: #ff4242; letter-spacing: 0.04em;
+}
+.badge {
+  display: inline-block; font-size: 7.4pt; font-weight: 800;
+  padding: 2px 7px; border-radius: 99px; letter-spacing: 0.06em; text-transform: uppercase;
+}
+.badge.red { background: var(--red); color: #fff; }
+.badge.dark { background: var(--ink); color: #fff; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 7px 0; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 7px 0; }
+.card {
+  border: 1.2px solid var(--border); border-radius: 7px;
+  padding: 8px 10px; background: #fff;
+  break-inside: avoid; page-break-inside: avoid;
+}
+.card.red { border-color: #eab0b0; background: var(--red-soft); }
+.card.amber { border-color: #f3d28f; background: var(--amber-soft); }
+.card.blue { border-color: #bfd4fa; background: var(--blue-soft); }
+.card.green { border-color: #bbf7d0; background: var(--green-soft); }
+.card.soft { background: var(--bg-soft); }
+.card-t {
+  font-size: 8.6pt; font-weight: 800; text-transform: uppercase;
+  letter-spacing: 0.05em; margin-bottom: 4px; color: var(--ink);
+}
+.card.red .card-t { color: var(--red); }
+.card.amber .card-t { color: var(--amber); }
+.card.blue .card-t { color: var(--blue); }
+.card.green .card-t { color: var(--green); }
+table { width: 100%; border-collapse: collapse; margin: 5px 0 9px; font-size: 8.2pt; }
+th, td { border: 1px solid var(--border); padding: 3.5px 6px; text-align: left; vertical-align: top; }
+th { background: #1c1f24; color: #fff; font-weight: 700; font-size: 7.8pt; letter-spacing: 0.03em; text-transform: uppercase; }
+tr:nth-child(even) td { background: #fafbfc; }
+tr { break-inside: avoid; page-break-inside: avoid; }
+.spec-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin: 8px 0; }
+.spec-item { border: 1px solid var(--border); border-radius: 6px; padding: 5px 7px; background: #fafafa; }
+.spec-item .sl { font-size: 7pt; text-transform: uppercase; color: var(--muted); font-weight: 700; letter-spacing: 0.06em; }
+.spec-item .sv { font-size: 9pt; font-weight: 800; margin-top: 2px; }
+.toc-box { border-left: 3.5px solid var(--ink); padding: 5px 9px; background: var(--bg-soft); border-radius: 0 6px 6px 0; break-inside: avoid; }
+.toc-box.l1 { border-left-color: var(--red); }
+.toc-box h4 { margin: 0 0 3px; font-size: 9pt; text-transform: uppercase; letter-spacing: 0.04em; }
+.toc-box ul { margin: 0; padding-left: 16px; font-size: 8.2pt; color: #30343d; }
+.code-blk {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 7.9pt; background: #16181c; color: #f3f4f6;
+  padding: 8px 10px; border-radius: 6px; margin: 5px 0 9px;
+  white-space: pre-wrap; word-break: break-word;
+  break-inside: avoid; page-break-inside: avoid;
+}
+.show-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; font-size: 7.6pt; }
+.show-chip {
+  border: 1px solid var(--border); border-radius: 4px; padding: 3px 5px;
+  background: #fafafa; cursor: pointer;
+}
+.show-chip:hover { border-color: var(--red); background: var(--red-soft); }
+.show-chip strong { display: block; font-size: 7.8pt; color: var(--ink); }
+.show-chip span { color: var(--muted); font-size: 7pt; }
+@media (max-width: 820px) {
+  .sim-shell, .page, .flow-section { width: 96%; max-width: 96%; }
+  .sim-keys { grid-template-columns: repeat(3, 1fr); }
+  .grid2, .grid3, .spec-strip, .show-grid { grid-template-columns: 1fr 1fr; }
+}
+@page {
+  size: A4 portrait;
+  margin: 11mm 12mm 13mm 12mm;
+}
+@media print {
+  body { background: #fff; }
+  .print-bar, .sim-shell { display: none !important; }
+  .doc-wrap { max-width: none; margin: 0; }
+  .page, .flow-section { width: auto; min-height: auto; margin: 0; padding: 0; box-shadow: none; }
+  .show-chip { cursor: default; }
+}
+</style>
+</head>
+<body>
+
+<div class="print-bar">
+  <div><strong>RP2040 Desktop Tank Clock</strong> · Interactive Complete User Manual (Rev 3.0 · <code>dev</code>)</div>
+  <div class="bar-actions">
+    <a class="bar-link" href="SENIOR_GUIDE.html">Large-Print Senior Guide</a>
+    <button onclick="window.print()">Print / Save PDF</button>
+  </div>
+</div>
+
+<!-- ==================== LIVE INTERACTIVE SIMULATOR ==================== -->
+<section class="sim-shell" id="simulator" aria-label="Interactive Tank Clock Simulator">
+  <div class="sim-head">
+    <div>
+      <div class="sim-title"><span class="sim-dot"></span>Live 40×8 Red LED Simulator (Offline JS)</div>
+      <div class="sim-sub">Click or hold the 6 physical keys below (or use keyboard: <code>M</code> Menu, <code>↓</code> Down, <code>↑</code> Up, <code>Enter</code> Input, <code>A</code> Auto, <code>P</code> Power).</div>
+    </div>
+    <div style="font-family:ui-monospace,monospace;font-size:11px;color:#cbd5e1;" id="simHint">Clock Home: ↓ DATE · ↑ TEMP · INPUT SKY · MENU Open</div>
+  </div>
+
+  <div class="sim-bezel">
+    <div class="sim-glass">
+      <svg id="ledSvg" viewBox="0 0 400 84" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Simulated 40 by 8 red LED dot matrix display"></svg>
+    </div>
+  </div>
+
+  <div class="sim-meta-row">
+    <div>
+      <span class="sim-pill" id="pillScreen">SCREEN: CLOCK</span>
+      <span class="sim-pill" id="pillFace">FACE: CLASSIC</span>
+      <span class="sim-pill" id="pillPower">USB 5V</span>
+      <span class="sim-pill red" id="pillAlarm" style="display:none;">ALARM RINGING</span>
+    </div>
+    <div id="pillModBrt">MOD BRT: [2,2,2,2,2]</div>
+  </div>
+
+  <div class="sim-keys">
+    <button class="hw-btn" data-btn="MENU"><span class="kl">MENU</span><span class="kh">Tap: Open/Back<br>Hold 2s: Lock</span><div class="hold-bar"></div></button>
+    <button class="hw-btn" data-btn="DOWN"><span class="kl">DOWN</span><span class="kh">Home: DATE<br>Menu: Next / −</span><div class="hold-bar"></div></button>
+    <button class="hw-btn" data-btn="UP"><span class="kl">UP</span><span class="kh">Home: TEMP<br>Hold: Face</span><div class="hold-bar"></div></button>
+    <button class="hw-btn" data-btn="INPUT"><span class="kl">INPUT</span><span class="kh">Home: SKY<br>Menu: Select</span><div class="hold-bar"></div></button>
+    <button class="hw-btn" data-btn="AUTO"><span class="kl">AUTO</span><span class="kh">Tap: Clock Face<br>Edit: Next</span><div class="hold-bar"></div></button>
+    <button class="hw-btn pwr" data-btn="POWER"><span class="kl">POWER</span><span class="kh">Tap: Sleep/Back<br>Hold 3s: Stop AL</span><div class="hold-bar"></div></button>
+  </div>
+
+  <div class="sim-scenarios">
+    <span class="sc-lbl">Try Feature:</span>
+    <button class="sc-btn" data-sc="clock">Clock Home</button>
+    <button class="sc-btn" data-sc="sky">SKY Tracker</button>
+    <button class="sc-btn" data-sc="moon">INFO: MOON</button>
+    <button class="sc-btn" data-sc="alarm">Ring Alarm 1</button>
+    <button class="sc-btn" data-sc="shows">Shows (44)</button>
+    <button class="sc-btn" data-sc="snake">Play SNAKE</button>
+    <button class="sc-btn" data-sc="stats">PC Stats</button>
+    <button class="sc-btn" data-sc="timer">Timer</button>
+    <button class="sc-btn" data-sc="settings">Settings (16)</button>
+    <button class="sc-btn" data-sc="usbcut">Toggle Power Cut</button>
+  </div>
+
+  <div class="sim-controls">
+    <label><input type="checkbox" id="chk24h"> 24-Hour Mode (off = 12H w/ Sun &amp; Moon icon)</label>
+    <label><input type="checkbox" id="chkSmart"> Smart Night (freeze anims, 1/32 duty)</label>
+    <label>Sim Time: <input type="range" id="timeSlider" min="0" max="1439" value="625"> <span id="timeLabel" style="font-family:ui-monospace,monospace;font-weight:700;color:#fff;">10:25</span></label>
+    <button class="sc-btn" id="btnLiveTime">Use Real Time</button>
+  </div>
+</section>
+
+<div class="doc-wrap">
+
+  <!-- ==================== PAGE 1: COVER & OVERVIEW ==================== -->
+  <section class="page">
+    <div class="run-hdr">
+      <span>RP2040 DESKTOP TANK CLOCK</span>
+      <span class="tag">COMPLETE USER MANUAL · REV 3.0</span>
+    </div>
+
+    <div style="margin-top:6px;">
+      <span class="badge red">Interactive Hardware Manual</span>
+      <span class="badge dark" style="margin-left:5px;">40×8 Red LED · Dual-Core RP2040 · UPS Backed</span>
+      <h1>Desktop Tank Clock</h1>
+      <p style="font-size:10.5pt;color:var(--muted);max-width:95%;">
+        Complete operating guide for every owner—from one-page quick start basics, to daily alarms, games, <strong>44 ambient shows</strong>, the <strong>SKY Sun/Moon Tracker</strong>, integer <strong>Meeus Lunar Phase Engine</strong>, PC telemetry, and all <strong>16 settings</strong>.
+      </p>
+    </div>
+
+    <!-- Compact 3-Angle Hardware Illustration SVG -->
+    <div style="border:1.3px solid var(--border);border-radius:10px;padding:8px 10px;background:#fafbfc;margin:8px 0;">
+      <svg viewBox="0 0 720 310" style="width:100%;height:auto;display:block;" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="aluG" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#e3e6ea"/><stop offset="50%" stop-color="#cdd1d7"/><stop offset="100%" stop-color="#aeb4bc"/>
+          </linearGradient>
+        </defs>
+        <text x="16" y="18" font-family="system-ui,sans-serif" font-size="10.5" font-weight="800" fill="#18191c">1. FRONT VIEW — 40×8 RED LED MATRIX &amp; TOP-CENTER 6-KEY STRIP</text>
+        <rect x="216" y="28" width="32" height="7" rx="2" fill="#27292e"/><rect x="266" y="28" width="32" height="7" rx="2" fill="#27292e"/><rect x="316" y="28" width="32" height="7" rx="2" fill="#27292e"/><rect x="374" y="28" width="32" height="7" rx="2" fill="#27292e"/><rect x="424" y="28" width="32" height="7" rx="2" fill="#27292e"/><rect x="474" y="28" width="32" height="7" rx="2" fill="#d92b2b"/>
+        <rect x="96" y="35" width="528" height="128" rx="12" fill="url(#aluG)" stroke="#686d76" stroke-width="2"/>
+        <rect x="116" y="51" width="488" height="96" rx="7" fill="#100707" stroke="#2d2f34" stroke-width="2.5"/>
+        <!-- Module boundary guides -->
+        <line x1="213.6" y1="53" x2="213.6" y2="145" stroke="#2c1414" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="311.2" y1="53" x2="311.2" y2="145" stroke="#2c1414" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="408.8" y1="53" x2="408.8" y2="145" stroke="#2c1414" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="506.4" y1="53" x2="506.4" y2="145" stroke="#2c1414" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="165" y="104" text-anchor="middle" font-family="ui-monospace,monospace" font-size="13" font-weight="800" fill="#ff3b3b">MOD 0</text>
+        <text x="165" y="121" text-anchor="middle" font-family="ui-monospace,monospace" font-size="9" fill="#ff9e9e">AC / Sun-Moon</text>
+        <text x="360" y="106" text-anchor="middle" font-family="ui-monospace,monospace" font-size="22" font-weight="900" fill="#ff2a2a" letter-spacing="0.12em">10:25</text>
+        <text x="555" y="104" text-anchor="middle" font-family="ui-monospace,monospace" font-size="13" font-weight="800" fill="#ff3b3b">MOD 4</text>
+        <text x="555" y="121" text-anchor="middle" font-family="ui-monospace,monospace" font-size="9" fill="#ff9e9e">Bell / Secs</text>
+        <rect x="128" y="163" width="38" height="6" rx="2" fill="#2b2d32"/>
+        <rect x="554" y="163" width="38" height="6" rx="2" fill="#2b2d32"/>
+
+        <text x="16" y="192" font-family="system-ui,sans-serif" font-size="10.5" font-weight="800" fill="#18191c">2. TOP VIEW — 6 BUTTONS CENTERED ON TOP</text>
+        <rect x="96" y="200" width="528" height="44" rx="10" fill="url(#aluG)" stroke="#686d76" stroke-width="1.6"/>
+        <rect x="206" y="206" width="310" height="32" rx="6" fill="#bfc4cc" stroke="#898f99"/>
+        <g font-family="system-ui,sans-serif" font-size="8.2" font-weight="800" text-anchor="middle" fill="#fff">
+          <rect x="214" y="210" width="36" height="24" rx="4" fill="#27292e"/><text x="232" y="225">MENU</text>
+          <rect x="264" y="210" width="36" height="24" rx="4" fill="#27292e"/><text x="282" y="225">DOWN</text>
+          <rect x="314" y="210" width="36" height="24" rx="4" fill="#27292e"/><text x="332" y="225">UP</text>
+          <rect x="372" y="210" width="36" height="24" rx="4" fill="#27292e"/><text x="390" y="225">INPUT</text>
+          <rect x="422" y="210" width="36" height="24" rx="4" fill="#27292e"/><text x="440" y="225">AUTO</text>
+          <rect x="472" y="210" width="36" height="24" rx="4" fill="#d92b2b"/><text x="490" y="225">POWER</text>
+        </g>
+
+        <text x="16" y="266" font-family="system-ui,sans-serif" font-size="10.5" font-weight="800" fill="#18191c">3. REAR VIEW — USB-C POWER &amp; DATA INPUT + BUZZER</text>
+        <rect x="96" y="274" width="528" height="30" rx="8" fill="url(#aluG)" stroke="#686d76" stroke-width="1.5"/>
+        <rect x="338" y="280" width="44" height="18" rx="4" fill="#22252b"/>
+        <rect x="346" y="285" width="28" height="8" rx="4" fill="#0d0e11" stroke="#aeb4bc"/>
+        <text x="400" y="293" font-family="system-ui,sans-serif" font-size="9" font-weight="800" fill="#c81e1e">USB-C (5V UPS Charge + PC CLI / Stats)</text>
+        <text x="155" y="293" font-family="system-ui,sans-serif" font-size="9" font-weight="700" fill="#3a3f48">ACOUSTIC SLOTS</text>
+      </svg>
+    </div>
+
+    <div class="spec-strip">
+      <div class="spec-item"><div class="sl">Display</div><div class="sv">40×8 Red LED (5× MAX7219)</div></div>
+      <div class="spec-item"><div class="sl">Controls</div><div class="sv">6 Top-Center Keys</div></div>
+      <div class="spec-item"><div class="sl">Backup</div><div class="sv">USB-C + Li-ion UPS</div></div>
+      <div class="spec-item"><div class="sl">Time &amp; Memory</div><div class="sv">DS3231 RTC + 4KB EEPROM</div></div>
+    </div>
+
+    <div class="grid2" style="margin-top:8px;">
+      <div class="toc-box l1">
+        <h4>Level 1 — Quick Start Card</h4>
+        <ul>
+          <li>Updated 6-button home shortcuts (<span class="k">DOWN</span> DATE, <span class="k">UP</span> TEMP, <span class="k">INPUT</span> SKY)</li>
+          <li>Module [0] animated Sun / Meeus-synced Moon icon</li>
+          <li>Alarm Snooze vs. 3-second <span class="k pwr">POWER</span> Stop</li>
+          <li>Automatic Power-Cut / Battery Mode behavior</li>
+        </ul>
+      </div>
+      <div class="toc-box">
+        <h4>Level 2 — Everyday Operating Guide</h4>
+        <ul>
+          <li>All 8 Watch Faces &amp; 5 <code>INFO</code> Pages (incl. <code>MOON</code>)</li>
+          <li><code>VIEW_SKY</code> bust, parabolic arc, dusk stars &amp; module brightness</li>
+          <li>Alarms 1/2/3, Chime, Timer, Quick Timer, Stopwatch</li>
+          <li>6 Games, <strong>44 Ambient Shows</strong>, PC Stats &amp; <strong>16 Settings</strong></li>
+        </ul>
+      </div>
+    </div>
+    <div class="toc-box" style="margin-top:8px;">
+      <h4>Level 3 — Advanced, Diagnostics &amp; USB-C CLI</h4>
+      <div style="display:flex;gap:14px;font-size:8.2pt;color:#30343d;">
+        <ul style="flex:1;margin:0;padding-left:16px;">
+          <li>Desk Lock protection &amp; 2-second unlock</li>
+          <li>Hardware Self-Test codes &amp; 5 Reset scopes</li>
+        </ul>
+        <ul style="flex:1;margin:0;padding-left:16px;">
+          <li>USB-C Serial CLI (<code>SYNC</code>, <code>STAT</code>, <code>AL</code>, <code>SYS</code>, <code>TEST</code>, <code>EVENT</code>)</li>
+          <li>Troubleshooting &amp; long-term care tips</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== PAGE 2: LEVEL 1 QUICK START CARD ==================== -->
+  <section class="page">
+    <div class="run-hdr">
+      <span class="tag">LEVEL 1 — ONE-PAGE QUICK START CARD</span>
+      <span>KEEP NEAR YOUR CLOCK</span>
+    </div>
+
+    <table>
+      <thead>
+        <tr><th style="width:12%;">Key</th><th style="width:28%;">Tap on Clock Home</th><th style="width:30%;">Hold on Clock Home</th><th style="width:30%;">Inside Menus / Editors</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><span class="k">MENU</span></td><td>Open 9-item Top Menu</td><td><strong>2 s:</strong> Toggle Desk Lock</td><td>Back one level / Cancel</td></tr>
+        <tr><td><span class="k">DOWN</span></td><td>Quick-peek <strong>DATE</strong> (<code>INFO</code> pg 0)</td><td>—</td><td>Next item / Decrease value</td></tr>
+        <tr><td><span class="k">UP</span></td><td>Quick-peek <strong>TEMP</strong> (<code>INFO</code> pg 1)</td><td><strong>0.8 s:</strong> Next Watch Face</td><td>Previous item / Increase value</td></tr>
+        <tr><td><span class="k">INPUT</span></td><td>Open <strong>SKY</strong> Sun/Moon Tracker</td><td>—</td><td>Select / Confirm / Start-Pause</td></tr>
+        <tr><td><span class="k">AUTO</span></td><td>Cycle Watch Face</td><td>—</td><td>Next field in editors / Back</td></tr>
+        <tr><td><span class="k pwr">POWER</span></td><td>Sleep / Wake display</td><td><strong>3 s:</strong> Stop alarm / cancel snooze<br><strong>8 s:</strong> Reboot prompt</td><td>Back to previous menu</td></tr>
+      </tbody>
+    </table>
+
+    <div class="grid2">
+      <div class="card red">
+        <div class="card-t">When an Alarm Rings</div>
+        <ul>
+          <li><strong>Snooze (5 min):</strong> Tap <strong>any key except</strong> <span class="k pwr">POWER</span>.</li>
+          <li><strong>Stop Completely:</strong> Hold <span class="k pwr">POWER</span> for <strong>3 seconds</strong> until the progress bar fills → <span class="scr">ALARM OFF</span>.</li>
+          <li><strong>Cancel Snooze Early:</strong> On Clock Home, hold <span class="k pwr">POWER</span> for 3 s → <span class="scr">SNOOZE OFF</span>.</li>
+          <li><strong>Escalating Tone:</strong> 0–20 s gentle blip → 20–45 s double-beep → 45–90 s triple-beep → 90 s+ urgent (auto-stops at 3 min).</li>
+          <li><strong>Alarm 3 Gentle Mode:</strong> Soft double-pip every 30 s; tap any key to dismiss.</li>
+        </ul>
+      </div>
+      <div class="card amber">
+        <div class="card-t">Power Cut / Battery Mode</div>
+        <ul>
+          <li>When USB-C power drops, a retro <strong>USB unplugged</strong> animation plays (2 s), then the screen auto-sleeps to save the Li-ion UPS cell.</li>
+          <li>Brightness locks to ultra-dim <strong>1/32 duty</strong> (<code>0x00</code>) on battery.</li>
+          <li>Press any key for a <strong>5-second wake peek</strong>.</li>
+          <li>Games, Shows, and PC Stats show <span class="scr">ON BATTERY</span> and pause until USB returns.</li>
+          <li>Outage duration and total battery time are logged in <code>INFO → POWER</code>.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3>Display Zone Guide (12-Hour Classic Face)</h3>
+    <div class="grid3">
+      <div class="card soft">
+        <div class="card-t">Module [0] — Left Status</div>
+        <p style="font-size:8pt;">Shows the animated <strong>AC wave</strong> (USB) or <strong>Battery</strong> icon in the top-left. Below it (12H mode): animated <strong>3×3 Sun</strong> (<code>+</code> ↔ <code>×</code> every 800 ms) for AM, or <strong>Meeus-synced 3×3 Moon</strong> + twinkling star for PM. Freezes on battery/Smart Night.</p>
+      </div>
+      <div class="card soft">
+        <div class="card-t">Modules [1..3] — Time</div>
+        <p style="font-size:8pt;">Crisp HH:MM digits rendered with the selected font (8 options) and animated with your chosen <strong>Digit FX</strong> (<code>ROLL</code>, <code>DROP</code>, <code>RAIN</code>, <code>WIPE</code>, or <code>ODOMETER</code> carry ripple).</p>
+      </div>
+      <div class="card soft">
+        <div class="card-t">Module [4] — Right Badge</div>
+        <p style="font-size:8pt;">When an alarm is armed, shows the <strong>4×5 bell + digit (1/2/3)</strong> cycling every 3 s. While ringing, the clapper swings across all 4 columns and blinks rapidly.</p>
+      </div>
+    </div>
+
+    <h3>Top-Level Menu (9 Items)</h3>
+    <table>
+      <thead><tr><th>#</th><th>Menu Item</th><th>What It Opens</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td><strong>ALARMS</strong></td><td>Alarm 1, Alarm 2, Alarm 3 (alt-day/weekly/monthly/gentle), Hourly Chime (07:00–22:00)</td></tr>
+        <tr><td>2</td><td><strong>TIMER</strong></td><td>Countdown timer (Quick Timer presets: 1m, 3m, 5m, 10m, 15m, plus custom)</td></tr>
+        <tr><td>3</td><td><strong>STOPWATCH</strong></td><td>Elapsed timer with 0.1 s resolution (Start/Pause/Reset)</td></tr>
+        <tr><td>4</td><td><strong>GAMES</strong></td><td>6 Arcade games (USB only): Snake, Jump, Pong, Breakout, Space Impact, Dino Run</td></tr>
+        <tr><td>5</td><td><strong>SHOWS</strong></td><td><strong>44</strong> ambient &amp; AI shows (USB only), including <code>AQUARIUM</code> &amp; <code>LUNAR CYCLE</code></td></tr>
+        <tr><td>6</td><td><strong>PC STATS</strong></td><td>6-page live host telemetry dashboard (<code>4-QUAD</code>, <code>CPU</code>, <code>GPU</code>, <code>RAM</code>, <code>DISK</code>, <code>NET</code>)</td></tr>
+        <tr><td>7</td><td><strong>INFO</strong></td><td>5 pages: <code>DATE</code>, <code>TEMP</code> (w/ H/L &amp; MCU), <code>ALARMS</code>, <code>POWER</code>, <code>MOON</code></td></tr>
+        <tr><td>8</td><td><strong>SKY</strong></td><td>Compact bust Sun/Moon parabolic arc tracker, dusk stars &amp; per-module brightness</td></tr>
+        <tr><td>9</td><td><strong>SETTINGS</strong></td><td><strong>16</strong> configuration, customization, reset, reboot &amp; diagnostic tools</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ==================== SECTION 2: LEVEL 2 EVERYDAY GUIDE ==================== -->
+  <section class="flow-section">
+    <div class="run-hdr">
+      <span class="tag">LEVEL 2 — EVERYDAY OPERATING GUIDE</span>
+      <span>WATCH FACES, SKY, MOON &amp; INFO</span>
+    </div>
+
+    <h2>1. All 8 Watch Faces</h2>
+    <p>Cycle faces with <span class="k">AUTO</span> (tap) or <span class="k">UP</span> (hold 0.8 s) on Clock Home.</p>
+    <table>
+      <thead><tr><th>#</th><th>Face Name</th><th>Layout Description</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>Classic</td><td>Full HH:MM with Module [0] AC/Bat + Sun/Moon icon and right bell/alarm badge</td></tr>
+        <tr><td>1</td><td>Compact</td><td>HH:MM with half-height 3×4 seconds on the right side</td></tr>
+        <tr><td>2</td><td>Minimal</td><td>Clean centered HH:MM for distraction-free viewing</td></tr>
+        <tr><td>3</td><td>Progress</td><td>HH:MM + alarm badge + live 40-px seconds progress bar along row 7</td></tr>
+        <tr><td>4</td><td>Binary BCD</td><td>6-column Binary-Coded Decimal (<code>HH : MM : SS</code>) with left alarm badge</td></tr>
+        <tr><td>5</td><td>Day + Date</td><td>Alternates HH:MM (4 s) with <code>DOW DD</code> (2 s)</td></tr>
+        <tr><td>6</td><td>Wordish</td><td>Human-friendly readout at quarters (<code>OCK</code>, <code>QTR</code>, <code>HLF</code>, <code>15T</code>)</td></tr>
+        <tr><td>7</td><td>Neon Pulse</td><td>HH:MM + 1 Hz DS3231 SQW-synced sweeping ECG blip on row 7 (flat in Smart Night)</td></tr>
+      </tbody>
+    </table>
+
+    <h2>2. SKY Tracker (<code>VIEW_SKY</code>) &amp; Meeus Lunar Phase Engine</h2>
+    <div class="grid2">
+      <div class="card blue">
+        <div class="card-t">Compact Bust Sun &amp; Moon Arc</div>
+        <ul>
+          <li>Open from Clock Home with <span class="k">INPUT</span> (auto-returns after 8 s unless scrubbed) or via <code>MENU → SKY</code>.</li>
+          <li>A compact human bust stands at center bottom (rows 5–7, cols 18–20). Left or right hand raises toward the Sun/Moon when east or west.</li>
+          <li>Parabolic sky arc <code>y = (x-19)² × 6 / 361</code> spans cols 1–38 with dotted trails up to the current body position and an 800 ms intro sweep on USB.</li>
+          <li><strong>Scrub Time:</strong> Inside <code>SKY</code>, press <span class="k">UP</span> / <span class="k">DOWN</span> to step ±1 hour across day &amp; night.</li>
+          <li><strong>Dynamic Module Brightness:</strong> Each of the 5 MAX7219 modules brightens as the Sun (+4) or Moon (+2) passes overhead, falling off −1 per 6 columns.</li>
+        </ul>
+      </div>
+      <div class="card soft">
+        <div class="card-t">Stars &amp; Integer Meeus Moon</div>
+        <ul>
+          <li><strong>Dusk-to-Dawn Starfield:</strong> Progressive twinkling stars appear from <strong>18:00</strong> (2–4 stars), thicken through <strong>19:00</strong> (5–9), peak at <strong>20:00–03:59</strong> (10 stars), and fade at <strong>04:00–05:59</strong>.</li>
+          <li><strong>Meeus Lunar Math:</strong> Pure-integer Q8 orbital calculation (6 terms: <code>Mp</code>, <code>M</code>, <code>2D−Mp</code>, <code>2D</code>, <code>2Mp</code>, <code>D</code>; zero float/double).</li>
+          <li><strong>Synced Everywhere:</strong> Drives the Clock PM 3×3 Moon icon, <code>VIEW_SKY</code> night Moon, <code>INFO → MOON</code> 8×8 disc, and <code>SHOW_MOON</code> (<code>LUNAR CYCLE</code>).</li>
+          <li><em>Note:</em> DS3231 stores local time, so the phase matches UTC-based Meeus ephemeris within your local timezone offset.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>3. Five <code>INFO</code> Pages</h2>
+    <p>Quick-peek <code>DATE</code> with <span class="k">DOWN</span> or <code>TEMP</code> with <span class="k">UP</span> on Clock Home (auto-cycles through page 5 then returns to clock). Open via <code>MENU → INFO</code> to stay and step manually with <span class="k">UP</span> / <span class="k">DOWN</span>.</p>
+    <table>
+      <thead><tr><th>Page</th><th>Label</th><th>Displayed Data</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td><code>DATE</code></td><td>Full weekday, day, month, and year (e.g., <code>TUESDAY 22 DECEMBER 2026</code>)</td></tr>
+        <tr><td>1</td><td><code>TEMP</code></td><td>DS3231 temperature (calibrated), daily High/Low, and RP2040 internal MCU temperature</td></tr>
+        <tr><td>2</td><td><code>ALARMS</code></td><td>Active snooze remaining minutes, next armed Alarm (1/2/3), or <code>ALARMS OFF</code></td></tr>
+        <tr><td>3</td><td><code>POWER</code></td><td>Last outage minutes &amp; cumulative battery time, or <code>USB IN</code> / <code>ON BATTERY</code></td></tr>
+        <tr><td>4</td><td><code>MOON</code></td><td>2.5 s live 8×8 lunar disc + illumination <code>%</code>, then scrolls <code>NAME XX% DX/29</code></td></tr>
+      </tbody>
+    </table>
+
+    <h2>4. Complete List of All 44 Ambient Shows (USB Only)</h2>
+    <p style="font-size:8pt;color:var(--muted);">Click any show chip below to preview it in the simulator above!</p>
+    <div class="show-grid" id="showGrid"></div>
+
+    <h2>5. All 6 Arcade Games (USB Only)</h2>
+    <table>
+      <thead><tr><th>Game</th><th>Controls</th><th>Objective</th></tr></thead>
+      <tbody>
+        <tr><td><strong>SNAKE</strong></td><td>UP/DOWN/INPUT/AUTO steer</td><td>Eat food dots, grow longer without hitting walls or tail. <em>Playable in simulator!</em></td></tr>
+        <tr><td><strong>JUMP</strong></td><td>UP/INPUT jump</td><td>Auto-scrolling runner — jump over incoming blocks.</td></tr>
+        <tr><td><strong>PONG</strong></td><td>UP / DOWN paddle</td><td>Classic rally against AI paddle on 40×8 field.</td></tr>
+        <tr><td><strong>BREAKOUT</strong></td><td>UP / DOWN paddle</td><td>Clear brick rows using the bouncing ball.</td></tr>
+        <tr><td><strong>SPACE IMPACT</strong></td><td>UP/DOWN move · INPUT fire</td><td>Dodge enemies and shoot incoming waves.</td></tr>
+        <tr><td><strong>DINO RUN</strong></td><td>UP/INPUT jump</td><td>Endless cactus/bird obstacle sprint with increasing speed.</td></tr>
+      </tbody>
+    </table>
+
+    <h2>6. All 16 Settings (<code>MENU → SETTINGS</code>)</h2>
+    <table>
+      <thead><tr><th>#</th><th>Setting</th><th>Options / Behavior</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td><code>SET TIME</code></td><td>Edit Hour &amp; Minute (persisted to DS3231 RTC)</td></tr>
+        <tr><td>2</td><td><code>SET DATE</code></td><td>Edit Day-of-Week, Date, Month, Year</td></tr>
+        <tr><td>3</td><td><code>FORMAT</code></td><td><code>12 HOUR</code> (with Sun/Moon icon) or <code>24 HOUR</code></td></tr>
+        <tr><td>4</td><td><code>BRIGHTNESS</code></td><td>Auto 4-zone circadian USB brightness (<code>23:00</code> 0, <code>06:30</code> 1, <code>09:00</code> 2, <code>19:30</code> 1) or manual 0–15</td></tr>
+        <tr><td>5</td><td><code>SOUND</code></td><td><code>SOUND ON</code> / <code>SOUND OFF</code> (master buzzer mute for UI chirps/chimes)</td></tr>
+        <tr><td>6</td><td><code>DESK LOCK</code></td><td>Prevents accidental desk bumps; unlock by holding <span class="k">MENU</span> for 2 s</td></tr>
+        <tr><td>7</td><td><code>TEMP CAL</code></td><td>Temperature offset calibration for DS3231 sensor</td></tr>
+        <tr><td>8</td><td><code>SMART CLOCK</code></td><td>Night-window quiet mode (<code>23:00–06:29</code>): freezes anims, dims to 1/32, flattens ECG pulse</td></tr>
+        <tr><td>9</td><td><code>ANIM SPEED</code></td><td><code>SMOOTH</code>, <code>ZEN</code>, <code>CLASSIC</code>, <code>TURBO</code></td></tr>
+        <tr><td>10</td><td><code>DIGIT FX</code></td><td><code>ROLL</code>, <code>DROP</code>, <code>RAIN</code>, <code>WIPE</code>, <code>ODOMETER</code> (carry ripple)</td></tr>
+        <tr><td>11</td><td><code>FONT</code></td><td>8 fonts: <code>CLASSIC</code>, <code>IBM BIOS</code>, <code>ARCADE</code>, <code>SPECTRUM</code>, <code>CHUNKY 8X6</code>, <code>LIGHT 8X6</code>, <code>CHUNKY 8X</code>, <code>LIGHT 8X</code></td></tr>
+        <tr><td>12</td><td><code>SCROLL</code></td><td>Speed (<code>SCR NORMAL</code>, <code>SCR SLOW</code>, <code>SCR FAST</code>) &amp; mode (<code>PING-PONG</code> / <code>MARQUEE</code>)</td></tr>
+        <tr><td>13</td><td><code>RESET</code></td><td>5 scoped resets: <code>RESET SETTINGS</code>, <code>RESET ALARMS</code>, <code>RESET SCORES</code>, <code>RESET TELEMETRY</code>, <code>FACTORY RESET</code></td></tr>
+        <tr><td>14</td><td><code>REBOOT</code></td><td>Clean software reboot (confirm by holding <span class="k">INPUT</span>)</td></tr>
+        <tr><td>15</td><td><code>HARDWARE TEST</code></td><td>Factory self-test of RTC, EEPROM, MAX7219 chain, keypad ADC, buzzer, and USB detect</td></tr>
+        <tr><td>16</td><td><code>BUILD INFO</code></td><td>Firmware version, build date, and compile configuration readout</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ==================== SECTION 3: LEVEL 3 ADVANCED & CLI ==================== -->
+  <section class="flow-section">
+    <div class="run-hdr">
+      <span class="tag">LEVEL 3 — ADVANCED, CLI &amp; TROUBLESHOOTING</span>
+      <span>USB-C SERIAL &amp; CARE</span>
+    </div>
+
+    <h2>7. USB-C Serial CLI Reference (115200 baud)</h2>
+    <p>Plug the rear USB-C port into a computer and open any serial terminal (CDC ACM).</p>
+    <div class="code-blk">SYNC YYYY-MM-DD HH:MM:SS [DOW]   — Sync DS3231 RTC time &amp; date (DOW: 1=Sun..7=Sat)
+STAT                             — Print RTC, temp, battery, alarm &amp; uptime status
+TEST                             — Trigger hardware self-test report
+AL &lt;1|2|3&gt; &lt;ON|OFF&gt; HH:MM        — Configure &amp; arm/disarm alarms remotely
+SYS cpu gpu ram disk dl ul       — Feed live telemetry into PC STATS dashboard (expires after 5 s)
+EVENT &lt;ADD|LIST|DEL&gt; ...         — Manage stored calendar events</div>
+
+    <h2>8. Troubleshooting &amp; Care</h2>
+    <table>
+      <thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
+      <tbody>
+        <tr><td><span class="scr">NO HOST</span> in PC STATS</td><td>No <code>SYS</code> packet received in last 5 s</td><td>Connect rear USB-C to PC and run the telemetry feeder script.</td></tr>
+        <tr><td><span class="scr">ON BATTERY</span> blocks Games/Shows</td><td>Power-save interlock active</td><td>Plug in 5V USB-C power; animations resume automatically.</td></tr>
+        <tr><td><span class="scr">LOCKED</span> on key press</td><td>Desk Lock is enabled</td><td>Hold <span class="k">MENU</span> for 2 seconds until <span class="scr">UNLOCKED</span> appears.</td></tr>
+        <tr><td><span class="scr">NO RTC</span> warning</td><td>DS3231 I²C bus unresponsive</td><td>Run <code>SETTINGS → HARDWARE TEST</code> and check coin cell/wiring.</td></tr>
+        <tr><td><span class="scr">KEY ERR</span></td><td>Stuck button or ADC drift</td><td>Release all top keys; inspect for debris under keypad caps.</td></tr>
+        <tr><td>Moon phase off by ~1 day</td><td>DS3231 holds local time, Meeus expects UTC</td><td>Normal within ±TZ offset; phase tracks smoothly every day.</td></tr>
+      </tbody>
+    </table>
+
+    <div class="card green" style="margin-top:8px;">
+      <div class="card-t">Care &amp; Maintenance</div>
+      <ul>
+        <li>Clean the aluminum body and dark glass bezel with a dry microfiber cloth. Avoid liquid sprays near the top keypad well or rear buzzer slots.</li>
+        <li>Keep the clock on 5V USB-C for continuous ambient shows and automatic UPS cell top-up.</li>
+        <li>EEPROM settings survive full power loss and firmware updates; use <code>SETTINGS → RESET</code> only if you intentionally want to clear data.</li>
+      </ul>
+    </div>
+  </section>
+
+</div>
+
+<script>
+// ==================== RP2040 TANK CLOCK JS SIMULATOR ====================
+(function(){
+  const COLS = 40, ROWS = 8;
+  const svg = document.getElementById('ledSvg');
+  const ns = 'http://www.w3.org/2000/svg';
+  const ledOff = [], ledGlow = [], ledOn = [];
+  const fb = Array.from({length: 5}, () => new Uint8Array(8));
+  let modBrt = [2, 2, 2, 2, 2];
+
+  // Build 40x8 LED SVG pool once (zero DOM churn per frame)
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const cx = 5 + x * 10;
+      const cy = 7 + y * 10;
+      const bg = document.createElementNS(ns, 'circle');
+      bg.setAttribute('cx', cx); bg.setAttribute('cy', cy); bg.setAttribute('r', '2.8');
+      bg.setAttribute('fill', '#241111');
+      svg.appendChild(bg);
+      const gl = document.createElementNS(ns, 'circle');
+      gl.setAttribute('cx', cx); gl.setAttribute('cy', cy); gl.setAttribute('r', '4.8');
+      gl.setAttribute('fill', '#ff1a1a'); gl.setAttribute('opacity', '0');
+      svg.appendChild(gl);
+      const fg = document.createElementNS(ns, 'circle');
+      fg.setAttribute('cx', cx); fg.setAttribute('cy', cy); fg.setAttribute('r', '3.3');
+      fg.setAttribute('fill', '#ff2b2b'); fg.setAttribute('opacity', '0');
+      svg.appendChild(fg);
+      const i = y * COLS + x;
+      ledOff[i] = bg; ledGlow[i] = gl; ledOn[i] = fg;
+    }
+  }
+  // Subtle module divider lines
+  for (let m = 1; m < 5; m++) {
+    const ln = document.createElementNS(ns, 'line');
+    ln.setAttribute('x1', m * 80); ln.setAttribute('x2', m * 80);
+    ln.setAttribute('y1', 2); ln.setAttribute('y2', 82);
+    ln.setAttribute('stroke', '#180808'); ln.setAttribute('stroke-width', '0.8');
+    svg.appendChild(ln);
+  }
+
+  function clearFb(){ for (let m=0;m<5;m++) fb[m].fill(0); }
+  function px(x,y){
+    if (x>=0 && x<40 && y>=0 && y<8) fb[x>>3][y] |= (0x80 >> (x&7));
+  }
+  function getPx(x,y){
+    if (x<0||x>=40||y<0||y>=8) return false;
+    return (fb[x>>3][y] & (0x80 >> (x&7))) !== 0;
+  }
+  function flush(){
+    for (let y=0;y<8;y++){
+      for (let x=0;x<40;x++){
+        const i = y*40+x;
+        const on = !state.dispSleep && getPx(x,y);
+        if (on) {
+          const b = modBrt[x>>3];
+          const op = 0.28 + (b / 15) * 0.72;
+          ledOn[i].setAttribute('opacity', op.toFixed(2));
+          ledGlow[i].setAttribute('opacity', (op * 0.34).toFixed(2));
+        } else {
+          ledOn[i].setAttribute('opacity', '0');
+          ledGlow[i].setAttribute('opacity', '0');
+        }
+      }
+    }
+  }
+
+  // Compact crisp 5x7 font (uppercase, digits, punctuation)
+  const F5 = {
+    ' ': [0x00,0x00,0x00],
+    '0': [0x3E,0x51,0x49,0x45,0x3E], '1': [0x00,0x42,0x7F,0x40,0x00],
+    '2': [0x42,0x61,0x51,0x49,0x46], '3': [0x21,0x41,0x45,0x4B,0x31],
+    '4': [0x18,0x14,0x12,0x7F,0x10], '5': [0x27,0x45,0x45,0x45,0x39],
+    '6': [0x3C,0x4A,0x49,0x49,0x30], '7': [0x01,0x71,0x09,0x05,0x03],
+    '8': [0x36,0x49,0x49,0x49,0x36], '9': [0x06,0x49,0x49,0x29,0x1E],
+    ':': [0x00,0x36,0x36,0x00],      '.': [0x00,0x60,0x60,0x00],
+    '-': [0x08,0x08,0x08,0x08],      '/': [0x20,0x10,0x08,0x04,0x02],
+    '%': [0x23,0x13,0x08,0x64,0x62], '!': [0x00,0x00,0x5F,0x00,0x00],
+    'A': [0x7E,0x11,0x11,0x11,0x7E], 'B': [0x7F,0x49,0x49,0x49,0x36],
+    'C': [0x3E,0x41,0x41,0x41,0x22], 'D': [0x7F,0x41,0x41,0x22,0x1C],
+    'E': [0x7F,0x49,0x49,0x49,0x41], 'F': [0x7F,0x09,0x09,0x09,0x01],
+    'G': [0x3E,0x41,0x49,0x49,0x7A], 'H': [0x7F,0x08,0x08,0x08,0x7F],
+    'I': [0x00,0x41,0x7F,0x41,0x00], 'J': [0x20,0x40,0x41,0x3F,0x01],
+    'K': [0x7F,0x08,0x14,0x22,0x41], 'L': [0x7F,0x40,0x40,0x40,0x40],
+    'M': [0x7F,0x02,0x0C,0x02,0x7F], 'N': [0x7F,0x04,0x08,0x10,0x7F],
+    'O': [0x3E,0x41,0x41,0x41,0x3E], 'P': [0x7F,0x09,0x09,0x09,0x06],
+    'Q': [0x3E,0x41,0x51,0x21,0x5E], 'R': [0x7F,0x09,0x19,0x29,0x46],
+    'S': [0x46,0x49,0x49,0x49,0x31], 'T': [0x01,0x01,0x7F,0x01,0x01],
+    'U': [0x3F,0x40,0x40,0x40,0x3F], 'V': [0x1F,0x20,0x40,0x20,0x1F],
+    'W': [0x3F,0x40,0x38,0x40,0x3F], 'X': [0x63,0x14,0x08,0x14,0x63],
+    'Y': [0x07,0x08,0x70,0x08,0x07], 'Z': [0x61,0x51,0x49,0x45,0x43],
+  };
+  function textWidth(str){
+    let w = 0;
+    for (const ch of String(str).toUpperCase()) { w += (F5[ch] || F5[' ']).length + 1; }
+    return w > 0 ? w - 1 : 0;
+  }
+  function drawChar(x, y, ch){
+    const g = F5[String(ch).toUpperCase()] || F5[' '];
+    for (let c=0;c<g.length;c++) for (let r=0;r<7;r++) if (g[c] & (1<<r)) px(x+c, y+r);
+    return g.length;
+  }
+  function drawText(x, y, str){
+    let cx = x;
+    for (const ch of String(str)) { cx += drawChar(cx, y, ch) + 1; }
+  }
+  function drawCentered(str, y=0){
+    const w = textWidth(str);
+    drawText(Math.max(0, Math.floor((40 - w) / 2)), y, str);
+  }
+  function drawOrScroll(str, now, y=0){
+    const w = textWidth(str);
+    if (w <= 40) { drawCentered(str, y); return; }
+    const span = w - 40;
+    const lead = 600, step = 45, tail = 600;
+    const half = span * step;
+    const cycle = lead + half + tail + half;
+    const t = now % cycle;
+    let off = 0;
+    if (t < lead) off = 0;
+    else if (t < lead + half) off = Math.floor((t - lead) / step);
+    else if (t < lead + half + tail) off = span;
+    else off = span - Math.floor((t - lead - half - tail) / step);
+    drawText(-off, y, str);
+  }
+
+  // Mini 3x4 digits & labels
+  const D34 = [
+    [7,5,5,7],[2,6,2,7],[6,1,2,7],[7,3,1,7],[5,7,1,1],
+    [7,6,1,6],[4,7,5,7],[7,1,2,2],[7,7,5,7],[7,7,1,7]
+  ];
+  const AL35 = [[2,6,2,2,7],[7,1,7,4,7],[7,1,3,1,7]];
+  const SYSLBL = [[7,4,4,7],[6,5,6,5],[6,5,5,6],[5,7,7,5]];
+  function draw3x4(x,y,rows){
+    for (let r=0;r<4;r++) for (let c=0;c<3;c++) if (rows[r] & (1<<(2-c))) px(x+c, y+r);
+  }
+  function drawAC(x,y,phase){
+    const frames = [[4,2,1],[0,5,2],[1,2,4],[2,5,0]];
+    const f = frames[phase & 3];
+    for (let r=0;r<3;r++) for (let c=0;c<3;c++) if (f[r] & (1<<(2-c))) px(x+c, y+r);
+  }
+  function drawBat(x,y){
+    const f = [2,7,7];
+    for (let r=0;r<3;r++) for (let c=0;c<3;c++) if (f[r] & (1<<(2-c))) px(x+c, y+r);
+  }
+  function drawBell(x,y,id,ringing,now){
+    const vis = !ringing || ((Math.floor(now/200)&1)===0);
+    if (vis) {
+      px(x+1,y); px(x+2,y); px(x+1,y+1); px(x+2,y+1);
+      for (let r=2;r<=3;r++) for (let c=0;c<4;c++) px(x+c,y+r);
+      const sw = [0,1,2,3,2,1];
+      px(x + (ringing ? sw[Math.floor(now/110)%6] : 1), y+4);
+      const dr = AL35[Math.max(0,Math.min(2,id-1))];
+      for (let r=0;r<5;r++) for (let c=0;c<3;c++) if (dr[r] & (1<<(2-c))) px(x+5+c, y+r);
+    }
+  }
+
+  // Meeus lunar phase (floating JS equivalent matching firmware Q8)
+  function moonPhase(y, m, d, hr, min){
+    let Y = y, M = m;
+    if (M <= 2) { Y -= 1; M += 12; }
+    const A = Math.floor(Y / 100);
+    const B = 2 - A + Math.floor(A / 4);
+    const jd = Math.floor(365.25*(Y+4716)) + Math.floor(30.6001*(M+1)) + d + (hr + min/60)/24 + B - 1524.5;
+    const T = (jd - 2451545.0) / 36525.0;
+    const r = a => a * Math.PI / 180;
+    const D = 297.8501921 + 445267.1114034*T;
+    const Sm = 357.5291092 + 35999.0502909*T;
+    const Mm = 134.9633964 + 477198.8675055*T;
+    let e = D + 6.289*Math.sin(r(Mm)) - 2.1*Math.sin(r(Sm)) - 1.274*Math.sin(r(2*D-Mm)) - 0.658*Math.sin(r(2*D)) - 0.214*Math.sin(r(2*Mm)) - 0.11*Math.sin(r(D));
+    e = ((e % 360) + 360) % 360;
+    const q = Math.round(e / 360 * 255) & 255;
+    const pct = Math.round(50 * (1 - Math.cos(r(e))));
+    const age = Math.round(e / 360 * 29.53);
+    const oct = Math.floor(((e + 22.5) / 45)) & 7;
+    const names = ['NEW MOON','WAX CRESC','FIRST QTR','WAX GIBB','FULL MOON','WAN GIBB','LAST QTR','WAN CRESC'];
+    return { q, pct, age, oct, name: names[oct] };
+  }
+  function drawMoon3x3(cx, cy, oct, starOn){
+    // Synced compact 3x3 phase glyph
+    if (oct === 0) { if (starOn) px(cx+1,cy-1); px(cx,cy+1); return; }
+    if (oct === 4) { px(cx,cy-1); px(cx-1,cy); px(cx,cy); px(cx+1,cy); px(cx,cy+1); return; }
+    if (oct <= 3) { px(cx,cy-1); px(cx+1,cy); px(cx,cy+1); if (oct>=2) px(cx,cy); if (starOn) px(cx-1,cy-1); }
+    else { px(cx,cy-1); px(cx-1,cy); px(cx,cy+1); if (oct<=6) px(cx,cy); if (starOn) px(cx+1,cy-1); }
+  }
+  function drawSun3x3(cx, cy, diag){
+    px(cx, cy);
+    const dirs = diag ? [[-1,-1],[1,-1],[-1,1],[1,1]] : [[0,-1],[0,1],[-1,0],[1,0]];
+    for (const [dx,dy] of dirs) px(cx+dx, cy+dy);
+  }
+  function drawMoonDisc8x8(ox, q){
+    const ph = (q / 256) * Math.PI * 2;
+    for (let y=0;y<8;y++){
+      for (let x=0;x<8;x++){
+        const nx = (x - 3.5) / 3.7, ny = (y - 3.5) / 3.7;
+        if (nx*nx + ny*ny > 1.0) continue;
+        const nz = Math.sqrt(Math.max(0, 1 - nx*nx - ny*ny));
+        const dot = nx * Math.sin(ph) - nz * Math.cos(ph);
+        if (dot > 0) px(ox + x, y);
+      }
+    }
+  }
+
+  // Menus & Shows (exact dev firmware lists)
+  const TOP_MENU = ['ALARMS','TIMER','STOPWATCH','GAMES','SHOWS','PC STATS','INFO','SKY','SETTINGS'];
+  const ALARMS_LIST = ['ALARM 1','ALARM 2','ALARM 3','HOURLY CHIME'];
+  const GAMES_LIST = ['SNAKE','JUMP','PONG','BREAKOUT','SPACE IMPACT','DINO RUN'];
+  const SHOWS_LIST = [
+    ['RAIN','Falling rain'], ['WAVE','Sine wave'], ['GAME OF LIFE','Conway CA'], ['STARS','Twinkle field'],
+    ['SAKURA','Drifting petals'], ['KAMEHAMEHA','Beam charge'], ['NEKO','Walking cat'], ['SWASTIK','Sacred glyph'],
+    ['OM','Sacred emblem'], ['JAGANNATH','Iconic face'], ['TRISHUL','Trident motif'], ['DIYA','Oil lamp flame'],
+    ['BREATHE','Calm pulse'], ['BREAKOUT','Auto bricks'], ['BOUNCE','Bouncing ball'], ['HORIZON','Sun line'],
+    ['SCANNER','Larson sweep'], ['EQUALIZER','Audio bars'], ['FIREWORKS','Burst sparks'], ['WARP','Starfield zoom'],
+    ['PENDULUM','Swinging arc'], ['HELIX','Double DNA'], ['RIPPLES','Water rings'], ['FIREFLIES','Soft float'],
+    ['LAVA','Rising blobs'], ['WATER','Liquid surface'], ['SAND','Falling grains'], ['CRADLE','Newton balls'],
+    ['ORBIT','Twin planets'], ['STRING','Plucked wave'], ['FIRE','Campfire glow'], ['MATRIX','Digital rain'],
+    ['LANGTON ANT','Emergent ant'], ['MAZE','Path walker'], ['SORTING','Bubble bars'], ['HEART','Beat icon'],
+    ['ECG','Heart trace'], ['AI SNAKE','Auto snake'], ['AI JUMP','Auto runner'], ['AI PONG','Auto rally'],
+    ['AI SPACE','Auto shooter'], ['AI DINO','Auto dino'], ['AQUARIUM','Swimming fish'], ['LUNAR CYCLE','Full Meeus moon']
+  ];
+  const SETTINGS_LIST = [
+    'SET TIME','SET DATE','FORMAT','BRIGHTNESS','SOUND','DESK LOCK','TEMP CAL','SMART CLOCK',
+    'ANIM SPEED','DIGIT FX','FONT','SCROLL','RESET','REBOOT','HARDWARE TEST','BUILD INFO'
+  ];
+  const INFO_LABELS = ['DATE','TEMP','ALARMS','POWER','MOON'];
+  const SYS_LABELS = ['4-QUAD','CPU','GPU','RAM','DISK','NET'];
+  const FACE_NAMES = ['CLASSIC','COMPACT','MINIMAL','PROGRESS','BCD BINARY','DAY+DATE','WORDISH','NEON PULSE'];
+  const FX_NAMES = ['ROLL','DROP','RAIN','WIPE','ODOMETER'];
+  const FONT_NAMES = ['CLASSIC','IBM BIOS','ARCADE','SPECTRUM','CHUNKY 8X6','LIGHT 8X6','CHUNKY 8X','LIGHT 8X'];
+  const SPD_NAMES = ['SMOOTH','ZEN','CLASSIC','TURBO'];
+
+  // Populate clickable 44-show grid in the manual body
+  const showGrid = document.getElementById('showGrid');
+  SHOWS_LIST.forEach(([name, desc], idx) => {
+    const d = document.createElement('div');
+    d.className = 'show-chip';
+    d.innerHTML = `<strong>${idx+1}. ${name}</strong><span>${desc}</span>`;
+    d.addEventListener('click', () => {
+      if (!state.usb) state.usb = true;
+      state.screen = 'PLAY_SHOW';
+      state.subIdx = idx;
+      state.showEnterMs = performance.now();
+      document.getElementById('simulator').scrollIntoView({behavior:'smooth', block:'start'});
+      updatePills();
+    });
+    showGrid.appendChild(d);
+  });
+
+  // Simulator State
+  const nowReal = new Date();
+  const state = {
+    screen: 'CLOCK',
+    face: 0,
+    fmt24: false,
+    usb: true,
+    smart: false,
+    locked: false,
+    sound: true,
+    dispSleep: false,
+    alarmArmed: [true, false, false],
+    alarmRinging: 0,
+    snoozeMin: 0,
+    fxIdx: 4,
+    fontIdx: 0,
+    spdIdx: 0,
+    topIdx: 0,
+    subIdx: 0,
+    infoPage: 0,
+    sysPage: 0,
+    skyHrOff: 0,
+    skyEnterMs: 0,
+    infoEnterMs: 0,
+    showEnterMs: 0,
+    hudStr: '',
+    hudUntil: 0,
+    useRealTime: false,
+    simMin: 10*60 + 25,
+    timerSec: 180,
+    timerRun: false,
+    timerLastMs: 0,
+    swMs: 0,
+    swRun: false,
+    swLastMs: 0,
+    snake: { body: [[10,4],[9,4],[8,4]], dir: [1,0], food: [24,3], tick: 0, score: 0 },
+    slide: { oldS:'', newS:'', start:0, dur:220, dir:1 },
+    usbAnimUntil: 0,
+    usbAnimPlug: true,
+    holdPct: 0,
+    rebootHold: false
+  };
+
+  function getClockTime(){
+    if (state.useRealTime) {
+      const d = new Date();
+      return { y:d.getFullYear(), mo:d.getMonth()+1, dt:d.getDate(), dw:d.getDay(), h:d.getHours(), m:d.getMinutes(), s:d.getSeconds() };
+    }
+    const total = ((state.simMin % 1440) + 1440) % 1440;
+    const h = Math.floor(total / 60), m = total % 60;
+    const s = Math.floor(performance.now() / 1000) % 60;
+    return { y:2026, mo:12, dt:22, dw:2, h, m, s };
+  }
+
+  function startSlide(oldS, newS, dir=1){
+    state.slide = { oldS, newS, start: performance.now(), dur: 220, dir };
+  }
+  function showHud(str, dur=1300){
+    state.hudStr = str;
+    state.hudUntil = performance.now() + dur;
+  }
+
+  function isNight(h, m){ return (h >= 23 || h < 6 || (h === 6 && m < 30)); }
+  function baseBrightness(h, m){
+    if (!state.usb) return 0;
+    if (state.smart && isNight(h, m)) return 0;
+    if (h >= 23 || h < 6 || (h === 6 && m < 30)) return 0;
+    if (h < 9) return 1;
+    if (h < 19 || (h === 19 && m < 30)) return 2;
+    return 1;
+  }
+
+  function updatePills(){
+    document.getElementById('pillScreen').textContent = 'SCREEN: ' + state.screen;
+    document.getElementById('pillFace').textContent = 'FACE: ' + FACE_NAMES[state.face];
+    document.getElementById('pillPower').textContent = state.usb ? 'USB 5V' : 'ON BATTERY';
+    const pa = document.getElementById('pillAlarm');
+    if (state.alarmRinging) { pa.style.display='inline-block'; pa.textContent='ALARM '+state.alarmRinging+' RINGING'; }
+    else if (state.snoozeMin > 0) { pa.style.display='inline-block'; pa.textContent='SNOOZE '+state.snoozeMin+'M'; }
+    else pa.style.display='none';
+    document.getElementById('pillModBrt').textContent = 'MOD BRT: [' + modBrt.join(',') + ']';
+
+    const hints = {
+      CLOCK: 'Clock Home: ↓ DATE · ↑ TEMP · INPUT SKY · MENU Open · AUTO Face',
+      INFO: 'INFO: ↓/↑ Next/Prev Page (DATE/TEMP/ALARMS/POWER/MOON) · MENU Back',
+      SKY: 'SKY: ↑/↓ Scrub ±1h · MENU/INPUT Back',
+      TOP_MENU: 'TOP MENU: ↓/↑ Scroll · INPUT Enter · MENU Home',
+      SUB_ALRMS: 'ALARMS: ↓/↑ Select · INPUT Toggle · MENU Back',
+      SUB_SHOW: 'SHOWS (44): ↓/↑ Browse · INPUT Play · MENU Back',
+      PLAY_SHOW: 'PLAYING SHOW: ↓/↑ Prev/Next Show · MENU Back',
+      SUB_GAMES: 'GAMES (6): ↓/↑ Browse · INPUT Play · MENU Back',
+      PLAY_GAME: 'SNAKE: ↑/↓/INPUT/AUTO Steer · MENU Exit',
+      SYS_STATS: 'PC STATS: ↓/↑ Switch Page (4-QUAD/CPU/GPU/RAM/DISK/NET) · MENU Back',
+      TIMER: 'TIMER: ↑/↓ ±1m · INPUT Start/Pause · MENU Back',
+      STOPWATCH: 'STOPWATCH: INPUT Start/Pause · DOWN Reset · MENU Back',
+      SUB_SETUP: 'SETTINGS (16): ↓/↑ Browse · INPUT Toggle/Preview · MENU Back'
+    };
+    document.getElementById('simHint').textContent = hints[state.screen] || 'Use MENU to go back';
+  }
+
+  // Button handlers (tap & hold)
+  function onTap(b){
+    const now = performance.now();
+    if (state.dispSleep && b !== 'POWER') {
+      state.dispSleep = false;
+      return;
+    }
+    if (state.locked && b !== 'MENU') {
+      showHud('LOCKED', 1000);
+      return;
+    }
+    if (state.alarmRinging) {
+      if (b !== 'POWER') {
+        state.alarmRinging = 0;
+        state.snoozeMin = 5;
+        showHud('Z z Z', 2000);
+      } else {
+        showHud('HOLD 3S STOP', 1200);
+      }
+      updatePills();
+      return;
+    }
+    switch (state.screen) {
+      case 'CLOCK':
+        if (b === 'MENU') { state.screen='TOP_MENU'; state.topIdx=0; startSlide('CLOCK', TOP_MENU[0], 1); }
+        else if (b === 'DOWN') { state.screen='INFO'; state.infoPage=0; state.infoEnterMs=now; startSlide('CLOCK','DATE',1); }
+        else if (b === 'UP') { state.screen='INFO'; state.infoPage=1; state.infoEnterMs=now; startSlide('CLOCK','TEMP',1); }
+        else if (b === 'INPUT') { state.screen='SKY'; state.skyHrOff=0; state.skyEnterMs=now; }
+        else if (b === 'AUTO') { state.face = (state.face + 1) % FACE_NAMES.length; showHud(FACE_NAMES[state.face], 900); }
+        else if (b === 'POWER') { state.dispSleep = !state.dispSleep; }
+        break;
+      case 'INFO':
+        if (b === 'DOWN') { const o=INFO_LABELS[state.infoPage]; state.infoPage=(state.infoPage+1)%5; state.infoEnterMs=now; startSlide(o,INFO_LABELS[state.infoPage],1); }
+        else if (b === 'UP') { const o=INFO_LABELS[state.infoPage]; state.infoPage=(state.infoPage+4)%5; state.infoEnterMs=now; startSlide(o,INFO_LABELS[state.infoPage],-1); }
+        else state.screen='CLOCK';
+        break;
+      case 'SKY':
+        if (b === 'UP') state.skyHrOff = (state.skyHrOff + 1) % 24;
+        else if (b === 'DOWN') state.skyHrOff = (state.skyHrOff + 23) % 24;
+        else state.screen='CLOCK';
+        break;
+      case 'TOP_MENU':
+        if (b === 'DOWN') { const o=TOP_MENU[state.topIdx]; state.topIdx=(state.topIdx+1)%9; startSlide(o,TOP_MENU[state.topIdx],1); }
+        else if (b === 'UP') { const o=TOP_MENU[state.topIdx]; state.topIdx=(state.topIdx+8)%9; startSlide(o,TOP_MENU[state.topIdx],-1); }
+        else if (b === 'MENU' || b === 'POWER') state.screen='CLOCK';
+        else if (b === 'INPUT') {
+          if (!state.usb && (state.topIdx===3 || state.topIdx===4 || state.topIdx===5)) { showHud('ON BATTERY', 1400); break; }
+          state.subIdx = 0;
+          if (state.topIdx===0) state.screen='SUB_ALRMS';
+          else if (state.topIdx===1) state.screen='TIMER';
+          else if (state.topIdx===2) state.screen='STOPWATCH';
+          else if (state.topIdx===3) state.screen='SUB_GAMES';
+          else if (state.topIdx===4) state.screen='SUB_SHOW';
+          else if (state.topIdx===5) { state.screen='SYS_STATS'; state.sysPage=0; }
+          else if (state.topIdx===6) { state.screen='INFO'; state.infoPage=0; state.infoEnterMs=now; }
+          else if (state.topIdx===7) { state.screen='SKY'; state.skyHrOff=0; state.skyEnterMs=now; }
+          else state.screen='SUB_SETUP';
+        }
+        break;
+      case 'SUB_ALRMS':
+        if (b==='DOWN') state.subIdx=(state.subIdx+1)%4;
+        else if (b==='UP') state.subIdx=(state.subIdx+3)%4;
+        else if (b==='INPUT') {
+          if (state.subIdx < 3) {
+            state.alarmArmed[state.subIdx] = !state.alarmArmed[state.subIdx];
+            showHud('AL'+(state.subIdx+1)+(state.alarmArmed[state.subIdx]?' ON':' OFF'), 1000);
+          } else showHud('CHIME TOGGLED', 1000);
+        } else state.screen='TOP_MENU';
+        break;
+      case 'SUB_SHOW':
+        if (b==='DOWN') state.subIdx=(state.subIdx+1)%SHOWS_LIST.length;
+        else if (b==='UP') state.subIdx=(state.subIdx+SHOWS_LIST.length-1)%SHOWS_LIST.length;
+        else if (b==='INPUT') { state.screen='PLAY_SHOW'; state.showEnterMs=now; }
+        else state.screen='TOP_MENU';
+        break;
+      case 'PLAY_SHOW':
+        if (b==='DOWN') { state.subIdx=(state.subIdx+1)%SHOWS_LIST.length; state.showEnterMs=now; }
+        else if (b==='UP') { state.subIdx=(state.subIdx+SHOWS_LIST.length-1)%SHOWS_LIST.length; state.showEnterMs=now; }
+        else state.screen='SUB_SHOW';
+        break;
+      case 'SUB_GAMES':
+        if (b==='DOWN') state.subIdx=(state.subIdx+1)%GAMES_LIST.length;
+        else if (b==='UP') state.subIdx=(state.subIdx+GAMES_LIST.length-1)%GAMES_LIST.length;
+        else if (b==='INPUT') {
+          if (state.subIdx === 0) {
+            state.snake = { body:[[10,4],[9,4],[8,4]], dir:[1,0], food:[24,3], tick:0, score:0 };
+            state.screen = 'PLAY_GAME';
+          } else showHud('PLAYING '+GAMES_LIST[state.subIdx], 1300);
+        } else state.screen='TOP_MENU';
+        break;
+      case 'PLAY_GAME':
+        if (b==='UP' && state.snake.dir[1]!==1) state.snake.dir=[0,-1];
+        else if (b==='DOWN' && state.snake.dir[1]!==-1) state.snake.dir=[0,1];
+        else if (b==='INPUT' && state.snake.dir[0]!==1) state.snake.dir=[-1,0];
+        else if (b==='AUTO' && state.snake.dir[0]!==-1) state.snake.dir=[1,0];
+        else if (b==='MENU' || b==='POWER') state.screen='SUB_GAMES';
+        break;
+      case 'SYS_STATS':
+        if (b==='DOWN') state.sysPage=(state.sysPage+1)%6;
+        else if (b==='UP') state.sysPage=(state.sysPage+5)%6;
+        else state.screen='TOP_MENU';
+        break;
+      case 'TIMER':
+        if (b==='UP') state.timerSec = Math.min(3599, state.timerSec + 60);
+        else if (b==='DOWN') state.timerSec = Math.max(0, state.timerSec - 60);
+        else if (b==='INPUT') { state.timerRun = !state.timerRun; state.timerLastMs = now; }
+        else state.screen='TOP_MENU';
+        break;
+      case 'STOPWATCH':
+        if (b==='INPUT') { state.swRun = !state.swRun; state.swLastMs = now; }
+        else if (b==='DOWN') { state.swMs = 0; state.swRun = false; }
+        else state.screen='TOP_MENU';
+        break;
+      case 'SUB_SETUP':
+        if (b==='DOWN') state.subIdx=(state.subIdx+1)%SETTINGS_LIST.length;
+        else if (b==='UP') state.subIdx=(state.subIdx+SETTINGS_LIST.length-1)%SETTINGS_LIST.length;
+        else if (b==='INPUT') {
+          if (state.subIdx===2) { state.fmt24=!state.fmt24; document.getElementById('chk24h').checked=state.fmt24; showHud(state.fmt24?'24 HOUR':'12 HOUR', 1000); }
+          else if (state.subIdx===4) { state.sound=!state.sound; showHud(state.sound?'SOUND ON':'SOUND OFF', 1000); }
+          else if (state.subIdx===5) { state.locked=!state.locked; showHud(state.locked?'LOCK ON':'LOCK OFF', 1000); }
+          else if (state.subIdx===7) { state.smart=!state.smart; document.getElementById('chkSmart').checked=state.smart; showHud(state.smart?'SMART ON':'SMART OFF', 1000); }
+          else if (state.subIdx===8) { state.spdIdx=(state.spdIdx+1)%4; showHud(SPD_NAMES[state.spdIdx], 1000); }
+          else if (state.subIdx===9) { state.fxIdx=(state.fxIdx+1)%5; showHud(FX_NAMES[state.fxIdx], 1000); }
+          else if (state.subIdx===10) { state.fontIdx=(state.fontIdx+1)%8; showHud(FONT_NAMES[state.fontIdx], 1000); }
+          else if (state.subIdx===14) showHud('HW TEST OK', 1500);
+          else if (state.subIdx===15) showHud('REV 3.0 DEV', 1500);
+          else showHud('SAVED', 900);
+        } else state.screen='TOP_MENU';
+        break;
+    }
+    updatePills();
+  }
+
+  function onHold(b){
+    if (b === 'MENU') {
+      state.locked = !state.locked;
+      showHud(state.locked ? 'LOCKED' : 'UNLOCKED', 1300);
+    } else if (b === 'UP' && state.screen === 'CLOCK') {
+      state.face = (state.face + 1) % FACE_NAMES.length;
+      showHud(FACE_NAMES[state.face], 900);
+    } else if (b === 'POWER') {
+      if (state.alarmRinging) { state.alarmRinging = 0; showHud('ALARM OFF', 1800); }
+      else if (state.snoozeMin > 0) { state.snoozeMin = 0; showHud('SNOOZE OFF', 1600); }
+      else showHud('REBOOTING', 1500);
+    }
+    updatePills();
+  }
+
+  // Wire physical buttons with tap vs hold progress bar
+  document.querySelectorAll('.hw-btn').forEach(btn => {
+    const b = btn.dataset.btn;
+    const bar = btn.querySelector('.hold-bar');
+    let timer = null, raf = null, startT = 0, fired = false;
+    const holdDur = (b === 'POWER') ? 3000 : (b === 'MENU' ? 2000 : 800);
+    const down = (e) => {
+      e.preventDefault();
+      btn.classList.add('pressed');
+      startT = performance.now(); fired = false;
+      const tickBar = () => {
+        if (!timer) return;
+        const p = Math.min(1, (performance.now() - startT) / holdDur);
+        bar.style.width = (p * 100) + '%';
+        if (b === 'POWER' && state.alarmRinging) state.holdPct = p;
+        if (p < 1) raf = requestAnimationFrame(tickBar);
+      };
+      timer = setTimeout(() => { fired = true; bar.style.width='0%'; state.holdPct=0; onHold(b); timer=null; }, holdDur);
+      raf = requestAnimationFrame(tickBar);
+    };
+    const up = () => {
+      btn.classList.remove('pressed');
+      if (raf) cancelAnimationFrame(raf);
+      bar.style.width = '0%'; state.holdPct = 0;
+      if (timer) { clearTimeout(timer); timer = null; if (!fired) onTap(b); }
+    };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointerleave', up);
+    btn.addEventListener('pointercancel', up);
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT') return;
+    if (e.key==='m'||e.key==='M'||e.key==='Escape') onTap('MENU');
+    else if (e.key==='ArrowDown') { e.preventDefault(); onTap('DOWN'); }
+    else if (e.key==='ArrowUp') { e.preventDefault(); onTap('UP'); }
+    else if (e.key==='Enter') onTap('INPUT');
+    else if (e.key==='a'||e.key==='A') onTap('AUTO');
+    else if (e.key==='p'||e.key==='P') onTap('POWER');
+  });
+
+  // Scenario pills
+  document.querySelectorAll('.sc-btn[data-sc]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const sc = btn.dataset.sc;
+      state.dispSleep = false;
+      if (sc === 'clock') state.screen='CLOCK';
+      else if (sc === 'sky') { state.screen='SKY'; state.skyHrOff=0; state.skyEnterMs=performance.now(); }
+      else if (sc === 'moon') { state.screen='INFO'; state.infoPage=4; state.infoEnterMs=performance.now(); }
+      else if (sc === 'alarm') { state.alarmRinging=1; state.screen='CLOCK'; }
+      else if (sc === 'shows') { state.usb=true; state.screen='SUB_SHOW'; state.subIdx=SHOWS_LIST.length-1; }
+      else if (sc === 'snake') { state.usb=true; state.snake={body:[[10,4],[9,4],[8,4]],dir:[1,0],food:[24,3],tick:0,score:0}; state.screen='PLAY_GAME'; }
+      else if (sc === 'stats') { state.usb=true; state.screen='SYS_STATS'; state.sysPage=0; }
+      else if (sc === 'timer') { state.screen='TIMER'; }
+      else if (sc === 'settings') { state.screen='SUB_SETUP'; state.subIdx=0; }
+      else if (sc === 'usbcut') {
+        state.usb = !state.usb;
+        state.usbAnimPlug = state.usb;
+        state.usbAnimUntil = performance.now() + (state.usb ? 1800 : 1400);
+      }
+      updatePills();
+    });
+  });
+
+  // Extra controls
+  const chk24 = document.getElementById('chk24h');
+  const chkSmart = document.getElementById('chkSmart');
+  const slider = document.getElementById('timeSlider');
+  const timeLbl = document.getElementById('timeLabel');
+  chk24.addEventListener('change', () => { state.fmt24 = chk24.checked; });
+  chkSmart.addEventListener('change', () => { state.smart = chkSmart.checked; });
+  slider.addEventListener('input', () => {
+    state.useRealTime = false;
+    state.simMin = parseInt(slider.value, 10);
+    const h = Math.floor(state.simMin/60), m = state.simMin%60;
+    timeLbl.textContent = String(h).padStart(2,'0') + ':' + String(m).padStart(2,'0');
+  });
+  document.getElementById('btnLiveTime').addEventListener('click', () => {
+    state.useRealTime = true;
+    const d = new Date();
+    slider.value = d.getHours()*60 + d.getMinutes();
+    timeLbl.textContent = 'LIVE';
+  });
+
+  // Main render loop (smooth ~30 fps for zero CPU waste)
+  function renderFrame(now){
+    clearFb();
+    const t = getClockTime();
+    const bBase = baseBrightness(t.h, t.m);
+    modBrt = [bBase, bBase, bBase, bBase, bBase];
+    const animOk = state.usb && !(state.smart && isNight(t.h, t.m));
+    const dispHr = state.fmt24 ? t.h : ((t.h % 12) ? (t.h % 12) : 12);
+
+    // Update timers
+    if (state.timerRun && now - state.timerLastMs >= 1000) {
+      state.timerLastMs = now;
+      if (state.timerSec > 0) state.timerSec--;
+      else { state.timerRun = false; showHud('DONE!!', 2200); }
+    }
+    if (state.swRun) {
+      state.swMs += (now - state.swLastMs);
+      state.swLastMs = now;
+    }
+
+    // Priority overlays
+    if (now < state.usbAnimUntil) {
+      drawCentered(state.usbAnimPlug ? 'USB IN' : 'ON BAT');
+    } else if (now < state.hudUntil) {
+      drawCentered(state.hudStr);
+    } else if (state.holdPct > 0 && state.alarmRinging) {
+      drawCentered('STOP');
+      const fill = Math.round(state.holdPct * 40);
+      for (let c=0;c<fill;c++) px(c,7);
+    } else if (state.screen === 'CLOCK') {
+      const hm = String(dispHr).padStart(2,'0') + ':' + String(t.m).padStart(2,'0');
+      const anyAl = state.alarmArmed.some(Boolean) || state.alarmRinging || state.snoozeMin>0;
+      const alId = state.alarmRinging || (state.alarmArmed[0]?1:(state.alarmArmed[1]?2:(state.alarmArmed[2]?3:0)));
+      if (state.face === 0) {
+        if (state.usb) drawAC(0, 0, Math.floor(now/250));
+        else drawBat(0, 0);
+        if (!state.fmt24) {
+          if (t.h < 12) drawSun3x3(5, 5, animOk && ((Math.floor(now/800)&1)===1));
+          else {
+            const mp = moonPhase(t.y, t.mo, t.dt, t.h, t.m);
+            drawMoon3x3(5, 5, mp.oct, !animOk || ((Math.floor(now/1000)&1)===0));
+          }
+        }
+        drawText(anyAl ? 8 : 10, 0, hm);
+        if (anyAl && alId) drawBell(32, 1, alId, state.alarmRinging>0, now);
+      } else if (state.face === 1) {
+        drawText(1, 0, hm);
+        draw3x4(32, 3, D34[Math.floor(t.s/10)]);
+        draw3x4(36, 3, D34[t.s%10]);
+      } else if (state.face === 2) {
+        drawCentered(hm);
+      } else if (state.face === 3) {
+        drawText(1, 0, hm);
+        if (anyAl && alId) drawBell(31, 0, alId, state.alarmRinging>0, now);
+        const spx = Math.min(40, Math.floor(((t.s*1000 + (now%1000))*40)/60000));
+        for (let c=0;c<spx;c++) px(c,7);
+      } else if (state.face === 4) {
+        const digs = [Math.floor(dispHr/10),dispHr%10,Math.floor(t.m/10),t.m%10,Math.floor(t.s/10),t.s%10];
+        const xs = [10,14,20,24,30,34];
+        for (let d=0;d<6;d++) for (let b=0;b<4;b++) if (digs[d]&(1<<b)) { px(xs[d],7-b*2); px(xs[d]+1,7-b*2); }
+        if (anyAl && alId) drawBell(0,2,alId,state.alarmRinging>0,now);
+        px(18,7); px(28,7);
+      } else if (state.face === 5) {
+        if ((Math.floor(now/1000)%6) < 4) drawCentered(hm);
+        else drawCentered('TUE ' + String(t.dt).padStart(2,'0'));
+      } else if (state.face === 6) {
+        if (t.m===0) drawCentered(dispHr+' OCK');
+        else if (t.m===15) drawCentered('QTR '+dispHr);
+        else if (t.m===30) drawCentered('HLF '+dispHr);
+        else if (t.m===45) drawCentered('15T '+((dispHr%12)+1));
+        else drawCentered(hm);
+      } else {
+        drawText(1, 0, hm);
+        if (anyAl && alId) drawBell(31, 0, alId, state.alarmRinging>0, now);
+        if (!animOk) { for (let c=0;c<40;c+=2) px(c,7); }
+        else {
+          const head = Math.floor(((now%1000)*40)/1000);
+          for (let c=0;c<40;c++) { const d=(head-c+40)%40; if (d===0||d===1||d===3) px(c,7); }
+        }
+      }
+    } else if (state.screen === 'SKY') {
+      const sh = (t.h + state.skyHrOff) % 24;
+      const isDay = sh >= 6 && sh < 18;
+      const halfMins = isDay ? (sh - 6)*60 + t.m : ((sh + 6) % 12)*60 + t.m;
+      const xTgt = Math.min(38, 1 + Math.floor((halfMins * 37) / 720));
+      const el = now - state.skyEnterMs;
+      const xCur = (state.usb && el < 800) ? (1 + Math.floor(((xTgt - 1) * el) / 800)) : xTgt;
+      const uc = xCur - 19;
+      const yCur = Math.floor((uc*uc*6)/361);
+      // Tracking dots
+      for (let x=1; x<xCur-2; x+=3) {
+        const u = x - 19; px(x, Math.floor((u*u*6)/361));
+      }
+      // Evening-to-night progressive starfield
+      if (!isDay) {
+        const SX = [2,6,10,14,24,28,32,36,5,34], SY = [1,0,2,0,0,2,0,1,4,4];
+        let nStars = 10;
+        if (sh===18) nStars = 2 + Math.floor(t.m/20);
+        else if (sh===19) nStars = 5 + Math.floor(t.m/12);
+        else if (sh===4) nStars = 9 - Math.floor(t.m/15);
+        else if (sh===5) nStars = 5 - Math.floor(t.m/12);
+        for (let i=0;i<nStars;i++) {
+          const sx=SX[i], sy=SY[i];
+          if (sx>=xCur-2 && sx<=xCur+2 && sy>=yCur-2 && sy<=yCur+2) continue;
+          if (sx>=17 && sx<=21 && sy>=4) continue;
+          if (!animOk || (((Math.floor(now/250) + i*3) & 7) !== 0)) px(sx, sy);
+        }
+      }
+      // Dynamic per-module brightness sweep
+      const peak = Math.min(15, bBase + (state.usb ? (isDay ? 4 : 2) : 0));
+      for (let m=0;m<5;m++) {
+        const d = Math.abs((m*8+4) - xCur);
+        modBrt[m] = Math.max(Math.max(0, bBase-1), Math.min(15, peak - Math.floor(d/6)));
+      }
+      // Compact bust (rows 5..7)
+      px(19,5); px(19,6); px(19,7);
+      px(18, xCur<17 ? 5 : 6);
+      px(20, xCur>21 ? 5 : 6);
+      if (isDay) drawSun3x3(xCur, yCur, animOk && ((Math.floor(now/800)&1)===1));
+      else {
+        const mp = moonPhase(t.y, t.mo, t.dt, t.h, t.m);
+        drawMoon3x3(xCur, yCur, mp.oct, !animOk || ((Math.floor(now/1000)&1)===0));
+      }
+      document.getElementById('pillModBrt').textContent = 'MOD BRT: [' + modBrt.join(',') + ']';
+    } else if (state.screen === 'INFO') {
+      if (state.infoPage === 0) drawOrScroll('TUESDAY 22 DECEMBER 2026', now);
+      else if (state.infoPage === 1) drawOrScroll('TEMP 24.5C H:26.0 L:21.5 MCU 29.2C', now);
+      else if (state.infoPage === 2) drawOrScroll(state.snoozeMin ? ('SNOOZE '+state.snoozeMin+'M') : (state.alarmArmed[0]?'AL1 07:00A':'ALARMS OFF'), now);
+      else if (state.infoPage === 3) drawOrScroll(state.usb ? 'USB IN' : 'ON BATTERY', now);
+      else {
+        const mp = moonPhase(t.y, t.mo, t.dt, t.h, t.m);
+        if (now - state.infoEnterMs < 2500) {
+          drawMoonDisc8x8(1, mp.q);
+          drawText(15, 0, mp.pct + '%');
+        } else drawOrScroll(mp.name + ' ' + mp.pct + '% D' + mp.age + '/29', now);
+      }
+    } else if (state.screen === 'TOP_MENU') {
+      const el = now - state.slide.start;
+      if (el < state.slide.dur) {
+        const p = el / state.slide.dur;
+        const shift = Math.round(p * 8) * state.slide.dir;
+        drawCentered(state.slide.oldS, -shift);
+        drawCentered(TOP_MENU[state.topIdx], (8 * state.slide.dir) - shift);
+      } else drawOrScroll(TOP_MENU[state.topIdx], now);
+    } else if (state.screen === 'SUB_ALRMS') {
+      drawOrScroll(ALARMS_LIST[state.subIdx], now);
+    } else if (state.screen === 'SUB_SHOW') {
+      drawOrScroll(SHOWS_LIST[state.subIdx][0], now);
+    } else if (state.screen === 'PLAY_SHOW') {
+      const name = SHOWS_LIST[state.subIdx][0];
+      if (name === 'LUNAR CYCLE') {
+        const q = Math.floor((now / 28) % 256);
+        drawMoonDisc8x8(16, q);
+      } else if (name === 'RAIN' || name === 'MATRIX') {
+        for (let c=0;c<40;c+=2) {
+          const y = Math.floor((now/(name==='RAIN'?70:110) + c*3.7) % 10);
+          if (y<8) px(c,y);
+          if (name==='MATRIX' && y>0 && y<9) px(c,y-1);
+        }
+      } else if (name === 'WAVE' || name === 'HORIZON') {
+        for (let c=0;c<40;c++) {
+          const y = Math.round(3.5 + 3*Math.sin(c*0.32 + now*0.006));
+          px(c, y);
+        }
+      } else if (name === 'SCANNER') {
+        const hx = Math.round(19.5 + 18*Math.sin(now*0.004));
+        for (let r=1;r<7;r++) { px(hx,r); px(hx-1,r); }
+      } else if (name === 'EQUALIZER') {
+        for (let c=0;c<40;c+=3) {
+          const h = 1 + Math.floor(Math.abs(Math.sin(now*0.005 + c*0.6))*7);
+          for (let r=8-h;r<8;r++) { px(c,r); px(c+1,r); }
+        }
+      } else if (name === 'ECG') {
+        const head = Math.floor((now/40)%40);
+        for (let c=0;c<40;c++) {
+          const d = (c - head + 40) % 40;
+          let y = 5;
+          if (d===2) y=4; else if (d===3) y=1; else if (d===4) y=7; else if (d===5) y=3;
+          px(c, y);
+        }
+      } else if (name === 'STARS' || name === 'FIREFLIES') {
+        for (let i=0;i<16;i++) {
+          if (((Math.floor(now/220) + i*5)&3) !== 0) px((i*17+3)%40, (i*11+1)%8);
+        }
+      } else if (name === 'AQUARIUM') {
+        const fx = Math.floor((now/120)%44) - 4;
+        px(fx+2,3); px(fx+3,3); px(fx+1,4); px(fx+2,4); px(fx+3,4); px(fx,3); px(fx,5);
+        const f2 = 42 - Math.floor((now/160)%46);
+        px(f2,6); px(f2+1,6); px(f2+2,5); px(f2+2,7);
+      } else {
+        drawOrScroll(name, now);
+      }
+    } else if (state.screen === 'SUB_GAMES') {
+      drawOrScroll(GAMES_LIST[state.subIdx], now);
+    } else if (state.screen === 'PLAY_GAME') {
+      if (now - state.snake.tick > 150) {
+        state.snake.tick = now;
+        const h = state.snake.body[0];
+        const nh = [(h[0]+state.snake.dir[0]+40)%40, (h[1]+state.snake.dir[1]+8)%8];
+        state.snake.body.unshift(nh);
+        if (nh[0]===state.snake.food[0] && nh[1]===state.snake.food[1]) {
+          state.snake.score++;
+          state.snake.food = [(nh[0]+13)%40, (nh[1]+5)%8];
+        } else state.snake.body.pop();
+      }
+      state.snake.body.forEach(([sx,sy]) => px(sx,sy));
+      if ((Math.floor(now/200)&1)===0) px(state.snake.food[0], state.snake.food[1]);
+    } else if (state.screen === 'SYS_STATS') {
+      const cpu = Math.round(32 + 18*Math.sin(now*0.001));
+      const ram = 64, dsk = 41;
+      if (state.sysPage === 0) {
+        draw3x4(0,0,SYSLBL[0]); for (let i=0;i<Math.round(cpu*14/100);i++) px(5+i,1); px(18,2);
+        draw3x4(21,0,SYSLBL[1]); for (let i=0;i<Math.round(ram*14/100);i++) { px(26+i,1); px(26+i,2); } px(39,2);
+        draw3x4(0,4,SYSLBL[2]); for (let i=0;i<Math.round(dsk*14/100);i++) px(5+i,5); px(18,6);
+        draw3x4(21,4,SYSLBL[3]); for (let i=0;i<7;i++) px(26+i,6); px(39,6);
+      } else if (state.sysPage === 1) drawCentered('CPU '+cpu+'%');
+      else if (state.sysPage === 2) drawCentered('GPU 48%');
+      else if (state.sysPage === 3) drawCentered('RAM '+ram+'%');
+      else if (state.sysPage === 4) drawCentered('DSK '+dsk+'%');
+      else drawCentered('NET 12M');
+    } else if (state.screen === 'TIMER') {
+      const mm = String(Math.floor(state.timerSec/60)).padStart(2,'0');
+      const ss = String(state.timerSec%60).padStart(2,'0');
+      drawCentered('T ' + mm + ':' + ss);
+    } else if (state.screen === 'STOPWATCH') {
+      const ts = state.swMs / 1000;
+      const mm = String(Math.floor(ts/60)).padStart(2,'0');
+      const ss = String(Math.floor(ts%60)).padStart(2,'0');
+      const d = Math.floor((ts*10)%10);
+      drawCentered(mm + ':' + ss + '.' + d);
+    } else if (state.screen === 'SUB_SETUP') {
+      drawOrScroll(SETTINGS_LIST[state.subIdx], now);
+    }
+
+    flush();
+    requestAnimationFrame(renderFrame);
+  }
+  updatePills();
+  requestAnimationFrame(renderFrame);
+})();
+</script>
+</body>
+</html>

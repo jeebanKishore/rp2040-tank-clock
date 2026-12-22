@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Desktop Tank Clock — Easy Large-Print Guide</title>
+<style>
+:root {
+  --ink: #111317;
+  --muted: #3f444f;
+  --border: #bfc6d0;
+  --bg-soft: #f5f7fa;
+  --red: #c41818;
+  --red-soft: #fff2f2;
+  --green: #166534;
+  --green-soft: #f0fdf4;
+  --blue: #1e40af;
+  --blue-soft: #eff6ff;
+  --amber: #92400e;
+  --amber-soft: #fffbeb;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  color: var(--ink);
+  background: #e5e7eb;
+  font-size: 13pt;
+  line-height: 1.5;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.print-bar {
+  position: sticky; top: 0; z-index: 99;
+  background: #111317; color: #fff;
+  padding: 12px 24px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font-size: 14px; box-shadow: 0 2px 10px rgba(0,0,0,0.25);
+  flex-wrap: wrap;
+}
+.print-bar a, .print-bar button {
+  background: var(--red); color: #fff; border: none; text-decoration: none;
+  padding: 9px 18px; border-radius: 8px; font-weight: 800; font-size: 14px; cursor: pointer;
+}
+.print-bar a { background: #2d323b; }
+.doc-wrap { max-width: 210mm; margin: 18px auto 40px; }
+.page {
+  background: #fff; width: 210mm; min-height: 297mm;
+  padding: 14mm 15mm 15mm; margin: 0 auto 18px;
+  box-shadow: 0 4px 18px rgba(0,0,0,0.12);
+  page-break-after: always; break-after: page;
+}
+.page:last-child { page-break-after: auto; break-after: auto; }
+.hdr {
+  display: flex; justify-content: space-between; align-items: center;
+  border-bottom: 2.5px solid var(--ink); padding-bottom: 6px; margin-bottom: 14px;
+  font-size: 10pt; font-weight: 800; letter-spacing: 0.05em; color: var(--muted);
+}
+.hdr .accent { color: var(--red); }
+h1 { font-size: 24pt; line-height: 1.15; margin: 4px 0 8px; font-weight: 900; }
+h2 {
+  font-size: 17pt; line-height: 1.2; margin: 14px 0 10px;
+  padding-bottom: 5px; border-bottom: 2.5px solid var(--red); font-weight: 900;
+}
+h3 { font-size: 13.5pt; margin: 12px 0 6px; font-weight: 800; }
+p { margin: 0 0 9px; }
+ul, ol { margin: 6px 0 10px; padding-left: 24px; }
+li { margin-bottom: 6px; }
+.k {
+  display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11pt; font-weight: 900; padding: 2px 9px; border-radius: 6px;
+  background: #1b1e24; color: #fff;
+}
+.k.pwr { background: var(--red); }
+.box {
+  border: 2px solid var(--border); border-radius: 10px; padding: 12px 14px; margin: 12px 0;
+  break-inside: avoid; page-break-inside: avoid;
+}
+.box.red { border-color: #d98282; background: var(--red-soft); }
+.box.green { border-color: #86efac; background: var(--green-soft); }
+.box.blue { border-color: #93c5fd; background: var(--blue-soft); }
+.box.amber { border-color: #fcd34d; background: var(--amber-soft); }
+.box-title { font-size: 13.5pt; font-weight: 900; margin-bottom: 6px; }
+table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 11.5pt; }
+th, td { border: 1.5px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+th { background: #181a1f; color: #fff; font-weight: 800; }
+tr:nth-child(even) td { background: #f8fafc; }
+@page { size: A4 portrait; margin: 12mm; }
+@media print {
+  body { background: #fff; }
+  .print-bar { display: none !important; }
+  .doc-wrap { max-width: none; margin: 0; }
+  .page { width: auto; min-height: auto; margin: 0; padding: 0; box-shadow: none; }
+}
+</style>
+</head>
+<body>
+<div class="print-bar">
+  <div><strong>Desktop Tank Clock — Easy Large-Print Guide</strong> (For Senior Citizens &amp; Daily Use)</div>
+  <div style="display:flex;gap:8px;">
+    <a href="USER_MANUAL.html">Interactive Simulator &amp; Full Manual</a>
+    <button onclick="window.print()">Print / Save PDF</button>
+  </div>
+</div>
+
+<div class="doc-wrap">
+
+  <!-- PAGE 1 -->
+  <section class="page">
+    <div class="hdr">
+      <span>DESKTOP TANK CLOCK</span>
+      <span class="accent">EASY LARGE-PRINT GUIDE · PAGE 1</span>
+    </div>
+
+    <h1>Simple Clock Guide</h1>
+    <p>This guide explains only the everyday buttons and screen symbols in clear, large print. All <strong>6 buttons</strong> sit in one row on the <strong>top center</strong> of the clock. The power cable plugs into the <strong>back</strong>.</p>
+
+    <h2>What Each Top Button Does (On the Clock Screen)</h2>
+    <table>
+      <thead>
+        <tr><th style="width:24%;">Button</th><th style="width:42%;">Short Press</th><th style="width:34%;">Long Press (Hold)</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><span class="k">MENU</span></td><td>Open the menu list</td><td><strong>Hold 2 sec:</strong> Lock / Unlock buttons</td></tr>
+        <tr><td><span class="k">DOWN</span></td><td>See today's <strong>Date</strong></td><td>Move down in menus</td></tr>
+        <tr><td><span class="k">UP</span></td><td>See room <strong>Temperature</strong></td><td><strong>Hold 1 sec:</strong> Change clock style</td></tr>
+        <tr><td><span class="k">INPUT</span></td><td>See the <strong>Sun &amp; Moon Sky</strong> view</td><td>Pick / OK inside menus</td></tr>
+        <tr><td><span class="k">AUTO</span></td><td>Change clock style</td><td>—</td></tr>
+        <tr><td><span class="k pwr">POWER</span> (Red)</td><td>Turn screen dark or bright again</td><td><strong>Hold 3 sec:</strong> Turn off ringing alarm</td></tr>
+      </tbody>
+    </table>
+
+    <div class="box blue">
+      <div class="box-title">Sun &amp; Moon Symbols on the Left Side</div>
+      <ul>
+        <li><strong>Little Sun (glowing rays):</strong> It is <strong>morning (AM)</strong>.</li>
+        <li><strong>Little Moon (with tiny star):</strong> It is <strong>afternoon or night (PM)</strong>. The moon shape matches the real moon in the sky!</li>
+        <li><strong>Wavy lines above it:</strong> The clock is plugged into wall power (USB-C).</li>
+        <li><strong>Tiny battery shape:</strong> The power went out and the clock is running on its backup battery.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- PAGE 2 -->
+  <section class="page">
+    <div class="hdr">
+      <span>DESKTOP TANK CLOCK</span>
+      <span class="accent">EASY LARGE-PRINT GUIDE · PAGE 2</span>
+    </div>
+
+    <h2>When the Alarm Rings</h2>
+    <div class="box red">
+      <div class="box-title">Two Simple Choices</div>
+      <ul>
+        <li><strong>Want 5 More Minutes? (Snooze)</strong><br>Press <strong>any black button</strong> once. You will see <strong>Z z Z</strong>. The alarm will ring again in 5 minutes.</li>
+        <li><strong>Want to Stop It Completely?</strong><br>Press and <strong>HOLD the red <span class="k pwr">POWER</span> button for 3 full seconds</strong> until the red bar fills all the way across the screen and says <strong>ALARM OFF</strong>.</li>
+      </ul>
+      <p style="margin-top:8px;"><em>Tip: A quick tap on the red button will not stop the alarm. Always hold it for 3 seconds.</em></p>
+    </div>
+
+    <h2>During a Power Cut</h2>
+    <div class="box amber">
+      <div class="box-title">Your Clock Keeps Time Automatically</div>
+      <ul>
+        <li>When electricity goes out, the screen goes dark after 2 seconds to save the built-in battery.</li>
+        <li>Your time and alarms are <strong>completely safe</strong>. You do not need to reset anything.</li>
+        <li>Want to check the time during a power cut? Press <strong>any button once</strong>. The clock lights up softly for <strong>5 seconds</strong>, then turns dark again.</li>
+      </ul>
+    </div>
+
+    <h2>Helpful Extras</h2>
+    <div class="box green">
+      <div class="box-title">Date, Temperature, Sky &amp; Moon</div>
+      <ul>
+        <li>Press <span class="k">DOWN</span> once to read the <strong>day and date</strong>.</li>
+        <li>Press <span class="k">UP</span> once to read the <strong>room temperature</strong>.</li>
+        <li>Press <span class="k">INPUT</span> once to see the <strong>Sun &amp; Moon Sky</strong> picture. It shows a little person looking up at where the sun or moon is in the sky right now. At night, twinkling stars appear!</li>
+        <li>If buttons stop responding and say <strong>LOCKED</strong>, press and <strong>hold <span class="k">MENU</span> for 2 seconds</strong> to unlock.</li>
+      </ul>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>
