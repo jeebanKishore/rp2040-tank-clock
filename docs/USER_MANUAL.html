@@ -961,8 +961,8 @@ tr { break-inside: avoid; page-break-inside: avoid; }
         <div class="card-t">Compact Bust Sun &amp; Moon Arc</div>
         <ul>
           <li>Open from Clock Home with <span class="k">INPUT</span> (auto-returns after 8 s unless scrubbed) or via <code>MENU → SKY</code>.</li>
-          <li>A compact human bust stands at center bottom (rows 5–7, cols 18–20). Left or right hand raises toward the Sun/Moon when east or west.</li>
-          <li>Parabolic sky arc <code>y = (x-19)² × 6 / 361</code> spans cols 1–38 with dotted trails up to the current body position and an 800 ms intro sweep on USB.</li>
+          <li>A static compact human figure stands at center bottom (rows 5–7, cols 18–20: 1-px head, 3-px shoulders, 2-px body/stance).</li>
+          <li>Parabolic sky arc <code>y = (x-19)² × 6 / 361</code> spans cols 1–38 with animated trailing dots flowing from sunrise/moonrise toward the current body position and an 800 ms intro sweep on USB.</li>
           <li><strong>Scrub Time:</strong> Inside <code>SKY</code>, press <span class="k">UP</span> / <span class="k">DOWN</span> to step ±1 hour across day &amp; night.</li>
           <li><strong>Dynamic Module Brightness:</strong> Each of the 5 MAX7219 modules brightens as the Sun (+4) or Moon (+2) passes overhead, falling off −1 per 6 columns.</li>
         </ul>
@@ -1775,8 +1775,9 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
       const xCur = (state.usb && el < 800) ? (1 + Math.floor(((xTgt - 1) * el) / 800)) : xTgt;
       const uc = xCur - 19;
       const yCur = Math.floor((uc*uc*6)/361);
-      // Tracking dots
-      for (let x=1; x<xCur-2; x+=3) {
+      // Animated trailing dots marching from left horizon (x=1) toward Sun/Moon
+      const trailPh = animOk ? (Math.floor(now / 180) % 3) : 0;
+      for (let x=1 + trailPh; x<xCur-2; x+=3) {
         const u = x - 19; px(x, Math.floor((u*u*6)/361));
       }
       // Evening-to-night progressive starfield
@@ -1800,10 +1801,10 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
         const d = Math.abs((m*8+4) - xCur);
         modBrt[m] = Math.max(Math.max(0, bBase-1), Math.min(15, peak - Math.floor(d/6)));
       }
-      // Compact bust (rows 5..7)
-      px(19,5); px(19,6); px(19,7);
-      px(18, xCur<17 ? 5 : 6);
-      px(20, xCur>21 ? 5 : 6);
+      // Static compact human silhouette (1-px head, 3-px shoulders, 2-px body/stance)
+      px(19,5);
+      px(18,6); px(19,6); px(20,6);
+      px(18,7); px(20,7);
       if (isDay) drawSun3x3(xCur, yCur, animOk && ((Math.floor(now/800)&1)===1));
       else {
         const mp = moonPhase(t.y, t.mo, t.dt, t.h, t.m);

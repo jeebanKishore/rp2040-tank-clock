@@ -3410,15 +3410,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 int uc = x_cur - 19;
                 int y_cur = (uc * uc * 6) / 361;
 
+                bool anim_ok = st.usb_present && !(st.ext.smart_mode && is_night_window(st.hour, st.min));
                 uint8_t sfb[MAX7219_NUM_MODULES][8] = {0};
-                /* Tracking dots from left horizon (x=1) up to current body position */
-                for (int x = 1; x < x_cur - 2; x += 3) {
+                /* Animated trailing dots marching from left horizon (x=1) toward Sun/Moon */
+                int trail_ph = anim_ok ? (int)((now_ms / 180u) % 3u) : 0;
+                for (int x = 1 + trail_ph; x < x_cur - 2; x += 3) {
                     int u = x - 19;
                     int y = (u * u * 6) / 361;
                     set_px(sfb[x / 8], x % 8, y);
                 }
-
-                bool anim_ok = st.usb_present && !(st.ext.smart_mode && is_night_window(st.hour, st.min));
                 /* Evening-to-night progressive twinkling starfield (18:00 -> 05:59) */
                 if (!is_day) {
                     static const uint8_t SX[10] = {2, 6, 10, 14, 24, 28, 32, 36, 5, 34};
@@ -3461,14 +3461,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     max7219_set_module_intensities(sky_b);
                 }
 
-                /* Compact human bust (head + chest + 2 hands, rows 5..7) */
+                /* Static compact human silhouette (1-px head, 3-px shoulders, 2-px body/stance) */
                 set_px(sfb[19 / 8], 19 % 8, 5); /* head */
+                set_px(sfb[18 / 8], 18 % 8, 6); /* left shoulder */
                 set_px(sfb[19 / 8], 19 % 8, 6); /* chest */
-                set_px(sfb[19 / 8], 19 % 8, 7); /* base */
-                int ly = (x_cur < 17) ? 5 : 6;  /* raise left hand if body is west */
-                int ry = (x_cur > 21) ? 5 : 6;  /* raise right hand if body is east */
-                set_px(sfb[18 / 8], 18 % 8, ly);
-                set_px(sfb[20 / 8], 20 % 8, ry);
+                set_px(sfb[20 / 8], 20 % 8, 6); /* right shoulder */
+                set_px(sfb[18 / 8], 18 % 8, 7); /* left body/stance */
+                set_px(sfb[20 / 8], 20 % 8, 7); /* right body/stance */
 
                 /* Sun (3x3 rotating +/x) or Moon (3x3 crescent + twinkling star) */
                 if (is_day) {
