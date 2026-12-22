@@ -335,8 +335,8 @@ tr { break-inside: avoid; page-break-inside: avoid; }
   <div class="sim-controls">
     <label><input type="checkbox" id="chk24h"> 24-Hour Mode (off = 12H w/ Sun &amp; Moon icon)</label>
     <label><input type="checkbox" id="chkSmart"> Smart Night (freeze anims, 1/32 duty)</label>
-    <label>Sim Time: <input type="range" id="timeSlider" min="0" max="1439" value="625"> <span id="timeLabel" style="font-family:ui-monospace,monospace;font-weight:700;color:#fff;">10:25</span></label>
-    <button class="sc-btn" id="btnLiveTime">Use Real Time</button>
+    <label>Custom Time: <input type="time" id="customTimeInput" style="background:#101319;color:#fff;border:1px solid #3e4452;border-radius:5px;padding:2px 6px;font-family:ui-monospace,monospace;font-size:11px;"> <input type="range" id="timeSlider" min="0" max="1439" value="625"> <span id="timeLabel" style="font-family:ui-monospace,monospace;font-weight:700;color:#fff;">LIVE</span></label>
+    <button class="sc-btn active" id="btnLiveTime">Use Real Time</button>
   </div>
 </section>
 
@@ -1382,8 +1382,8 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
     showEnterMs: 0,
     hudStr: '',
     hudUntil: 0,
-    useRealTime: false,
-    simMin: 10*60 + 25,
+    useRealTime: true,
+    simMin: nowReal.getHours()*60 + nowReal.getMinutes(),
     timerSec: 180,
     timerRun: false,
     timerLastMs: 0,
@@ -1708,19 +1708,37 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
   const chkSmart = document.getElementById('chkSmart');
   const slider = document.getElementById('timeSlider');
   const timeLbl = document.getElementById('timeLabel');
+  const customTimeInput = document.getElementById('customTimeInput');
+  const btnLiveTime = document.getElementById('btnLiveTime');
+  const syncLiveUi = () => {
+    btnLiveTime.classList.toggle('active', state.useRealTime);
+    const d = new Date();
+    const curMin = state.useRealTime ? (d.getHours()*60 + d.getMinutes()) : state.simMin;
+    const hh = String(Math.floor(curMin/60)).padStart(2,'0');
+    const mm = String(curMin%60).padStart(2,'0');
+    slider.value = curMin;
+    customTimeInput.value = hh + ':' + mm;
+    timeLbl.textContent = state.useRealTime ? 'LIVE' : (hh + ':' + mm);
+  };
+  syncLiveUi();
   chk24.addEventListener('change', () => { state.fmt24 = chk24.checked; });
   chkSmart.addEventListener('change', () => { state.smart = chkSmart.checked; });
   slider.addEventListener('input', () => {
     state.useRealTime = false;
     state.simMin = parseInt(slider.value, 10);
-    const h = Math.floor(state.simMin/60), m = state.simMin%60;
-    timeLbl.textContent = String(h).padStart(2,'0') + ':' + String(m).padStart(2,'0');
+    syncLiveUi();
   });
-  document.getElementById('btnLiveTime').addEventListener('click', () => {
+  customTimeInput.addEventListener('input', () => {
+    if (!customTimeInput.value) return;
+    const [hh, mm] = customTimeInput.value.split(':').map(n => parseInt(n, 10));
+    if (Number.isNaN(hh) || Number.isNaN(mm)) return;
+    state.useRealTime = false;
+    state.simMin = hh * 60 + mm;
+    syncLiveUi();
+  });
+  btnLiveTime.addEventListener('click', () => {
     state.useRealTime = true;
-    const d = new Date();
-    slider.value = d.getHours()*60 + d.getMinutes();
-    timeLbl.textContent = 'LIVE';
+    syncLiveUi();
   });
 
   // Main render loop (smooth ~30 fps for zero CPU waste)
