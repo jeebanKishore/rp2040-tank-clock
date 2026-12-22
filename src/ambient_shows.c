@@ -218,6 +218,77 @@ typedef struct {
 static aq_fish_t   aq_fish[4];
 static aq_bubble_t aq_bub[4];
 
+// Winter-night shows state (compact static, zero heap)
+// SHOW_TRAIN: Q8 x position + 5 smoke puffs
+static int16_t  trn_x_q8;
+static int16_t  trn_smk_x[5], trn_smk_y[5];
+static uint8_t  trn_smk_life[5];
+
+// SHOW_HEARTH: center fire + 6 rising Q8 embers
+static uint8_t  hrt_h[16];
+static int16_t  hrt_ex[6], hrt_ey[6];
+static uint8_t  hrt_elife[6];
+
+// SHOW_SNOW: 14 Q8 flakes + 40-col snowbank heightmap (0..3 px)
+#define SNOW_N 14
+static int16_t  snw_x[SNOW_N], snw_y[SNOW_N];
+static uint8_t  snw_spd[SNOW_N];
+static uint8_t  snw_bank[W];
+
+// SHOW_LIGHTHOUSE: sweep phase
+static uint8_t  lh_pos;
+static int8_t   lh_dir;
+
+// SHOW_METEORS: 6 stars + 1 diagonal Q8 shooting star
+static uint8_t  met_sx[6], met_sy[6], met_sph[6];
+static int16_t  met_x_q8, met_y_q8;
+static uint8_t  met_act;
+static uint16_t met_wait;
+
+// SHOW_BOIDS: 10 single-pixel Q8 boids
+#define BOID_N 10
+static int16_t  bd_x[BOID_N], bd_y[BOID_N];
+static int16_t  bd_vx[BOID_N], bd_vy[BOID_N];
+
+// SHOW_SONAR: sweep column + 4 hidden blips with decay age
+static uint8_t  snr_col;
+static uint8_t  snr_bx[4], snr_by[4], snr_age[4];
+
+// Winter-night batch 2 state (compact static, zero heap)
+// SHOW_LANTERNS: 5 rising 2x3 lanterns (Q8)
+static int16_t  lnt_x[5], lnt_y[5];
+static uint8_t  lnt_spd[5], lnt_ph[5];
+
+// SHOW_CANDLE: 5 candle flicker levels
+static uint8_t  cnd_flk[5];
+
+// SHOW_CITY: rooftop heights + apartment windows + crossing plane
+static uint8_t  cty_h[W], cty_win[W];
+static int16_t  cty_px_q8;
+
+// SHOW_STORM: lightning strike state
+static uint8_t  stm_mod, stm_flash, stm_bx;
+static uint16_t stm_wait;
+
+// SHOW_DANDELION: 6 Q8 seed parachutes
+static int16_t  dnd_x[6], dnd_y[6];
+static uint8_t  dnd_act[6], dnd_ph[6];
+static uint16_t dnd_gust;
+
+// SHOW_PULSAR: 8 quiet stars + drifting probe
+static uint8_t  pls_sx[8], pls_sy[8];
+static int16_t  pls_px_q8;
+static uint8_t  pls_py;
+
+// SHOW_EMBERS: 10 rising coal embers (Q8)
+static int16_t  emb_x[10], emb_y[10];
+static uint8_t  emb_life[10], emb_ph[10];
+
+// SHOW_POND: top-down 2D wave-equation double buffer (zero heap)
+static int16_t  pond_h[2][H][W];
+static uint8_t  pond_idx;
+static uint16_t pond_drop_wait;
+
 static void draw_8x8_at(uint8_t fb[MAX7219_NUM_MODULES][8], int x_off, const uint8_t rows[8]) {
     for (int r = 0; r < 8; r++) {
         for (int c = 0; c < 8; c++) {
@@ -379,6 +450,101 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         aq_bub[1]  = (aq_bubble_t){ 15, 3 * 256, 32,  8 };
         aq_bub[2]  = (aq_bubble_t){ 27, 5 * 256, 22, 16 };
         aq_bub[3]  = (aq_bubble_t){  4, 2 * 256, 28, 24 };
+    } break;
+    case SHOW_TRAIN: {
+        trn_x_q8 = -(28 * 256);
+        memset(trn_smk_life, 0, sizeof(trn_smk_life));
+    } break;
+    case SHOW_HEARTH: {
+        memset(hrt_h, 0, sizeof(hrt_h));
+        memset(hrt_elife, 0, sizeof(hrt_elife));
+    } break;
+    case SHOW_SNOW: {
+        memset(snw_bank, 0, sizeof(snw_bank));
+        for (int i = 0; i < SNOW_N; i++) {
+            snw_x[i]   = (int16_t)((next_rng() % W) * 256);
+            snw_y[i]   = (int16_t)(-((int)(next_rng() % 8) * 256));
+            snw_spd[i] = (uint8_t)(10u + (next_rng() % 14u));
+        }
+    } break;
+    case SHOW_LIGHTHOUSE: {
+        lh_pos = 0;
+        lh_dir = 1;
+    } break;
+    case SHOW_METEORS: {
+        for (int i = 0; i < 6; i++) {
+            met_sx[i]  = (uint8_t)(next_rng() % W);
+            met_sy[i]  = (uint8_t)(next_rng() % 6u);
+            met_sph[i] = (uint8_t)(next_rng() & 31u);
+        }
+        met_act = 0;
+        met_wait = (uint16_t)(90u + (next_rng() % 90u));
+    } break;
+    case SHOW_BOIDS: {
+        for (int i = 0; i < BOID_N; i++) {
+            bd_x[i]  = (int16_t)((next_rng() % W) * 256);
+            bd_y[i]  = (int16_t)((next_rng() % H) * 256);
+            bd_vx[i] = (int16_t)((int)(next_rng() % 65u) - 32);
+            bd_vy[i] = (int16_t)((int)(next_rng() % 33u) - 16);
+        }
+    } break;
+    case SHOW_SONAR: {
+        snr_col = 0;
+        for (int i = 0; i < 4; i++) {
+            snr_bx[i]  = (uint8_t)(4u + (next_rng() % (W - 6u)));
+            snr_by[i]  = (uint8_t)(1u + (next_rng() % (H - 2u)));
+            snr_age[i] = 0;
+        }
+    } break;
+    case SHOW_LANTERNS: {
+        for (int i = 0; i < 5; i++) {
+            lnt_x[i]   = (int16_t)((i * 8 + 2 + (int)(next_rng() % 4u)) * 256);
+            lnt_y[i]   = (int16_t)((int)(next_rng() % (H + 4u)) * 256);
+            lnt_spd[i] = (uint8_t)(10u + (next_rng() % 10u));
+            lnt_ph[i]  = (uint8_t)(next_rng() & 31u);
+        }
+    } break;
+    case SHOW_CANDLE: {
+        for (int i = 0; i < 5; i++) cnd_flk[i] = (uint8_t)(2u + (next_rng() & 3u));
+    } break;
+    case SHOW_CITY: {
+        static const uint8_t BASE_H[W] = {
+            2,2,3,3,3,2,4,4,4,2, 3,3,5,5,5,3,2,2,6,6,
+            6,3,3,4,4,2,2,3,3,5, 5,5,2,2,3,3,3,4,4,2
+        };
+        for (int x = 0; x < W; x++) {
+            cty_h[x]   = BASE_H[x];
+            cty_win[x] = (uint8_t)(next_rng() & 0x3Fu);
+        }
+        cty_px_q8 = 0;
+    } break;
+    case SHOW_STORM: {
+        stm_mod   = 2u;
+        stm_flash = 0u;
+        stm_bx    = 19u;
+        stm_wait  = (uint16_t)(180u + (next_rng() % 180u));
+    } break;
+    case SHOW_DANDELION: {
+        memset(dnd_act, 0, sizeof(dnd_act));
+        for (int i = 0; i < 6; i++) dnd_ph[i] = (uint8_t)(next_rng() & 31u);
+        dnd_gust = 30u;
+    } break;
+    case SHOW_PULSAR: {
+        for (int i = 0; i < 8; i++) {
+            pls_sx[i] = (uint8_t)(next_rng() % W);
+            pls_sy[i] = (uint8_t)(next_rng() % H);
+        }
+        pls_px_q8 = 4 * 256;
+        pls_py    = 3u;
+    } break;
+    case SHOW_EMBERS: {
+        memset(emb_life, 0, sizeof(emb_life));
+        for (int i = 0; i < 10; i++) emb_ph[i] = (uint8_t)(next_rng() & 31u);
+    } break;
+    case SHOW_POND: {
+        memset(pond_h, 0, sizeof(pond_h));
+        pond_idx = 0u;
+        pond_drop_wait = 10u;
     } break;
     default:
         break;
@@ -1503,6 +1669,648 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             fb_set(fb, 18, 0); fb_set(fb, 21, 0);
             fb_set(fb, 18, 7); fb_set(fb, 21, 7);
         }
+    } break;
+    case SHOW_TRAIN: {
+        s_next_ms = now_ms + 16u;
+        trn_x_q8 += 42;
+        if (trn_x_q8 > (W + 4) * 256) trn_x_q8 = -(28 * 256);
+        int lx = trn_x_q8 >> 8;
+
+        // Track rail dots along row 7
+        for (int x = 0; x < W; x += 2) fb_set(fb, x, 7);
+
+        // Steam locomotive (cols lx+18..lx+25, rows 4..7)
+        for (int c = 18; c <= 23; c++) { fb_set(fb, lx + c, 5); fb_set(fb, lx + c, 6); }
+        fb_set(fb, lx + 24, 5); fb_set(fb, lx + 24, 6); // boiler nose
+        fb_set(fb, lx + 23, 4);                          // smokestack
+        fb_set(fb, lx + 18, 4); fb_set(fb, lx + 19, 4); // cab roof
+        fb_set(fb, lx + 25, 6);                          // cowcatcher / headlight
+        fb_set(fb, lx + 19, 7); fb_set(fb, lx + 22, 7); // wheels
+
+        // 3 lit-window passenger cars (cols 0..4, 6..10, 12..16)
+        for (int k = 0; k < 3; k++) {
+            int cx = lx + k * 6;
+            for (int c = 0; c < 5; c++) fb_set(fb, cx + c, 5);
+            fb_set(fb, cx, 6); fb_set(fb, cx + 2, 6); fb_set(fb, cx + 4, 6); // lit windows
+            fb_set(fb, cx + 1, 7); fb_set(fb, cx + 3, 7);                    // wheels
+            fb_set(fb, cx + 5, 6);                                           // coupler
+        }
+
+        // Drifting smoke puffs from smokestack
+        if ((s_tick % 9u) == 0u) {
+            for (int i = 0; i < 5; i++) {
+                if (trn_smk_life[i] == 0u) {
+                    trn_smk_x[i] = (int16_t)((lx + 23) * 256);
+                    trn_smk_y[i] = 3 * 256;
+                    trn_smk_life[i] = 28u;
+                    break;
+                }
+            }
+        }
+        for (int i = 0; i < 5; i++) {
+            if (trn_smk_life[i] > 0u) {
+                trn_smk_x[i] -= 20;
+                trn_smk_y[i] -= 14;
+                trn_smk_life[i]--;
+                fb_set(fb, trn_smk_x[i] >> 8, trn_smk_y[i] >> 8);
+            }
+        }
+
+        // 5-zone intensity follows headlight across modules 0..4 (0x00..0x07)
+        int head_x = lx + 26;
+        uint8_t z[MAX7219_NUM_MODULES];
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            int mc = m * 8 + 4;
+            int d = mc - head_x;
+            if (d < 0) d = -d;
+            int v = 7 - (d / 4);
+            if (v < 0) v = 0;
+            z[m] = (uint8_t)v;
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_HEARTH: {
+        s_next_ms = now_ms + 24u;
+        // Update cozy flame heights on cols 12..27 (indices 0..15)
+        for (int i = 0; i < 16; i++) {
+            int dist = (i < 8) ? (7 - i) : (i - 8);
+            int maxh = 6 - (dist / 2);
+            if (maxh < 2) maxh = 2;
+            uint8_t target = (uint8_t)(1u + (next_rng() % (uint32_t)maxh));
+            if ((s_tick & 1u) == 0u) {
+                if (hrt_h[i] < target) hrt_h[i]++;
+                else if (hrt_h[i] > target && hrt_h[i] > 1u) hrt_h[i]--;
+            }
+            for (uint8_t r = 0; r < hrt_h[i]; r++) {
+                fb_set(fb, 12 + i, (H - 1) - (int)r);
+            }
+        }
+        // Subtle hearth log base glow
+        for (int x = 11; x <= 28; x++) fb_set(fb, x, 7);
+
+        // Sparse rising embers with gentle wind drift
+        if ((s_tick % 11u) == 0u) {
+            for (int i = 0; i < 6; i++) {
+                if (hrt_elife[i] == 0u) {
+                    hrt_ex[i] = (int16_t)((14 + (int)(next_rng() % 12u)) * 256);
+                    hrt_ey[i] = 5 * 256;
+                    hrt_elife[i] = (uint8_t)(18u + (next_rng() % 18u));
+                    break;
+                }
+            }
+        }
+        int wind = (int)SINE_32[(s_tick >> 4) & 31u] - 3;
+        for (int i = 0; i < 6; i++) {
+            if (hrt_elife[i] > 0u) {
+                hrt_ex[i] = (int16_t)(hrt_ex[i] + wind * 6);
+                hrt_ey[i] = (int16_t)(hrt_ey[i] - 28);
+                hrt_elife[i]--;
+                fb_set(fb, hrt_ex[i] >> 8, hrt_ey[i] >> 8);
+            }
+        }
+
+        // Low-glare warm flicker: outer wings 0x00..0x01, center 0x02..0x07
+        uint8_t flk = (uint8_t)(next_rng() & 3u);
+        uint8_t z[MAX7219_NUM_MODULES] = {
+            (uint8_t)(flk & 1u),
+            (uint8_t)(2u + (flk >> 1)),
+            (uint8_t)(4u + flk),
+            (uint8_t)(2u + ((flk + 1u) & 1u)),
+            (uint8_t)((flk >> 1) & 1u)
+        };
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_SNOW: {
+        s_next_ms = now_ms + 24u;
+        uint8_t br = (uint8_t)(1u + (SINE_32[(s_tick >> 5) & 31u] / 3u)); // 0x01..0x03
+        max7219_set_intensity(br);
+
+        int breeze = (int)SINE_32[(s_tick >> 4) & 31u] - 3;
+        for (int i = 0; i < SNOW_N; i++) {
+            snw_x[i] = (int16_t)(snw_x[i] + breeze * 4);
+            snw_y[i] = (int16_t)(snw_y[i] + snw_spd[i]);
+            if (snw_x[i] < 0) snw_x[i] = (int16_t)(snw_x[i] + W * 256);
+            if (snw_x[i] >= W * 256) snw_x[i] = (int16_t)(snw_x[i] - W * 256);
+            int fx = snw_x[i] >> 8;
+            int fy = snw_y[i] >> 8;
+            int ground = H - 1 - (int)snw_bank[fx];
+            if (fy >= ground) {
+                if (snw_bank[fx] < 3u) snw_bank[fx]++;
+                snw_x[i]   = (int16_t)((next_rng() % W) * 256);
+                snw_y[i]   = 0;
+                snw_spd[i] = (uint8_t)(10u + (next_rng() % 14u));
+            } else if (fy >= 0) {
+                fb_set(fb, fx, fy);
+            }
+        }
+        // Slow melt once deep
+        if ((s_tick % 24u) == 0u) {
+            int mx = (int)(next_rng() % W);
+            if (snw_bank[mx] >= 2u) snw_bank[mx]--;
+        }
+        for (int x = 0; x < W; x++) {
+            for (uint8_t r = 0; r < snw_bank[x]; r++) {
+                fb_set(fb, x, (H - 1) - (int)r);
+            }
+        }
+    } break;
+    case SHOW_LIGHTHOUSE: {
+        s_next_ms = now_ms + 24u;
+        // Sweep beam position 0..39 -> 39..0
+        if ((s_tick & 1u) == 0u) {
+            int np = (int)lh_pos + (int)lh_dir;
+            if (np >= W - 1) { np = W - 1; lh_dir = -1; }
+            else if (np <= 0) { np = 0; lh_dir = 1; }
+            lh_pos = (uint8_t)np;
+        }
+        // Tower at cols 1..3
+        fb_set(fb, 2, 1);
+        fb_set(fb, 1, 2); fb_set(fb, 2, 2); fb_set(fb, 3, 2);
+        fb_set(fb, 2, 3);
+        fb_set(fb, 1, 4); fb_set(fb, 2, 4); fb_set(fb, 3, 4);
+        fb_set(fb, 1, 5); fb_set(fb, 2, 5); fb_set(fb, 3, 5);
+        fb_set(fb, 1, 6); fb_set(fb, 2, 6); fb_set(fb, 3, 6);
+
+        // Shimmering sea on row 7
+        for (int x = 0; x < W; x++) {
+            if (((x + (s_tick >> 3)) & 1u) == 0u) fb_set(fb, x, 7);
+        }
+
+        // Beam cone emanating from lantern (3,2)
+        int bx = (int)lh_pos;
+        if (bx > 3) {
+            for (int x = 4; x <= bx; x++) {
+                fb_set(fb, x, 2);
+                if (x > 10 && x >= bx - 8) fb_set(fb, x, 1);
+                if (x > 14 && x >= bx - 6) fb_set(fb, x, 3);
+            }
+        }
+
+        // 5-zone Fresnel intensity falloff (0x00..0x07)
+        uint8_t z[MAX7219_NUM_MODULES];
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            int mc = m * 8 + 4;
+            int d = mc - bx;
+            if (d < 0) d = -d;
+            int v = 7 - (d / 5);
+            if (v < 0) v = 0;
+            z[m] = (uint8_t)v;
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_METEORS: {
+        s_next_ms = now_ms + 16u;
+        // 6 dim static/twinkling stars
+        for (int i = 0; i < 6; i++) {
+            uint8_t ph = (uint8_t)((s_tick >> 2) + met_sph[i]);
+            if ((ph & 31u) < 26u) fb_set(fb, met_sx[i], met_sy[i]);
+        }
+        uint8_t z[MAX7219_NUM_MODULES] = {1, 1, 1, 1, 1};
+        if (!met_act) {
+            if (met_wait > 0u) met_wait--;
+            else {
+                met_act = 1u;
+                met_x_q8 = (int16_t)((12u + (next_rng() % 28u)) * 256);
+                met_y_q8 = 0;
+            }
+        } else {
+            met_x_q8 = (int16_t)(met_x_q8 - 110);
+            met_y_q8 = (int16_t)(met_y_q8 + 52);
+            int mx = met_x_q8 >> 8;
+            int my = met_y_q8 >> 8;
+            if (my >= H + 2 || mx < -5) {
+                met_act = 0u;
+                met_wait = (uint16_t)(120u + (next_rng() % 130u)); // ~2..4 s
+            } else {
+                for (int t = 0; t < 4; t++) fb_set(fb, mx + t, my - (t >> 1));
+                int mod = mx / 8;
+                if (mod >= 0 && mod < MAX7219_NUM_MODULES) z[mod] = 0x08u; // brief flare
+            }
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_AURORA: {
+        s_next_ms = now_ms + 24u;
+        uint8_t p1 = (uint8_t)(s_tick >> 2);
+        uint8_t p2 = (uint8_t)(s_tick >> 3);
+        for (int x = 0; x < W; x++) {
+            uint8_t w1 = SINE_32[(x + p1) & 31u];
+            uint8_t w2 = SINE_32[((x * 2) + 32 - (p2 & 31u)) & 31u];
+            int h = 1 + (int)((w1 + w2) / 3); // 1..5 px
+            if (h > 6) h = 6;
+            for (int r = 0; r < h; r++) {
+                if (((r + (s_tick >> 3)) & 1u) == 0u || r == h - 1) {
+                    fb_set(fb, x, (H - 1) - r);
+                }
+            }
+        }
+        uint8_t z[MAX7219_NUM_MODULES];
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            z[m] = (uint8_t)(1u + (SINE_32[(p2 + (uint8_t)(m * 6)) & 31u] >> 1)); // 0x01..0x04
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_PLASMA: {
+        s_next_ms = now_ms + 24u;
+        static const uint8_t BAYER2[2][2] = {{4, 14}, {10, 7}};
+        uint8_t p = (uint8_t)(s_tick >> 2);
+        for (int y = 0; y < H; y++) {
+            uint8_t wy = SINE_32[(y * 3 + p) & 31u];
+            for (int x = 0; x < W; x++) {
+                uint8_t wx = SINE_32[(x * 2 + p) & 31u];
+                uint8_t wd = SINE_32[((x + y) + (p >> 1)) & 31u];
+                uint8_t val = (uint8_t)(wx + wy + wd); // 0..21
+                if (val > BAYER2[y & 1][x & 1]) fb_set(fb, x, y);
+            }
+        }
+        max7219_set_intensity((uint8_t)(2u + (SINE_32[(s_tick >> 5) & 31u] / 3u))); // 0x02..0x04
+    } break;
+    case SHOW_BOIDS: {
+        s_next_ms = now_ms + 16u;
+        int32_t cx = 0, cy = 0, avx = 0, avy = 0;
+        for (int i = 0; i < BOID_N; i++) {
+            cx += bd_x[i]; cy += bd_y[i];
+            avx += bd_vx[i]; avy += bd_vy[i];
+        }
+        cx /= BOID_N; cy /= BOID_N;
+        avx /= BOID_N; avy /= BOID_N;
+
+        uint8_t mcnt[MAX7219_NUM_MODULES] = {0};
+        for (int i = 0; i < BOID_N; i++) {
+            // Lightweight integer cohesion + alignment
+            bd_vx[i] = (int16_t)(bd_vx[i] + ((cx - bd_x[i]) >> 8) + ((avx - bd_vx[i]) >> 4));
+            bd_vy[i] = (int16_t)(bd_vy[i] + ((cy - bd_y[i]) >> 8) + ((avy - bd_vy[i]) >> 4));
+            // Soft wall steering
+            if (bd_x[i] < 3 * 256)      bd_vx[i] = (int16_t)(bd_vx[i] + 6);
+            if (bd_x[i] > (W - 4) * 256) bd_vx[i] = (int16_t)(bd_vx[i] - 6);
+            if (bd_y[i] < 1 * 256)      bd_vy[i] = (int16_t)(bd_vy[i] + 4);
+            if (bd_y[i] > (H - 2) * 256) bd_vy[i] = (int16_t)(bd_vy[i] - 4);
+            // Clamp speed
+            if (bd_vx[i] > 64)  bd_vx[i] = 64;
+            if (bd_vx[i] < -64) bd_vx[i] = -64;
+            if (bd_vy[i] > 36)  bd_vy[i] = 36;
+            if (bd_vy[i] < -36) bd_vy[i] = -36;
+
+            bd_x[i] = (int16_t)(bd_x[i] + bd_vx[i]);
+            bd_y[i] = (int16_t)(bd_y[i] + bd_vy[i]);
+            int px = bd_x[i] >> 8;
+            int py = bd_y[i] >> 8;
+            fb_set(fb, px, py);
+            int mod = px / 8;
+            if (mod >= 0 && mod < MAX7219_NUM_MODULES) mcnt[mod]++;
+        }
+        uint8_t z[MAX7219_NUM_MODULES];
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            uint8_t v = (uint8_t)(1u + mcnt[m]);
+            z[m] = (v > 6u) ? 6u : v;
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_SONAR: {
+        s_next_ms = now_ms + 24u;
+        if ((s_tick & 1u) == 0u) snr_col = (uint8_t)((snr_col + 1u) % W);
+        // Sweep vertical line
+        for (int y = 0; y < H; y++) fb_set(fb, snr_col, y);
+        // Reveal hidden blips that decay over ~2s (~84 ticks at 24ms)
+        for (int i = 0; i < 4; i++) {
+            if (snr_col == snr_bx[i] && (s_tick & 1u) == 0u) {
+                snr_age[i] = 84u;
+            }
+            if (snr_age[i] > 0u) {
+                snr_age[i]--;
+                if (snr_age[i] > 28u || (snr_age[i] & 2u) == 0u) {
+                    fb_set(fb, snr_bx[i], snr_by[i]);
+                }
+            }
+        }
+        // Trailing phosphor fade behind sweep across modules 0..4 (0x00..0x06)
+        int sm = snr_col / 8;
+        uint8_t z[MAX7219_NUM_MODULES];
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            int behind = (sm - m + MAX7219_NUM_MODULES) % MAX7219_NUM_MODULES;
+            int v = 6 - behind * 2;
+            z[m] = (uint8_t)((v < 0) ? 0 : v);
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_LANTERNS: {
+        s_next_ms = now_ms + 24u;
+        uint8_t z[MAX7219_NUM_MODULES] = {1, 1, 1, 1, 1};
+        for (int i = 0; i < 5; i++) {
+            int sway = (int)SINE_32[((s_tick >> 4) + lnt_ph[i]) & 31u] - 3;
+            lnt_x[i] = (int16_t)(lnt_x[i] + sway * 3);
+            lnt_y[i] = (int16_t)(lnt_y[i] - lnt_spd[i]);
+            if (lnt_y[i] < -(3 * 256)) {
+                lnt_y[i]   = (int16_t)((H + 1) * 256);
+                lnt_x[i]   = (int16_t)((next_rng() % (W - 2u)) * 256);
+                lnt_spd[i] = (uint8_t)(10u + (next_rng() % 10u));
+            }
+            if (lnt_x[i] < 0) lnt_x[i] = (int16_t)(lnt_x[i] + W * 256);
+            if (lnt_x[i] >= W * 256) lnt_x[i] = (int16_t)(lnt_x[i] - W * 256);
+            int lx = lnt_x[i] >> 8;
+            int ly = lnt_y[i] >> 8;
+            for (int r = 0; r < 3; r++) {
+                fb_set(fb, lx, ly + r);
+                fb_set(fb, (lx + 1) % W, ly + r);
+            }
+            int mod = lx / 8;
+            if (mod >= 0 && mod < MAX7219_NUM_MODULES && z[mod] < 5u) z[mod] = (uint8_t)(z[mod] + 2u);
+        }
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) if (z[m] > 5u) z[m] = 5u;
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_CANDLE: {
+        s_next_ms = now_ms + 32u;
+        static const uint8_t CX[5] = {4, 12, 20, 28, 35};
+        static const uint8_t CH[5] = {3, 4, 2, 5, 3};
+        uint8_t z[MAX7219_NUM_MODULES];
+        for (int i = 0; i < 5; i++) {
+            int x = CX[i];
+            int h = CH[i];
+            // Candle body
+            for (int r = 0; r < h; r++) fb_set(fb, x, (H - 1) - r);
+            // Independent low-freq draft flicker
+            if ((s_tick & 3u) == (uint16_t)(i & 3)) {
+                cnd_flk[i] = (uint8_t)(1u + (next_rng() % 6u)); // 0x01..0x06
+            }
+            int fy = (H - 1) - h;
+            fb_set(fb, x, fy);
+            if (cnd_flk[i] >= 3u) {
+                int tilt = (cnd_flk[i] == 6u) ? 1 : (cnd_flk[i] == 3u ? -1 : 0);
+                fb_set(fb, x + tilt, fy - 1);
+            }
+            z[i] = cnd_flk[i];
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_INCENSE: {
+        s_next_ms = now_ms + 24u;
+        // Glowing ember at bottom center
+        fb_set(fb, 19, 7);
+        uint8_t p = (uint8_t)(s_tick >> 3);
+        for (int y = 6; y >= 0; y--) {
+            int rise = 6 - y;
+            int sway = (int)SINE_32[(p + (uint8_t)(rise * 3)) & 31u] - 3;
+            int spread = (rise >= 4) ? ((sway * 3) / 2) : (sway / 2);
+            int sx = 19 + spread;
+            fb_set(fb, sx, y);
+            if (rise >= 5 && ((s_tick >> 3) + (uint16_t)y) & 1u) {
+                fb_set(fb, sx + ((sway >= 0) ? 1 : -1), y);
+            }
+        }
+        uint8_t c = (uint8_t)(2u + (SINE_32[(s_tick >> 5) & 31u] / 3u)); // 0x02..0x04
+        uint8_t z[MAX7219_NUM_MODULES] = {1, 2, c, 2, 1};
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_CITY: {
+        s_next_ms = now_ms + 40u;
+        // Slowly toggle a single apartment window
+        if ((s_tick % 12u) == 0u) {
+            int wx = (int)(next_rng() % W);
+            uint8_t bit = (uint8_t)(1u << (next_rng() % 6u));
+            cty_win[wx] ^= bit;
+        }
+        // Draw skyline silhouette & lit windows
+        for (int x = 0; x < W; x++) {
+            int top = H - (int)cty_h[x];
+            fb_set(fb, x, top);
+            for (int y = top + 1; y < H; y++) {
+                if (cty_win[x] & (1u << (y & 5))) fb_set(fb, x, y);
+            }
+        }
+        // Pulsing red beacon on tallest tower (x=19, y=1)
+        if (((s_tick >> 4) & 3u) == 0u) fb_set(fb, 19, 1);
+        // Tiny 1-px plane crossing row 0
+        cty_px_q8 = (int16_t)(cty_px_q8 + 42);
+        if (cty_px_q8 >= W * 256) cty_px_q8 = -(4 * 256);
+        int px = cty_px_q8 >> 8;
+        if (px >= 0 && px < W && ((s_tick >> 2) & 1u) == 0u) fb_set(fb, px, 0);
+
+        uint8_t z[MAX7219_NUM_MODULES] = {1, 2, 3, 2, 1};
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_STORM: {
+        s_next_ms = now_ms + 24u;
+        // Dark cloud layer on rows 0..1
+        for (int x = 0; x < W; x++) {
+            if (((x + (s_tick >> 5)) & 3u) != 3u) fb_set(fb, x, 0);
+            if (((x + (s_tick >> 4)) & 5u) < 3u) fb_set(fb, x, 1);
+        }
+        // Sparse rain
+        for (int i = 0; i < 6; i++) {
+            int rx = (int)((i * 7 + (s_tick >> 4)) % W);
+            int ry = (int)(2u + (((s_tick >> 2) + (uint16_t)i * 3u) % 6u));
+            fb_set(fb, rx, ry);
+        }
+        uint8_t z[MAX7219_NUM_MODULES] = {1, 1, 1, 1, 1};
+        if (stm_flash > 0u) {
+            stm_flash--;
+            uint8_t b = 1u;
+            if (stm_flash >= 10u)     b = 0x0Eu;
+            else if (stm_flash >= 6u) b = 0x07u;
+            else if (stm_flash >= 3u) b = 0x03u;
+            z[stm_mod] = b;
+            // Jagged lightning bolt while flashing brightly
+            if (stm_flash >= 6u) {
+                int bx = (int)stm_bx;
+                for (int y = 2; y < H; y++) {
+                    fb_set(fb, bx, y);
+                    bx += (((y + stm_flash) & 1u) ? 1 : -1);
+                    if (bx < 0) bx = 0;
+                    if (bx >= W) bx = W - 1;
+                }
+            }
+        } else {
+            if (stm_wait > 0u) stm_wait--;
+            else {
+                stm_mod   = (uint8_t)(next_rng() % MAX7219_NUM_MODULES);
+                stm_bx    = (uint8_t)(stm_mod * 8u + 2u + (next_rng() % 4u));
+                stm_flash = 12u;
+                stm_wait  = (uint16_t)(210u + (next_rng() % 210u)); // ~5..10 s
+            }
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_TIDE: {
+        s_next_ms = now_ms + 24u;
+        // 8s meditative wave cycle (~333 ticks at 24ms)
+        uint8_t ph = (uint8_t)(((uint32_t)s_tick * 32u) / 333u);
+        uint8_t lvl = SINE_32[ph & 31u]; // 0..7
+        int reach = 6 + (int)lvl * 4;    // 6..34 cols from left
+        if (reach > W) reach = W;
+        for (int x = 0; x < reach; x++) {
+            int row_off = (SINE_32[(x * 2 + (s_tick >> 3)) & 31u] > 4u) ? 1 : 0;
+            fb_set(fb, x, 7 - row_off);
+            if (x > reach - 5 && ((x + s_tick) & 1u) == 0u) fb_set(fb, x, 6 - row_off);
+        }
+        uint8_t z[MAX7219_NUM_MODULES];
+        int crest_m = (reach > 0 ? reach - 1 : 0) / 8;
+        uint8_t peak = (uint8_t)(1u + (lvl > 4u ? 5u : lvl)); // 0x01..0x06
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            int d = m - crest_m;
+            if (d < 0) d = -d;
+            int v = (int)peak - d * 2;
+            z[m] = (uint8_t)((v < 1) ? 1 : v);
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_MOON_SEA: {
+        s_next_ms = now_ms + 32u;
+        // Calm crescent moon high center
+        fb_set(fb, 19, 0); fb_set(fb, 20, 0);
+        fb_set(fb, 20, 1);
+        fb_set(fb, 19, 2); fb_set(fb, 20, 2);
+        // Shimmering reflection column on rows 3..7 (widest at bottom)
+        uint8_t p = (uint8_t)(s_tick >> 2);
+        for (int y = 3; y < H; y++) {
+            int half = 1 + (y - 3) * 2; // 1, 3, 5, 7, 9
+            int sw = (int)SINE_32[(p + (uint8_t)(y * 5)) & 31u] - 3;
+            int cx = 19 + (sw / 2);
+            for (int dx = -half; dx <= half; dx++) {
+                if ((((uint8_t)(dx + 16) + p + (uint8_t)(y * 3)) & 3u) != 0u) {
+                    fb_set(fb, cx + dx, y);
+                }
+            }
+        }
+        uint8_t z[MAX7219_NUM_MODULES] = {1, 3, 5, 3, 1};
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_DANDELION: {
+        s_next_ms = now_ms + 24u;
+        // Delicate flower head on module 0 (stem col 3, puff cols 2..4 rows 2..4)
+        fb_set(fb, 3, 7); fb_set(fb, 3, 6); fb_set(fb, 3, 5);
+        fb_set(fb, 2, 3); fb_set(fb, 3, 3); fb_set(fb, 4, 3);
+        fb_set(fb, 3, 2); fb_set(fb, 3, 4);
+        if ((s_tick & 32u) == 0u) { fb_set(fb, 2, 2); fb_set(fb, 4, 4); }
+        // Periodic gusts launch 6 Q8 seed parachutes
+        if (dnd_gust > 0u) dnd_gust--;
+        else {
+            for (int i = 0; i < 6; i++) {
+                if (!dnd_act[i]) {
+                    dnd_act[i] = 1u;
+                    dnd_x[i]   = 4 * 256;
+                    dnd_y[i]   = (int16_t)((2u + (next_rng() % 3u)) * 256);
+                    break;
+                }
+            }
+            dnd_gust = (uint16_t)(28u + (next_rng() % 40u));
+        }
+        uint8_t z[MAX7219_NUM_MODULES] = {3, 2, 1, 1, 1};
+        for (int i = 0; i < 6; i++) {
+            if (!dnd_act[i]) continue;
+            int dy = (int)SINE_32[((s_tick >> 4) + dnd_ph[i]) & 31u] - 3;
+            dnd_x[i] = (int16_t)(dnd_x[i] + 22 + (int)(i & 1) * 6);
+            dnd_y[i] = (int16_t)(dnd_y[i] + dy * 4);
+            int sx = dnd_x[i] >> 8;
+            int sy = dnd_y[i] >> 8;
+            if (sx >= W) { dnd_act[i] = 0u; continue; }
+            if (sy < 0) sy = 0;
+            if (sy >= H) sy = H - 1;
+            fb_set(fb, sx, sy);
+            int mod = sx / 8;
+            if (mod >= 0 && mod < MAX7219_NUM_MODULES && z[mod] < 4u) z[mod]++;
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_PULSAR: {
+        s_next_ms = now_ms + 24u;
+        // 8 quiet stars
+        for (int i = 0; i < 8; i++) {
+            if ((((s_tick >> 3) + (uint16_t)i * 5u) & 15u) < 12u) {
+                fb_set(fb, pls_sx[i], pls_sy[i]);
+            }
+        }
+        // Slow drifting probe
+        pls_px_q8 = (int16_t)(pls_px_q8 + 14);
+        if (pls_px_q8 >= W * 256) {
+            pls_px_q8 = 0;
+            pls_py = (uint8_t)(1u + (next_rng() % (H - 2u)));
+        }
+        int px = pls_px_q8 >> 8;
+        fb_set(fb, px, pls_py);
+        // Beacon pulse on occupied module (0x01..0x06)
+        int pm = px / 8;
+        uint8_t pulse = (uint8_t)(1u + ((SINE_32[(s_tick >> 2) & 31u] * 5u) / 7u));
+        uint8_t z[MAX7219_NUM_MODULES] = {1, 1, 1, 1, 1};
+        if (pm >= 0 && pm < MAX7219_NUM_MODULES) z[pm] = pulse;
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_EMBERS: {
+        s_next_ms = now_ms + 24u;
+        // Bed of glowing coals on row 7
+        for (int x = 0; x < W; x++) {
+            if (((x * 3 + (s_tick >> 4)) & 3u) != 0u) fb_set(fb, x, 7);
+        }
+        // Spawn up to 10 lifting embers
+        if ((s_tick % 7u) == 0u) {
+            for (int i = 0; i < 10; i++) {
+                if (emb_life[i] == 0u) {
+                    emb_x[i]    = (int16_t)((next_rng() % W) * 256);
+                    emb_y[i]    = 6 * 256;
+                    emb_life[i] = (uint8_t)(24u + (next_rng() % 28u));
+                    break;
+                }
+            }
+        }
+        for (int i = 0; i < 10; i++) {
+            if (emb_life[i] == 0u) continue;
+            int swirl = (int)SINE_32[((s_tick >> 3) + emb_ph[i]) & 31u] - 3;
+            emb_x[i] = (int16_t)(emb_x[i] + swirl * 6);
+            emb_y[i] = (int16_t)(emb_y[i] - 24);
+            emb_life[i]--;
+            int ex = emb_x[i] >> 8;
+            int ey = emb_y[i] >> 8;
+            if (ey <= 0) { emb_life[i] = 0u; continue; }
+            fb_set(fb, ex, ey);
+        }
+        uint8_t p = (uint8_t)(s_tick >> 4);
+        uint8_t z[MAX7219_NUM_MODULES];
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            z[m] = (uint8_t)(1u + (SINE_32[(p + (uint8_t)(m * 7)) & 31u] >> 1)); // 0x01..0x04
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_POND: {
+        s_next_ms = now_ms + 24u;
+        uint8_t ci = pond_idx;
+        uint8_t pi = (uint8_t)(1u - pond_idx);
+        // Drop a random raindrop impulse every ~1.2..2.5s
+        if (pond_drop_wait > 0u) pond_drop_wait--;
+        else {
+            int dx = (int)(1u + (next_rng() % (W - 2u)));
+            int dy = (int)(1u + (next_rng() % (H - 2u)));
+            pond_h[ci][dy][dx] = 240;
+            pond_drop_wait = (uint16_t)(50u + (next_rng() % 55u));
+        }
+        // 2D wave-equation update into pi buffer (no heap, no stack array)
+        uint8_t z[MAX7219_NUM_MODULES] = {1, 1, 1, 1, 1};
+        int16_t mpeak[MAX7219_NUM_MODULES] = {0};
+        for (int y = 0; y < H; y++) {
+            int ym = (y > 0) ? y - 1 : 0;
+            int yp = (y < H - 1) ? y + 1 : H - 1;
+            for (int x = 0; x < W; x++) {
+                int xm = (x > 0) ? x - 1 : 0;
+                int xp = (x < W - 1) ? x + 1 : W - 1;
+                int32_t avg = (int32_t)pond_h[ci][y][xm] + pond_h[ci][y][xp]
+                            + (int32_t)pond_h[ci][ym][x] + pond_h[ci][yp][x];
+                int32_t nxt = (avg >> 1) - (int32_t)pond_h[pi][y][x];
+                nxt -= (nxt >> 4); // gentle damping
+                if (nxt > 300) nxt = 300;
+                if (nxt < -300) nxt = -300;
+                pond_h[pi][y][x] = (int16_t)nxt;
+                int16_t mag = (nxt < 0) ? (int16_t)(-nxt) : (int16_t)nxt;
+                if (mag > 18) fb_set(fb, x, y);
+                int mod = x / 8;
+                if (mag > mpeak[mod]) mpeak[mod] = mag;
+            }
+        }
+        pond_idx = pi;
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            int v = 1 + (int)(mpeak[m] / 36); // 0x01..0x07
+            if (v > 7) v = 7;
+            z[m] = (uint8_t)v;
+        }
+        max7219_set_module_intensities(z);
     } break;
     default: {
         s_next_ms = now_ms + 40u;

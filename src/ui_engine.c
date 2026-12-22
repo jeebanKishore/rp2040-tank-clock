@@ -1597,7 +1597,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_GAME_SNAKE, STR_GAME_JUMP, STR_GAME_PONG,
         STR_GAME_BREAKOUT, STR_GAME_SPACE, STR_GAME_DINO
     };
-    static const char *const SUB_SHOW[SHOW_COUNT] = {
+    static const char *const SUB_SHOW[SHOW_COUNT + 1u] = {
         STR_SHOW_RAIN, STR_SHOW_WAVE, STR_SHOW_LIFE, STR_SHOW_STARS,
         STR_SHOW_SAKURA, STR_SHOW_KAMEH, STR_SHOW_NEKO,
         STR_SHOW_SWASTIK, STR_SHOW_OM, STR_SHOW_JAGANNATH, STR_SHOW_TRISHUL,
@@ -1613,7 +1613,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SHOW_HEART, STR_SHOW_ECG,
         STR_SHOW_AI_SNAKE, STR_SHOW_AI_JUMP, STR_SHOW_AI_PONG,
         STR_SHOW_AI_SPACE, STR_SHOW_AI_DINO, STR_SHOW_AQUARIUM,
-        STR_SHOW_MOON
+        STR_SHOW_MOON,
+        STR_SHOW_TRAIN, STR_SHOW_HEARTH, STR_SHOW_SNOW,
+        STR_SHOW_LIGHTHOUSE, STR_SHOW_METEORS, STR_SHOW_AURORA,
+        STR_SHOW_PLASMA, STR_SHOW_BOIDS, STR_SHOW_SONAR,
+        STR_SHOW_LANTERNS, STR_SHOW_CANDLE, STR_SHOW_INCENSE,
+        STR_SHOW_CITY, STR_SHOW_STORM, STR_SHOW_TIDE,
+        STR_SHOW_MOON_SEA, STR_SHOW_DANDELION, STR_SHOW_PULSAR,
+        STR_SHOW_EMBERS, STR_SHOW_POND,
+        STR_SHOW_RANDOM
     };
     static const char *const SUB_SETUP[16]  = {
         STR_SET_TIME, STR_SET_DATE, STR_SET_FORMAT,
@@ -2234,16 +2242,29 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_TOP_MENU;
                     else if (btn == BTN_DOWN) {
                         menu_old_str = SUB_SHOW[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + 1u) % SHOW_COUNT);
+                        sub_idx = (uint8_t)((sub_idx + 1u) % (SHOW_COUNT + 1u));
                         menu_new_str = SUB_SHOW[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_UP) {
                         menu_old_str = SUB_SHOW[sub_idx];
-                        sub_idx = (uint8_t)((sub_idx + SHOW_COUNT - 1u) % SHOW_COUNT);
+                        sub_idx = (uint8_t)((sub_idx + SHOW_COUNT) % (SHOW_COUNT + 1u));
                         menu_new_str = SUB_SHOW[sub_idx];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_INPUT) {
-                        active_show = (show_id_t)sub_idx; menu_slide_step = 0;
+                        if (sub_idx == SHOW_COUNT) {
+                            uint32_t rs = now_ms ^ ((uint32_t)st.sec << 8) ^ (uint32_t)st.min;
+                            rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
+                            show_id_t nxt = (show_id_t)(rs % SHOW_COUNT);
+                            if (SHOW_COUNT > 1 && nxt == active_show) nxt = (show_id_t)((nxt + 1u) % SHOW_COUNT);
+                            active_show = nxt;
+                            show_shuffle = true;
+                            shuffle_hud_until_ms = now_ms + 900u;
+                            next_shuffle_ms = now_ms + 45000u;
+                        } else {
+                            active_show = (show_id_t)sub_idx;
+                            show_shuffle = false;
+                        }
+                        menu_slide_step = 0;
                         ambient_shows_start(active_show, now_ms);
                         screen = VIEW_PLAY_SHOW;
                     }
@@ -3185,7 +3206,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     draw_or_scroll(show_shuffle ? STR_SHUFFLE_ON : STR_SHUFFLE_OFF, now_ms);
                 } else {
                     if (show_shuffle && (int32_t)(now_ms - next_shuffle_ms) >= 0) {
-                        active_show = (show_id_t)((active_show + 1) % SHOW_COUNT);
+                        uint32_t rs = now_ms ^ ((uint32_t)st.sec << 8) ^ ((uint32_t)active_show << 16);
+                        rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
+                        show_id_t nxt = (show_id_t)(rs % SHOW_COUNT);
+                        if (SHOW_COUNT > 1 && nxt == active_show) nxt = (show_id_t)((nxt + 1u) % SHOW_COUNT);
+                        active_show = nxt;
                         ambient_shows_start(active_show, now_ms);
                         next_shuffle_ms = now_ms + 45000u;
                     }
@@ -3497,7 +3522,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 draw_or_scroll(SUB_GAMES[sub_idx], now_ms);
             } else if (screen == VIEW_SUB_SHOW) {
                 if (font5x7_measure_text(SUB_SHOW[sub_idx]) <= 38) {
-                    draw_text_with_scrollbar(SUB_SHOW[sub_idx], sub_idx, SHOW_COUNT);
+                    draw_text_with_scrollbar(SUB_SHOW[sub_idx], sub_idx, SHOW_COUNT + 1u);
                 } else {
                     draw_or_scroll(SUB_SHOW[sub_idx], now_ms);
                 }
