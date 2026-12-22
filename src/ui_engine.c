@@ -50,6 +50,7 @@ typedef enum {
 typedef enum {
     VIEW_CLOCK = 0,
     VIEW_INFO,
+    VIEW_SKY,
     VIEW_SYS_STATS,
     VIEW_TOP_MENU,
     VIEW_SUB_ALRMS,
@@ -1543,6 +1544,9 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t info_enter_ms = 0;
     uint8_t  sys_page = 0;
     ui_screen_t info_ret_screen = VIEW_CLOCK;
+    uint32_t sky_enter_ms = 0;
+    int8_t   sky_hr_off = 0;
+    ui_screen_t sky_ret_screen = VIEW_CLOCK;
     ui_screen_t reboot_ret_screen = VIEW_CLOCK;
     bool     power_reboot_armed = false;
     uint32_t power_reboot_start_ms = 0;
@@ -1552,10 +1556,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint8_t  wave_frame = 0;
     uint8_t  active_mod_brt[MAX7219_NUM_MODULES] = {0x01, 0x01, 0x01, 0x01, 0x01};
 
-    static const char *const TOP_MENU[8]   = {
+    static const char *const TOP_MENU[9]   = {
         STR_MENU_ALARMS, STR_MENU_TIMER, STR_MENU_STOPWATCH,
         STR_MENU_GAMES, STR_MENU_SHOWS, STR_MENU_PC_STATS,
-        STR_MENU_INFO, STR_MENU_SETTINGS
+        STR_MENU_INFO, STR_MENU_SKY, STR_MENU_SETTINGS
     };
     static const char *const SUB_ALRMS[4]  = {
         STR_SUB_ALARM1, STR_SUB_ALARM2, STR_SUB_ALARM3, STR_SUB_CHIME
@@ -1882,12 +1886,22 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 menu_old_str = slide_old_buf; menu_new_str = slide_new_buf;
                 menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
             }
-            else if (tap == BTN_UP || tap == BTN_DOWN || tap == BTN_INPUT) {
+            else if (tap == BTN_DOWN) {
                 screen = VIEW_INFO; info_page = 0; info_enter_ms = now_ms; info_ret_screen = VIEW_CLOCK;
                 snprintf(slide_old_buf, sizeof(slide_old_buf), "%02u:%02u", st.hour, st.min);
                 snprintf(slide_new_buf, sizeof(slide_new_buf), "DATE");
                 menu_old_str = slide_old_buf; menu_new_str = slide_new_buf;
                 menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
+            }
+            else if (tap == BTN_UP) {
+                screen = VIEW_INFO; info_page = 1; info_enter_ms = now_ms; info_ret_screen = VIEW_CLOCK;
+                snprintf(slide_old_buf, sizeof(slide_old_buf), "%02u:%02u", st.hour, st.min);
+                snprintf(slide_new_buf, sizeof(slide_new_buf), "TEMP");
+                menu_old_str = slide_old_buf; menu_new_str = slide_new_buf;
+                menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
+            }
+            else if (tap == BTN_INPUT) {
+                screen = VIEW_SKY; sky_enter_ms = now_ms; sky_hr_off = 0; sky_ret_screen = VIEW_CLOCK;
             }
         }
 
@@ -1995,7 +2009,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         // 20-second Auto-Home on idle menus/info (stay on PC STATS until exited)
         if (screen != VIEW_CLOCK && screen != VIEW_PLAY_GAME &&
             screen != VIEW_PLAY_SHOW && screen != VIEW_TIMER &&
-            screen != VIEW_STOPWATCH && screen != VIEW_INFO &&
+            screen != VIEW_STOPWATCH && screen != VIEW_INFO && screen != VIEW_SKY &&
             screen != VIEW_SYS_STATS &&
             (uint32_t)(now_ms - last_input_ms) >= MENU_AUTO_HOME_MS) {
             screen = VIEW_CLOCK;
@@ -2079,6 +2093,19 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     }
                 } break;
 
+                case VIEW_SKY: {
+                    if (btn == BTN_UP) { sky_hr_off = (int8_t)((sky_hr_off + 1) % 24); }
+                    else if (btn == BTN_DOWN) { sky_hr_off = (int8_t)((sky_hr_off + 23) % 24); }
+                    else if (btn == BTN_MENU || btn == BTN_POWER || btn == BTN_INPUT) {
+                        screen = sky_ret_screen;
+                        if (sky_ret_screen == VIEW_TOP_MENU) {
+                            menu_old_str = STR_MENU_SKY;
+                            menu_new_str = TOP_MENU[top_idx];
+                            menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
+                        }
+                    }
+                } break;
+
                 case VIEW_SYS_STATS: {
                     static const char *const SYS_LABELS[6] = { "4-QUAD", "CPU", "GPU", "RAM", "DISK", "NET" };
                     if (btn == BTN_MENU || btn == BTN_POWER) {
@@ -2103,12 +2130,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_CLOCK;
                     else if (btn == BTN_DOWN) {
                         menu_old_str = TOP_MENU[top_idx];
-                        top_idx = (uint8_t)((top_idx + 1u) % 8u);
+                        top_idx = (uint8_t)((top_idx + 1u) % 9u);
                         menu_new_str = TOP_MENU[top_idx];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_UP) {
                         menu_old_str = TOP_MENU[top_idx];
-                        top_idx = (uint8_t)((top_idx + 7u) % 8u);
+                        top_idx = (uint8_t)((top_idx + 8u) % 9u);
                         menu_new_str = TOP_MENU[top_idx];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_INPUT) {
@@ -2121,7 +2148,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         else if (top_idx == 4) { screen = VIEW_SUB_SHOW; menu_old_str = TOP_MENU[4]; menu_new_str = SUB_SHOW[0]; menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS; }
                         else if (top_idx == 5) { screen = VIEW_SYS_STATS; sys_page = 0; menu_old_str = TOP_MENU[5]; menu_new_str = "4-QUAD"; menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS; }
                         else if (top_idx == 6) { screen = VIEW_INFO; info_page = 0; info_ret_screen = VIEW_TOP_MENU; menu_old_str = TOP_MENU[6]; menu_new_str = "DATE"; menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS; }
-                        else { screen = VIEW_SUB_SETUP; menu_old_str = TOP_MENU[7]; menu_new_str = SUB_SETUP[0]; menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS; }
+                        else if (top_idx == 7) { screen = VIEW_SKY; sky_enter_ms = now_ms; sky_hr_off = 0; sky_ret_screen = VIEW_TOP_MENU; }
+                        else { screen = VIEW_SUB_SETUP; menu_old_str = TOP_MENU[8]; menu_new_str = SUB_SETUP[0]; menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS; }
                     }
                     break;
 
@@ -3282,6 +3310,73 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         info_enter_ms = now_ms;
                     }
                 }
+            } else if (screen == VIEW_SKY) {
+                uint8_t sh = (uint8_t)(((int)st.hour + (int)sky_hr_off + 24) % 24);
+                bool is_day = (sh >= 6u && sh < 18u);
+                uint32_t half_mins = is_day ? (uint32_t)(sh - 6u) * 60u + st.min
+                                            : (uint32_t)((sh + 6u) % 12u) * 60u + st.min;
+                int x_tgt = 1 + (int)((half_mins * 37u) / 720u);
+                if (x_tgt > 38) x_tgt = 38;
+                uint32_t el = now_ms - sky_enter_ms;
+                int x_cur = x_tgt;
+                if (st.usb_present && el < 800u) {
+                    x_cur = 1 + (int)(((uint32_t)(x_tgt - 1) * el) / 800u);
+                }
+                int uc = x_cur - 19;
+                int y_cur = (uc * uc * 6) / 361;
+
+                uint8_t sfb[MAX7219_NUM_MODULES][8] = {0};
+                /* Tracking dots from left horizon (x=1) up to current body position */
+                for (int x = 1; x < x_cur - 2; x += 3) {
+                    int u = x - 19;
+                    int y = (u * u * 6) / 361;
+                    set_px(sfb[x / 8], x % 8, y);
+                }
+
+                /* Compact human bust (head + chest + 2 hands, rows 5..7) */
+                bool anim_ok = st.usb_present && !(st.ext.smart_mode && is_night_window(st.hour, st.min));
+                set_px(sfb[19 / 8], 19 % 8, 5); /* head */
+                set_px(sfb[19 / 8], 19 % 8, 6); /* chest */
+                set_px(sfb[19 / 8], 19 % 8, 7); /* base */
+                int ly = (x_cur < 17) ? 5 : 6;  /* raise left hand if body is west */
+                int ry = (x_cur > 21) ? 5 : 6;  /* raise right hand if body is east */
+                set_px(sfb[18 / 8], 18 % 8, ly);
+                set_px(sfb[20 / 8], 20 % 8, ry);
+
+                /* Sun (3x3 rotating +/x) or Moon (3x3 crescent + twinkling star) */
+                if (is_day) {
+                    bool diag = anim_ok && (((now_ms / 800u) & 1u) != 0);
+                    static const int8_t DX_PLUS[4] = {0, 0, -1, 1};
+                    static const int8_t DY_PLUS[4] = {-1, 1, 0, 0};
+                    static const int8_t DX_DIAG[4] = {-1, 1, -1, 1};
+                    static const int8_t DY_DIAG[4] = {-1, -1, 1, 1};
+                    const int8_t *dx = diag ? DX_DIAG : DX_PLUS;
+                    const int8_t *dy = diag ? DY_DIAG : DY_PLUS;
+                    if (x_cur >= 0 && x_cur < 40 && y_cur >= 0 && y_cur < 8)
+                        set_px(sfb[x_cur / 8], x_cur % 8, y_cur);
+                    for (int k = 0; k < 4; k++) {
+                        int px = x_cur + dx[k], py = y_cur + dy[k];
+                        if (px >= 0 && px < 40 && py >= 0 && py < 8)
+                            set_px(sfb[px / 8], px % 8, py);
+                    }
+                } else {
+                    static const int8_t MX[5] = {0, 1, -1, 0, 1};
+                    static const int8_t MY[5] = {-1, -1, 0, 1, 1};
+                    for (int k = 0; k < 5; k++) {
+                        int px = x_cur + MX[k], py = y_cur + MY[k];
+                        if (px >= 0 && px < 40 && py >= 0 && py < 8)
+                            set_px(sfb[px / 8], px % 8, py);
+                    }
+                    bool star_on = !anim_ok || (((now_ms / 1000u) & 1u) == 0);
+                    int sx = x_cur + 1, sy = y_cur;
+                    if (star_on && sx >= 0 && sx < 40 && sy >= 0 && sy < 8)
+                        set_px(sfb[sx / 8], sx % 8, sy);
+                }
+
+                max7219_flush(sfb);
+                if (sky_ret_screen == VIEW_CLOCK && sky_hr_off == 0 && el >= 8000u) {
+                    screen = VIEW_CLOCK;
+                }
             } else if (screen == VIEW_SYS_STATS) {
                 bool stale = (st.sys.last_ms == 0u) || ((uint32_t)(now_ms - st.sys.last_ms) > 5000u);
                 if (stale) {
@@ -3329,7 +3424,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 }
             } else if (screen == VIEW_TOP_MENU) {
                 if (font5x7_measure_text(TOP_MENU[top_idx]) <= 38) {
-                    draw_text_with_scrollbar(TOP_MENU[top_idx], top_idx, 8);
+                    draw_text_with_scrollbar(TOP_MENU[top_idx], top_idx, 9);
                 } else {
                     draw_or_scroll(TOP_MENU[top_idx], now_ms);
                 }

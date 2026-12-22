@@ -14,6 +14,7 @@
 #define STR_MENU_PC_STATS    "PC STATS"
 #define STR_MENU_INFO        "INFO"
 #define STR_MENU_SETTINGS    "SETTINGS"
+#define STR_MENU_SKY         "SKY"
 #define STR_NO_HOST          "NO HOST"
 
 // Alarms submenu
