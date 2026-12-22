@@ -1775,10 +1775,13 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
       const xCur = (state.usb && el < 800) ? (1 + Math.floor(((xTgt - 1) * el) / 800)) : xTgt;
       const uc = xCur - 19;
       const yCur = Math.floor((uc*uc*6)/361);
-      // Animated trailing dots marching from left horizon (x=1) toward Sun/Moon
-      const trailPh = animOk ? (Math.floor(now / 180) % 3) : 0;
-      for (let x=1 + trailPh; x<xCur-2; x+=3) {
-        const u = x - 19; px(x, Math.floor((u*u*6)/361));
+      // Grouped animated trail packets (3-dot pulses) gliding left -> right to Sun/Moon
+      const trailPh = animOk ? (Math.floor(now / 110) % 9) : 0;
+      for (let x=1; x<xCur-2; x++) {
+        const rel = ((x - 1 - trailPh) % 9 + 9) % 9;
+        if (rel < 3) {
+          const u = x - 19; px(x, Math.floor((u*u*6)/361));
+        }
       }
       // Evening-to-night progressive starfield
       if (!isDay) {

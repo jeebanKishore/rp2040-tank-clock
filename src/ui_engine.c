@@ -3412,12 +3412,15 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
 
                 bool anim_ok = st.usb_present && !(st.ext.smart_mode && is_night_window(st.hour, st.min));
                 uint8_t sfb[MAX7219_NUM_MODULES][8] = {0};
-                /* Animated trailing dots marching from left horizon (x=1) toward Sun/Moon */
-                int trail_ph = anim_ok ? (int)((now_ms / 180u) % 3u) : 0;
-                for (int x = 1 + trail_ph; x < x_cur - 2; x += 3) {
-                    int u = x - 19;
-                    int y = (u * u * 6) / 361;
-                    set_px(sfb[x / 8], x % 8, y);
+                /* Grouped animated trail packets (3-dot pulses) gliding left -> right to Sun/Moon */
+                int trail_ph = anim_ok ? (int)((now_ms / 110u) % 9u) : 0;
+                for (int x = 1; x < x_cur - 2; x++) {
+                    int rel = ((x - 1 - trail_ph) % 9 + 9) % 9;
+                    if (rel < 3) {
+                        int u = x - 19;
+                        int y = (u * u * 6) / 361;
+                        set_px(sfb[x / 8], x % 8, y);
+                    }
                 }
                 /* Evening-to-night progressive twinkling starfield (18:00 -> 05:59) */
                 if (!is_day) {
