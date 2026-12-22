@@ -33,7 +33,7 @@ flowchart LR
 
     subgraph C1["Core 1 — Display & UI (120 Hz)"]
         DISP["5x MAX7219 40x8 (SPI0, 10 MHz, Row-Dirty)"]
-        UI["Menus, FX, Fonts, 6 Games & 42 Shows"]
+        UI["Menus, FX, Fonts, 6 Games & 44 Shows"]
     end
 
     C0 <--> SH <--> C1
@@ -66,7 +66,8 @@ The RP2040's dual **ARM Cortex-M0+** cores lack an FPU and hardware divider (`UD
 - **Indoor Brightness & `SMART CLOCK`:** `0 = AUTO` (`0x00`/`0x01`/`0x02`/`0x01`), manual `1..16` → hardware `0x00..0x0F`, boot-time saved brightness init (zero flash on reboot). `SMART ON` enables night zero-motion mode, thin `5×7` anti-burn-in night face, circadian auto-dim, softer `Module [0]`, and pre-alarm visual sunrise. `SMART OFF` runs uniform brightness and full animations 24/7 on USB. Battery mode always locks to `0x00` power-save.
 - **Alarms:** `ALARM 1`, `ALARM 2` (`DAILY`/`WEEKDAYS`/`WEEKENDS`/`ONCE`), software `ALARM 3` (`ALT DAY`/`WEEKLY`/`ALT WEEK`/`MONTHLY`, `GENTLE` any-key dismiss or `LOUD`), daytime hourly chime, 4-stage progressive ramp, floating `Z z Z` snooze, and 3 s `POWER` hold progress bar.
 - **6 Playable Arcade Games:** `SNAKE`, `JUMP`, `PONG`, `BREAKOUT`, `SPACE IMPACT`, `DINO RUN` with EEPROM high scores (`TKG1`) and session-best replay protection.
-- **42 Ambient Shows (`AUTO` = 45 s Shuffle):** Ambient, anime, Hindu symbols, physics simulations (`LAVA`, `WATER`, `SAND`, `CRADLE`, `ORBIT`, `STRING`), `HORIZON`, single-LED `BOUNCE`, `HEART`, `ECG`, `FIRE`, `MATRIX`, `MAZE`, `SORTING`, and **AI auto-play demos** for all 6 games (`AI SNAKE`, `AI JUMP`, `AI PONG`, `AI SPACE`, `AI DINO`, `BREAKOUT`).
+- **44 Ambient Shows (`AUTO` = 45 s Shuffle):** Ambient, anime, Hindu symbols, physics simulations (`LAVA`, `WATER`, `SAND`, `CRADLE`, `ORBIT`, `STRING`), `HORIZON`, single-LED `BOUNCE`, `HEART`, `ECG`, `FIRE`, `MATRIX`, `MAZE`, `SORTING`, `AQUARIUM`, `LUNAR CYCLE`, and **AI auto-play demos** for all 6 games (`AI SNAKE`, `AI JUMP`, `AI PONG`, `AI SPACE`, `AI DINO`, `BREAKOUT`).
+- **Live Lunar Engine & `SKY` View (`src/moon_phase.c`):** Pure integer Meeus lunar phase calculation powering `INFO → MOON` (live 8×8 disc + `%` + age), `SHOWS → LUNAR CYCLE`, synced 3×3 moon icon on the main clock PM indicator (with animated `+`/`×` sun for AM, `APP_AMPM_ICON`), and **`VIEW_SKY`** (`INPUT` tap or `MENU → SKY`: compact bust tracking sun/moon across a parabolic arc with evening-to-night stars and dynamic per-module brightness). Clock taps: `DOWN`=`DATE`, `UP`=`TEMP`, `INPUT`=`SKY`.
 - **Selective & Factory Reset:** `SETTINGS → RESET` (`RESET SETTINGS`, `RESET ALARMS`, `RESET SCORES`, `RESET TELEMETRY`, `FACTORY RESET`) guarded by a **2-second `INPUT` hold** progress bar; never clears DS3231 time/date.
 
 ---

@@ -50,7 +50,7 @@ Strict bus ownership ensures zero contention:
   - **Brightness:** `0 = AUTO` (`NIGHT=0x00, DAWN=0x01, DAY=0x02, EVE=0x01`), manual `1..16` → hardware `0x00..0x0F`, battery locked to `0x00` (`1/32` duty).
   - **Unified `SETTINGS → FONT` selector:** Switches both `7×8` clock digits and `5×7` UI alphabets between `CLASSIC`, `IBM BIOS`, `ARCADE`, and `SPECTRUM`.
   - **5-Zone Per-Module Intensity:** Softer `Module [0]` on USB clock view (when `SMART CLOCK` is `ON`), uniform across all 5 modules when `SMART OFF`, and spatial sweeps across ambient shows & arcade impact flashes.
-  - **Nokia-style Menu & UX:** `ALARMS` (`ALARM 1/2/3`, `HOURLY CHIME`), `TIMER` (plus 1-touch Quick Timer w/ Mod `[0]` bar), `STOPWATCH`, `GAMES` (6 playable), `SHOWS` (**42** shows incl. `HEART`, `ECG`, and 5 AI auto-play games with `AUTO` 45 s shuffle), `INFO` (4 pages incl. 24 h `HI`/`LO` temp & `CUT`/`BAT` outage log), `SETTINGS` (13 items incl. `DESK LOCK`, `TEMP CAL`, `SMART CLOCK`, `ANIM SPEED`, `DIGIT FX`, `FONT`, `RESET` w/ 2 s hold bar, `HARDWARE TEST`).
+  - **Nokia-style Menu & UX:** `ALARMS` (`ALARM 1/2/3`, `HOURLY CHIME`), `TIMER` (plus 1-touch Quick Timer w/ Mod `[0]` bar), `STOPWATCH`, `GAMES` (6 playable), `SHOWS` (**44** shows incl. `HEART`, `ECG`, `AQUARIUM`, `LUNAR CYCLE`, and 5 AI auto-play games with `AUTO` 45 s shuffle), `INFO` (5 pages: `DATE`, `TEMP`, `ALARMS`, `POWER`, `MOON`), `SKY` (compact bust + sun/moon parabolic arc w/ progressive night stars & per-module brightness), `SETTINGS` (incl. `DESK LOCK`, `TEMP CAL`, `SMART CLOCK`, `ANIM SPEED`, `DIGIT FX`, `FONT`, `RESET` w/ 2 s hold bar, `HARDWARE TEST`). Clock taps: `DOWN`=`DATE`, `UP`=`TEMP`, `INPUT`=`SKY`.
 
 ---
 
@@ -88,7 +88,8 @@ Strict bus ownership ensures zero contention:
 | `src/font_bold7x8.c/.h` | 4 switchable `7×8` clock digit fonts (`CLASSIC`, `IBM BIOS`, `ARCADE`, `SPECTRUM`) |
 | `src/font_5x7.c/.h` | Proportional `5×7` ASCII font with matching retro style overrides |
 | `src/mini_games.c/.h` | 6 playable games + `mini_games_ai_step()` auto-play controller |
-| `src/ambient_shows.c/.h` | 42 shows with `switch (id)` jump tables (`HEART`, `ECG`, physics, AI demos) |
+| `src/ambient_shows.c/.h` | 44 shows with `switch (id)` jump tables (`HEART`, `ECG`, `AQUARIUM`, `LUNAR CYCLE`, physics, AI demos) |
+| `src/moon_phase.c/.h` | Zero-float integer Meeus lunar phase engine (`moon_phase_q8`, `moon_illum_pct`, `moon_phase_name`, 8×8 disc) |
 | `src/anim_engine.c/.h` | Zero-float Q16 tween/easing/spring engine + global `ANIM SPEED` |
 | `src/odo_engine.c/.h` | Reusable odometer-style vertical-roll engine |
 | `src/fx_engine.c/.h` | 15 digit transition FX + `SHUFFLE` + `HOUR SPECIAL` |

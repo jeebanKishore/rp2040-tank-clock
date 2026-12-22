@@ -37,5 +37,6 @@ Use this document alongside [ARCHITECTURE.md](ARCHITECTURE.md) when asking an ex
 - [x] resolved — Zero compiler warnings under `-Wall -Wextra -Werror=implicit-function-declaration`.
 - [x] resolved — Removed unused `#include "max7219.h"` in `src/main.c`, dead bring-up helpers in `src/max7219.c`, and `APP_ULTRADIM_DUTY_Q4` dead block.
 - [x] resolved — Converted `ambient_shows_start()` / `ambient_shows_step()` to `switch (id)` jump tables.
+- [x] resolved — Added pure-integer Meeus `src/moon_phase.c/.h`, `SHOW_MOON` (44 shows total), `INFO → MOON` page 5, synced 3×3 moon icon on clock PM & `VIEW_SKY` (with `APP_AMPM_ICON` guard), and split clock taps (`DOWN`=`DATE`, `UP`=`TEMP`, `INPUT`=`SKY`).
 - [ ] Consider breaking up `ui_engine_run()` into table-driven menus or per-view helper functions for easier future maintenance.
 - [ ] Confirm zero dynamic heap allocation (`malloc`/`calloc`/`realloc`/`free`) across all `src/*.c`.
