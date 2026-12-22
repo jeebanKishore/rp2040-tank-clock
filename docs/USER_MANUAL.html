@@ -312,7 +312,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
     <button class="hw-btn" data-btn="MENU"><span class="kl">MENU</span><span class="kh">Tap: Open/Back<br>Hold 2s: Lock</span><div class="hold-bar"></div></button>
     <button class="hw-btn" data-btn="DOWN"><span class="kl">DOWN</span><span class="kh">Home: DATE<br>Menu: Next / −</span><div class="hold-bar"></div></button>
     <button class="hw-btn" data-btn="UP"><span class="kl">UP</span><span class="kh">Home: TEMP<br>Hold: Face</span><div class="hold-bar"></div></button>
-    <button class="hw-btn" data-btn="INPUT"><span class="kl">INPUT</span><span class="kh">Home: SKY<br>Menu: Select</span><div class="hold-bar"></div></button>
+    <button class="hw-btn" data-btn="INPUT"><span class="kl">INPUT</span><span class="kh">Home: SKY<br>Hold 1s: QT</span><div class="hold-bar"></div></button>
     <button class="hw-btn" data-btn="AUTO"><span class="kl">AUTO</span><span class="kh">Tap: Brightness<br>0=Auto, 1–16</span><div class="hold-bar"></div></button>
     <button class="hw-btn pwr" data-btn="POWER"><span class="kl">POWER</span><span class="kh">Tap: Sleep/Back<br>Hold 3s: Stop AL</span><div class="hold-bar"></div></button>
   </div>
@@ -460,9 +460,9 @@ tr { break-inside: avoid; page-break-inside: avoid; }
         <tr><td><span class="k">MENU</span></td><td>Open 9-item Top Menu</td><td><strong>2 s:</strong> Toggle Desk Lock</td><td>Back one level / Cancel</td></tr>
         <tr><td><span class="k">DOWN</span></td><td>Quick-peek <strong>DATE</strong> (<code>INFO</code> pg 0)</td><td>—</td><td>Next item / Decrease value</td></tr>
         <tr><td><span class="k">UP</span></td><td>Quick-peek <strong>TEMP</strong> (<code>INFO</code> pg 1)</td><td><strong>0.8 s:</strong> Next Watch Face</td><td>Previous item / Increase value</td></tr>
-        <tr><td><span class="k">INPUT</span></td><td>Open <strong>SKY</strong> Sun/Moon Tracker</td><td>—</td><td>Select / Confirm / Start-Pause</td></tr>
+        <tr><td><span class="k">INPUT</span></td><td>Open <strong>SKY</strong> Sun/Moon Tracker</td><td><strong>1 s:</strong> Quick Timer (<code>5/10/15/25/45m</code>)</td><td>Select / Confirm / Start-Pause</td></tr>
         <tr><td><span class="k">AUTO</span></td><td>Cycle Brightness (<code>AUTO</code>, then <code>1–16</code> on USB)</td><td>Auto-repeat (+3 steps)</td><td>Next / Reset in Stopwatch</td></tr>
-        <tr><td><span class="k pwr">POWER</span></td><td>Sleep / Wake display</td><td><strong>3 s:</strong> Stop alarm / cancel snooze<br><strong>8 s:</strong> Reboot prompt</td><td>Back to previous menu</td></tr>
+        <tr><td><span class="k pwr">POWER</span></td><td>Sleep / Wake display (USB)</td><td><strong>3 s:</strong> Stop alarm / cancel snooze<br><strong>8 s:</strong> Reboot prompt (then hold <span class="k">INPUT</span> 2 s)</td><td>Back to previous menu</td></tr>
       </tbody>
     </table>
 
@@ -510,7 +510,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
       <thead><tr><th>#</th><th>Menu Item</th><th>What It Opens</th></tr></thead>
       <tbody>
         <tr><td>1</td><td><strong>ALARMS</strong></td><td>Alarm 1, Alarm 2, Alarm 3 (alt-day/weekly/monthly/gentle), Hourly Chime (07:00–22:00)</td></tr>
-        <tr><td>2</td><td><strong>TIMER</strong></td><td>Countdown timer (Quick Timer presets: 1m, 3m, 5m, 10m, 15m, plus custom)</td></tr>
+        <tr><td>2</td><td><strong>TIMER</strong></td><td>Countdown timer (Quick Timer presets: <code>5m, 10m, 15m, 25m, 45m</code> via 1 s <span class="k">INPUT</span> hold)</td></tr>
         <tr><td>3</td><td><strong>STOPWATCH</strong></td><td>Elapsed timer with 0.1 s resolution (Start/Pause/Reset)</td></tr>
         <tr><td>4</td><td><strong>GAMES</strong></td><td>6 Arcade games (USB only): Snake, Jump, Pong, Breakout, Space Impact, Dino Run</td></tr>
         <tr><td>5</td><td><strong>SHOWS</strong></td><td><strong>44</strong> ambient &amp; AI shows (USB only), including <code>AQUARIUM</code> &amp; <code>LUNAR CYCLE</code></td></tr>
@@ -536,7 +536,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
       <tbody>
         <tr><td>0</td><td>Classic</td><td>Full HH:MM with Module [0] AC/Bat + Sun/Moon icon and right bell/alarm badge</td></tr>
         <tr><td>1</td><td>Compact</td><td>HH:MM with half-height 3×4 seconds on the right side</td></tr>
-        <tr><td>2</td><td>Minimal</td><td>Clean centered HH:MM for distraction-free viewing</td></tr>
+        <tr><td>2</td><td>Time + Temp</td><td>Alternates <code>HH:MM</code> (4 s) with live DS3231 temperature <code>XX.XC</code> (2 s) + right bell badge</td></tr>
         <tr><td>3</td><td>Progress</td><td>HH:MM + alarm badge + live 40-px seconds progress bar along row 7</td></tr>
         <tr><td>4</td><td>Binary BCD</td><td>6-column Binary-Coded Decimal (<code>HH : MM : SS</code>) with left alarm badge</td></tr>
         <tr><td>5</td><td>Day + Date</td><td>Alternates HH:MM (4 s) with <code>DOW DD</code> (2 s)</td></tr>
@@ -605,7 +605,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
         <tr><td>1</td><td><code>SET TIME</code></td><td>Edit Hour &amp; Minute (persisted to DS3231 RTC)</td></tr>
         <tr><td>2</td><td><code>SET DATE</code></td><td>Edit Day-of-Week, Date, Month, Year</td></tr>
         <tr><td>3</td><td><code>FORMAT</code></td><td><code>12 HOUR</code> (with Sun/Moon icon) or <code>24 HOUR</code></td></tr>
-        <tr><td>4</td><td><code>BRIGHTNESS</code></td><td>Auto 4-zone circadian USB brightness (<code>23:00</code> 0, <code>06:30</code> 1, <code>09:00</code> 2, <code>19:30</code> 1) or manual 0–15</td></tr>
+        <tr><td>4</td><td><code>BRIGHTNESS</code></td><td><code>0</code> = Auto (steady <code>0x02</code> day level; 4-zone circadian <code>23:00→0, 06:30→1, 09:00→2, 19:30→1</code> when <code>SMART CLOCK</code> is ON), or manual <code>1–16</code> (<code>0x00..0x0F</code>)</td></tr>
         <tr><td>5</td><td><code>SOUND</code></td><td><code>SOUND ON</code> / <code>SOUND OFF</code> (master buzzer mute for UI chirps/chimes)</td></tr>
         <tr><td>6</td><td><code>DESK LOCK</code></td><td>Prevents accidental desk bumps; unlock by holding <span class="k">MENU</span> for 2 s</td></tr>
         <tr><td>7</td><td><code>TEMP CAL</code></td><td>Temperature offset calibration for DS3231 sensor</td></tr>
@@ -614,8 +614,8 @@ tr { break-inside: avoid; page-break-inside: avoid; }
         <tr><td>10</td><td><code>DIGIT FX</code></td><td><code>ROLL</code>, <code>DROP</code>, <code>RAIN</code>, <code>WIPE</code>, <code>ODOMETER</code> (carry ripple)</td></tr>
         <tr><td>11</td><td><code>FONT</code></td><td>8 fonts: <code>CLASSIC</code>, <code>IBM BIOS</code>, <code>ARCADE</code>, <code>SPECTRUM</code>, <code>CHUNKY 8X6</code>, <code>LIGHT 8X6</code>, <code>CHUNKY 8X</code>, <code>LIGHT 8X</code></td></tr>
         <tr><td>12</td><td><code>SCROLL</code></td><td>Speed (<code>SCR NORMAL</code>, <code>SCR SLOW</code>, <code>SCR FAST</code>) &amp; mode (<code>PING-PONG</code> / <code>MARQUEE</code>)</td></tr>
-        <tr><td>13</td><td><code>RESET</code></td><td>5 scoped resets: <code>RESET SETTINGS</code>, <code>RESET ALARMS</code>, <code>RESET SCORES</code>, <code>RESET TELEMETRY</code>, <code>FACTORY RESET</code></td></tr>
-        <tr><td>14</td><td><code>REBOOT</code></td><td>Clean software reboot (confirm by holding <span class="k">INPUT</span>)</td></tr>
+        <tr><td>13</td><td><code>RESET</code></td><td>5 scoped resets: <code>RESET SETTINGS</code>, <code>RESET ALARMS</code>, <code>RESET SCORES</code>, <code>RESET TELEMETRY</code>, <code>FACTORY RESET</code> (confirm: hold <span class="k">INPUT</span> 2 s)</td></tr>
+        <tr><td>14</td><td><code>REBOOT</code></td><td>Clean software reboot (confirm: hold <span class="k">INPUT</span> 2 s)</td></tr>
         <tr><td>15</td><td><code>HARDWARE TEST</code></td><td>Factory self-test of RTC, EEPROM, MAX7219 chain, keypad ADC, buzzer, and USB detect</td></tr>
         <tr><td>16</td><td><code>BUILD INFO</code></td><td>Firmware version, build date, and compile configuration readout</td></tr>
       </tbody>
@@ -631,12 +631,16 @@ tr { break-inside: avoid; page-break-inside: avoid; }
 
     <h2>7. USB-C Serial CLI Reference (115200 baud)</h2>
     <p>Plug the rear USB-C port into a computer and open any serial terminal (CDC ACM).</p>
-    <div class="code-blk">SYNC YYYY-MM-DD HH:MM:SS [DOW]   — Sync DS3231 RTC time &amp; date (DOW: 1=Sun..7=Sat)
-STAT                             — Print RTC, temp, battery, alarm &amp; uptime status
-TEST                             — Trigger hardware self-test report
-AL &lt;1|2|3&gt; &lt;ON|OFF&gt; HH:MM        — Configure &amp; arm/disarm alarms remotely
-SYS cpu gpu ram disk dl ul       — Feed live telemetry into PC STATS dashboard (expires after 5 s)
-EVENT &lt;ADD|LIST|DEL&gt; ...         — Manage stored calendar events</div>
+    <div class="code-blk">SYNC YYYY-MM-DD HH:MM:SS                     — Sync DS3231 RTC (auto-DOW + aging drift trim after ≥7 days)
+STAT                                         — Print TIME, TEMP, USB, SQW, OSF, BRT, AL1, AL2, WD
+TEST                                         — Trigger boot engineering hardware self-test mode
+AL &lt;1|2&gt; HH:MM [0|1]                         — Set Alarm 1 or 2 as DAILY (optional 0=OFF, 1=ON; default 1)
+SYS cpu ram_p ram_u ram_t dsk_p dsk_u dsk_t dn up [gpu]
+                                             — Feed PC STATS (9 or 10 ints; expires after 5 s)
+EVENT LIST                                   — List stored special-event slots
+EVENT ADD MM-DD &lt;show_id 0..42&gt; &lt;label&gt;      — Add special event (max 15-char label)
+EVENT DEL &lt;slot&gt;                             — Delete event slot by index</div>
+    <p style="font-size:8pt;color:var(--muted);"><em>Note:</em> Face 0 also switches to the <strong>Smart Night Face</strong> (thin 5×7 <code>HH:MM</code> + <code>A/P</code> and 3 bottom-right alarm dots) during <code>23:00–06:29</code> when <code>SMART CLOCK</code> is ON and no alarm is ringing/snoozed. <code>EVENT ADD</code> currently checks <code>show_id &lt; 43</code> (<code>0..42</code>), so <code>LUNAR CYCLE</code> (<code>43</code>) is not yet selectable via CLI.</p>
 
     <h2>8. Troubleshooting &amp; Care</h2>
     <table>
@@ -899,7 +903,7 @@ EVENT &lt;ADD|LIST|DEL&gt; ...         — Manage stored calendar events</div>
   ];
   const INFO_LABELS = ['DATE','TEMP','ALARMS','POWER','MOON'];
   const SYS_LABELS = ['4-QUAD','CPU','GPU','RAM','DISK','NET'];
-  const FACE_NAMES = ['CLASSIC','COMPACT','MINIMAL','PROGRESS','BCD BINARY','DAY+DATE','WORDISH','NEON PULSE'];
+  const FACE_NAMES = ['CLASSIC','COMPACT','TIME+TEMP','PROGRESS','BCD BINARY','DAY+DATE','WORDISH','NEON PULSE'];
   const FX_NAMES = ['ROLL','DROP','RAIN','WIPE','ODOMETER'];
   const FONT_NAMES = ['CLASSIC','IBM BIOS','ARCADE','SPECTRUM','CHUNKY 8X6','LIGHT 8X6','CHUNKY 8X','LIGHT 8X'];
   const SPD_NAMES = ['SMOOTH','ZEN','CLASSIC','TURBO'];
@@ -988,7 +992,7 @@ EVENT &lt;ADD|LIST|DEL&gt; ...         — Manage stored calendar events</div>
   function baseBrightness(h, m){
     if (!state.usb) return 0;
     if (state.brtSetting > 0) return state.brtSetting - 1;
-    if (state.smart && isNight(h, m)) return 0;
+    if (!state.smart) return 2; // steady APP_AUTO_BRT_DAY when Smart Clock is OFF
     if (h >= 23 || h < 6 || (h === 6 && m < 30)) return 0;
     if (h < 9) return 1;
     if (h < 19 || (h === 19 && m < 30)) return 2;
@@ -1312,7 +1316,9 @@ EVENT &lt;ADD|LIST|DEL&gt; ...         — Manage stored calendar events</div>
         draw3x4(32, 3, D34[Math.floor(t.s/10)]);
         draw3x4(36, 3, D34[t.s%10]);
       } else if (state.face === 2) {
-        drawCentered(hm);
+        if ((Math.floor(now/1000)%6) < 4) drawCentered(hm);
+        else drawCentered('24.5C');
+        if (anyAl && alId) drawBell4H(31, 2, alId, state.alarmRinging>0, now);
       } else if (state.face === 3) {
         drawText(1, 0, hm);
         if (anyAl && alId) drawBell4H(31, 1, alId, state.alarmRinging>0, now);
