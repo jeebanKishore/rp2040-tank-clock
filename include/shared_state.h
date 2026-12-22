@@ -22,6 +22,12 @@ typedef struct {
     uint16_t snake_hi;      // Snake high score
 } clock_settings_t;
 
+#define AL_TUNE_COUNT    6u
+#define AL_GET_MODE(v)   ((v) & 0x03u)
+#define AL_SET_MODE(v,m) ((v) = (uint8_t)(((v) & ~0x03u) | ((m) & 0x03u)))
+#define AL_GET_TUNE(v)   (((v) >> 2) & 0x07u)
+#define AL_SET_TUNE(v,t) ((v) = (uint8_t)(((v) & ~0x1Cu) | (((t) & 0x07u) << 2)))
+
 typedef enum {
     AL3_MODE_ALT_DAY = 0,   // Every 2 days
     AL3_MODE_WEEKLY,        // Every 7 days
@@ -102,7 +108,19 @@ typedef enum {
     AUDIO_CUE_KEY_INPUT,  // Solid enter click
     AUDIO_CUE_KEY_AUTO,   // Quick bright pip
     AUDIO_CUE_KEY_POWER,  // Firm long tap
-    AUDIO_CUE_LONG_PRESS  // Distinct triple chirp for long-press
+    AUDIO_CUE_LONG_PRESS, // Distinct triple chirp for long-press
+    AUDIO_CUE_SFX_PLIP,   // Water drop / bounce micro-pulse
+    AUDIO_CUE_SFX_CRACKLE,// Fire crackle micro-pulse
+    AUDIO_CUE_SFX_HEART,  // Lub-dub heartbeat
+    AUDIO_CUE_SFX_PING,   // Sonar ping
+    AUDIO_CUE_SFX_TRAIN,  // Rail clack-clack
+    AUDIO_CUE_SFX_THUNDER,// Chopped thunder rumble
+    AUDIO_CUE_TUNE_0,     // Alarm tune preview: RAMP
+    AUDIO_CUE_TUNE_1,     // Alarm tune preview: CASIO
+    AUDIO_CUE_TUNE_2,     // Alarm tune preview: SOS
+    AUDIO_CUE_TUNE_3,     // Alarm tune preview: PULSE
+    AUDIO_CUE_TUNE_4,     // Alarm tune preview: GALLOP
+    AUDIO_CUE_TUNE_5      // Alarm tune preview: URGENT
 } audio_cue_t;
 
 typedef struct {

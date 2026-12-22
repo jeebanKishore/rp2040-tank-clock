@@ -50,10 +50,12 @@ static void clamp_settings(clock_settings_t *cfg) {
     if (cfg->brightness > 16) cfg->brightness = 0;
     if (cfg->al1_hour > 23)  cfg->al1_hour = 7;
     if (cfg->al1_min > 59)   cfg->al1_min = 0;
-    if (cfg->al1_mode > 3)   cfg->al1_mode = 0;
+    cfg->al1_mode &= 0x1Fu;
+    if (AL_GET_TUNE(cfg->al1_mode) >= AL_TUNE_COUNT) AL_SET_TUNE(cfg->al1_mode, 0u);
     if (cfg->al2_hour > 23)  cfg->al2_hour = 8;
     if (cfg->al2_min > 59)   cfg->al2_min = 0;
-    if (cfg->al2_mode > 3)   cfg->al2_mode = 0;
+    cfg->al2_mode &= 0x1Fu;
+    if (AL_GET_TUNE(cfg->al2_mode) >= AL_TUNE_COUNT) AL_SET_TUNE(cfg->al2_mode, 0u);
 }
 
 static bool read_slot(uint16_t mem_addr, eeprom_record_t *rec) {
@@ -178,7 +180,8 @@ static void clamp_ext(ext_settings_t *e) {
     if (e->al3_en > 1)      e->al3_en = 0;
     if (e->al3_hour > 23)   e->al3_hour = 8;
     if (e->al3_min > 59)    e->al3_min = 0;
-    if (e->al3_mode > 3)    e->al3_mode = 0;
+    e->al3_mode &= 0x1Fu;
+    if (AL_GET_TUNE(e->al3_mode) >= AL_TUNE_COUNT) AL_SET_TUNE(e->al3_mode, 0u);
     if (e->al3_gentle > 1)  e->al3_gentle = 1;
     if (e->temp_offset_q2 < -20) e->temp_offset_q2 = -20;
     if (e->temp_offset_q2 > 20)  e->temp_offset_q2 = 20;

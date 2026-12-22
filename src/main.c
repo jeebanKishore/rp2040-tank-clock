@@ -53,6 +53,18 @@ static const cue_step_t CUE_KEY_INPUT[]  = {{22, 1}};
 static const cue_step_t CUE_KEY_AUTO[]   = {{9, 1}};
 static const cue_step_t CUE_KEY_POWER[]  = {{32, 1}};
 static const cue_step_t CUE_LONG_PRESS[] = {{10, 1}, {20, 0}, {10, 1}, {20, 0}, {24, 1}};
+static const cue_step_t CUE_SFX_PLIP[]   = {{2, 1}};
+static const cue_step_t CUE_SFX_CRACKLE[]= {{1, 1}};
+static const cue_step_t CUE_SFX_HEART[]  = {{4, 1}, {90, 0}, {3, 1}};
+static const cue_step_t CUE_SFX_PING[]   = {{10, 1}};
+static const cue_step_t CUE_SFX_TRAIN[]  = {{3, 1}, {60, 0}, {3, 1}};
+static const cue_step_t CUE_SFX_THUNDER[]= {{2, 1}, {14, 0}, {2, 1}, {14, 0}, {2, 1}, {14, 0}, {2, 1}, {14, 0}, {2, 1}};
+static const cue_step_t CUE_TUNE_0[]     = {{40,1},{80,0},{65,1}};
+static const cue_step_t CUE_TUNE_1[]     = {{60,1},{60,0},{60,1},{60,0},{60,1},{60,0},{60,1}};
+static const cue_step_t CUE_TUNE_2[]     = {{60,1},{60,0},{60,1},{60,0},{60,1},{120,0},{180,1}};
+static const cue_step_t CUE_TUNE_3[]     = {{120,1}};
+static const cue_step_t CUE_TUNE_4[]     = {{50,1},{50,0},{50,1},{50,0},{180,1}};
+static const cue_step_t CUE_TUNE_5[]     = {{90,1},{90,0},{90,1},{90,0},{90,1}};
 
 static const cue_step_t *volatile g_cue_steps = NULL;
 static volatile uint8_t  g_cue_len   = 0;
@@ -102,6 +114,18 @@ static void cue_start(audio_cue_t cue) {
         case AUDIO_CUE_KEY_AUTO:   steps = CUE_KEY_AUTO;   len = 1; break;
         case AUDIO_CUE_KEY_POWER:  steps = CUE_KEY_POWER;  len = 1; break;
         case AUDIO_CUE_LONG_PRESS: steps = CUE_LONG_PRESS; len = 5; break;
+        case AUDIO_CUE_SFX_PLIP:   steps = CUE_SFX_PLIP;   len = 1; break;
+        case AUDIO_CUE_SFX_CRACKLE:steps = CUE_SFX_CRACKLE;len = 1; break;
+        case AUDIO_CUE_SFX_HEART:  steps = CUE_SFX_HEART;  len = 3; break;
+        case AUDIO_CUE_SFX_PING:   steps = CUE_SFX_PING;   len = 1; break;
+        case AUDIO_CUE_SFX_TRAIN:  steps = CUE_SFX_TRAIN;  len = 3; break;
+        case AUDIO_CUE_SFX_THUNDER:steps = CUE_SFX_THUNDER;len = 9; break;
+        case AUDIO_CUE_TUNE_0:     steps = CUE_TUNE_0;     len = 3; break;
+        case AUDIO_CUE_TUNE_1:     steps = CUE_TUNE_1;     len = 7; break;
+        case AUDIO_CUE_TUNE_2:     steps = CUE_TUNE_2;     len = 7; break;
+        case AUDIO_CUE_TUNE_3:     steps = CUE_TUNE_3;     len = 1; break;
+        case AUDIO_CUE_TUNE_4:     steps = CUE_TUNE_4;     len = 5; break;
+        case AUDIO_CUE_TUNE_5:     steps = CUE_TUNE_5;     len = 5; break;
         default: return;
     }
     cue_cancel();
@@ -181,7 +205,7 @@ static bool al3_day_matches(const ext_settings_t *ext, uint8_t y00_99, uint8_t m
     uint16_t anchor = ext->al3_anchor_day;
     if (today < anchor) return false;
     uint16_t diff = (uint16_t)(today - anchor);
-    switch (ext->al3_mode) {
+    switch (AL_GET_MODE(ext->al3_mode)) {
         case AL3_MODE_ALT_DAY:  return (diff % 2u) == 0u;
         case AL3_MODE_WEEKLY:   return (diff % 7u) == 0u;
         case AL3_MODE_ALT_WEEK: return (diff % 14u) == 0u;
@@ -721,18 +745,18 @@ int main(void) {
                     bool al1_hit = g_shared.snap.settings.al1_en &&
                                    rtc.hour == g_shared.snap.settings.al1_hour &&
                                    rtc.min == g_shared.snap.settings.al1_min &&
-                                   alarm_day_matches(g_shared.snap.settings.al1_mode, rtc.day);
+                                   alarm_day_matches(AL_GET_MODE(g_shared.snap.settings.al1_mode), rtc.day);
                     bool al2_hit = g_shared.snap.settings.al2_en &&
                                    rtc.hour == g_shared.snap.settings.al2_hour &&
                                    rtc.min == g_shared.snap.settings.al2_min &&
-                                   alarm_day_matches(g_shared.snap.settings.al2_mode, rtc.day);
+                                   alarm_day_matches(AL_GET_MODE(g_shared.snap.settings.al2_mode), rtc.day);
 
-                    if (al1_hit && g_shared.snap.settings.al1_mode == 3) {
+                    if (al1_hit && AL_GET_MODE(g_shared.snap.settings.al1_mode) == 3) {
                         g_shared.snap.settings.al1_en = 0;
                         once_cfg = g_shared.snap.settings;
                         save_once_disable = true;
                     }
-                    if (al2_hit && g_shared.snap.settings.al2_mode == 3) {
+                    if (al2_hit && AL_GET_MODE(g_shared.snap.settings.al2_mode) == 3) {
                         g_shared.snap.settings.al2_en = 0;
                         once_cfg = g_shared.snap.settings;
                         save_once_disable = true;
@@ -967,6 +991,7 @@ int main(void) {
         uint32_t c1_hb = g_shared.core1_heartbeat;
         uint8_t al_ring = g_shared.snap.alarm_ringing;
         uint8_t al3_gentle = g_shared.snap.ext.al3_gentle;
+        uint8_t al3_mode_snap = g_shared.snap.ext.al3_mode;
         clock_settings_t cfg_copy = g_shared.snap.settings;
         spin_unlock(g_lock, irq);
 
@@ -977,6 +1002,12 @@ int main(void) {
         // Progressive 4-stage alarm ramp (gentle -> moderate -> firm -> urgent, 3-min max)
         // Or gentle Alarm 3 reminder (soft double-pip every 30 s, 5-min max)
         if (al_ring != 0) {
+            uint8_t tune_id = 0u;
+            if (al_ring == 1u)      tune_id = AL_GET_TUNE(cfg_copy.al1_mode);
+            else if (al_ring == 2u) tune_id = AL_GET_TUNE(cfg_copy.al2_mode);
+            else if (al_ring == 3u) tune_id = AL_GET_TUNE(al3_mode_snap);
+            if (tune_id >= AL_TUNE_COUNT) tune_id = 0u;
+
             uint32_t elapsed = (uint32_t)(now_ms - alarm_start_ms);
             if (al_ring == 3 && al3_gentle) {
                 if (elapsed >= 300000u) {
@@ -989,7 +1020,7 @@ int main(void) {
                     }
                 } else if ((int32_t)(now_ms - next_gentle_ms) >= 0) {
                     next_gentle_ms = now_ms + 30000u;
-                    cue_start(AUDIO_CUE_CONFIRM);
+                    cue_start((audio_cue_t)(AUDIO_CUE_TUNE_0 + tune_id));
                 }
             } else {
                 if (g_cue_tid >= 0) cue_cancel();
@@ -1003,16 +1034,40 @@ int main(void) {
                     }
                 } else {
                     bool buzz_on = false;
-                    if (elapsed < APP_ALARM_STAGE1_END_MS) {
-                        buzz_on = (elapsed % 2000u) < 40u;
-                    } else if (elapsed < APP_ALARM_STAGE2_END_MS) {
-                        uint32_t p = elapsed % 1200u;
-                        buzz_on = (p < 75u) || (p >= 165u && p < 240u);
-                    } else if (elapsed < APP_ALARM_STAGE3_END_MS) {
-                        uint32_t p = elapsed % 900u;
-                        buzz_on = (p < 100u) || (p >= 180u && p < 280u) || (p >= 360u && p < 460u);
-                    } else {
-                        buzz_on = (elapsed % 200u) < 120u;
+                    switch (tune_id) {
+                        case 1u: { // CASIO: 4x (60ms ON, 60ms OFF), then 500ms OFF
+                            uint32_t p = elapsed % 980u;
+                            buzz_on = (p < 480u) && ((p % 120u) < 60u);
+                        } break;
+                        case 2u: { // SOS: 3x70 (gap 70), 3x200 (gap 70), 3x70 (gap 70), rest OFF
+                            uint32_t p = elapsed % 2200u;
+                            buzz_on = (p < 70u) || (p >= 140u && p < 210u) || (p >= 280u && p < 350u) ||
+                                      (p >= 420u && p < 620u) || (p >= 690u && p < 890u) || (p >= 960u && p < 1160u) ||
+                                      (p >= 1230u && p < 1300u) || (p >= 1370u && p < 1440u) || (p >= 1510u && p < 1580u);
+                        } break;
+                        case 3u: { // PULSE
+                            buzz_on = (elapsed % 1000u) < 120u;
+                        } break;
+                        case 4u: { // GALLOP
+                            uint32_t p = elapsed % 780u;
+                            buzz_on = (p < 50u) || (p >= 100u && p < 150u) || (p >= 200u && p < 380u);
+                        } break;
+                        case 5u: { // URGENT
+                            buzz_on = (elapsed % 180u) < 90u;
+                        } break;
+                        default: { // 0: RAMP (4-stage progressive)
+                            if (elapsed < APP_ALARM_STAGE1_END_MS) {
+                                buzz_on = (elapsed % 2000u) < 40u;
+                            } else if (elapsed < APP_ALARM_STAGE2_END_MS) {
+                                uint32_t p = elapsed % 1200u;
+                                buzz_on = (p < 75u) || (p >= 165u && p < 240u);
+                            } else if (elapsed < APP_ALARM_STAGE3_END_MS) {
+                                uint32_t p = elapsed % 900u;
+                                buzz_on = (p < 100u) || (p >= 180u && p < 280u) || (p >= 360u && p < 460u);
+                            } else {
+                                buzz_on = (elapsed % 200u) < 120u;
+                            }
+                        } break;
                     }
                     gpio_put(PIN_BUZZER, buzz_on ? 1 : 0);
                 }

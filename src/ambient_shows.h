@@ -2,6 +2,7 @@
 #define AMBIENT_SHOWS_H
 
 #include <stdint.h>
+#include "shared_state.h"
 
 typedef enum {
     SHOW_RAIN = 0,
@@ -68,10 +69,13 @@ typedef enum {
     SHOW_PULSAR,
     SHOW_EMBERS,
     SHOW_POND,
+    SHOW_FOUNTAIN,
+    SHOW_HIGHWAY,
     SHOW_COUNT
 } show_id_t;
 
 void ambient_shows_start(show_id_t id, uint32_t seed);
 void ambient_shows_step(show_id_t id, uint32_t now_ms);
+audio_cue_t ambient_shows_take_cue(void);
 
 #endif // AMBIENT_SHOWS_H

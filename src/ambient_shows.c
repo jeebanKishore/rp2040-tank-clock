@@ -36,6 +36,14 @@ static void fb_set(uint8_t fb[MAX7219_NUM_MODULES][8], int x, int y) {
 static uint32_t s_next_ms = 0;
 static bool     s_started = false;
 static uint16_t s_tick = 0;
+static audio_cue_t s_pending_sfx = AUDIO_CUE_NONE;
+static uint8_t  s_sfx_latch = 0;
+
+audio_cue_t ambient_shows_take_cue(void) {
+    audio_cue_t c = s_pending_sfx;
+    s_pending_sfx = AUDIO_CUE_NONE;
+    return c;
+}
 #define STAR_N 18
 static uint8_t star_x[STAR_N], star_y[STAR_N], star_ph[STAR_N];
 
@@ -288,6 +296,14 @@ static uint8_t  emb_life[10], emb_ph[10];
 static int16_t  pond_h[2][H][W];
 static uint8_t  pond_idx;
 static uint16_t pond_drop_wait;
+
+// SHOW_FOUNTAIN: 24 parabolic water droplets (zero heap)
+#define FNT_N 24
+static int16_t  fnt_x[FNT_N], fnt_y[FNT_N], fnt_vx[FNT_N], fnt_vy[FNT_N];
+static uint8_t  fnt_splash[FNT_N];
+
+// SHOW_HIGHWAY: Q8 parallax scroll offsets
+static uint16_t hw_road_q8, hw_lamp_q8, hw_bg_q8;
 
 static void draw_8x8_at(uint8_t fb[MAX7219_NUM_MODULES][8], int x_off, const uint8_t rows[8]) {
     for (int r = 0; r < 8; r++) {
@@ -545,6 +561,20 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         memset(pond_h, 0, sizeof(pond_h));
         pond_idx = 0u;
         pond_drop_wait = 10u;
+    } break;
+    case SHOW_FOUNTAIN: {
+        for (int i = 0; i < FNT_N; i++) {
+            fnt_x[i]      = (int16_t)((19 + (i & 1)) * 256);
+            fnt_y[i]      = 7 * 256;
+            fnt_vx[i]     = 0;
+            fnt_vy[i]     = 0;
+            fnt_splash[i] = (uint8_t)(i + 1u); // stagger initial spawns
+        }
+    } break;
+    case SHOW_HIGHWAY: {
+        hw_road_q8 = 0u;
+        hw_lamp_q8 = 0u;
+        hw_bg_q8   = 0u;
     } break;
     default:
         break;
@@ -893,11 +923,13 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
                 sb_dy_q8 = (next_rng() & 1u) ? mag : -mag;
             }
             sb_flash[0] = 12u;
+            s_pending_sfx = AUDIO_CUE_SFX_PLIP;
         }
 
         // Brick collision (handles horizontal & vertical faces + jitter to prevent loops)
         if (bx >= 24 && bx <= 38 && by >= 0 && by < 8 && (sb_bricks[bx - 24] & (1u << by))) {
             sb_bricks[bx - 24] &= (uint8_t)~(1u << by);
+            s_pending_sfx = AUDIO_CUE_SFX_PLIP;
             if (prev_bx != bx) sb_dx_q8 = -sb_dx_q8;
             else               sb_dy_q8 = -sb_dy_q8;
             sb_dy_q8 += (int32_t)((int)(next_rng() % 11u) - 5);
@@ -985,9 +1017,11 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
                 else if (bnc_y >= H - 1) { bnc_y = H - 1; bnc_dy = -1; }
                 if (hx && hy) {
                     bnc_corner_until_ms = now_ms + 400u;
+                    s_pending_sfx = AUDIO_CUE_SFX_PLIP;
                 } else if (hx || hy) {
                     bnc_shade_idx = (uint8_t)((bnc_shade_idx + 1u) % 6u);
                     max7219_set_intensity(BNC_SHADES[bnc_shade_idx]);
+                    s_pending_sfx = AUDIO_CUE_SFX_PLIP;
                 }
             }
         }
@@ -1335,6 +1369,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
     } break;
     case SHOW_FIRE: {
         s_next_ms = now_ms + 33u;
+        if ((next_rng() % 45u) == 0u) s_pending_sfx = AUDIO_CUE_SFX_CRACKLE;
         max7219_set_intensity(6);
         for (int x = 0; x < W; x++) fire_h[H][x] = ((next_rng() % 10u) < 9u) ? 7u : 5u;
         for (int y = 0; y < H; y++) {
@@ -1509,6 +1544,8 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         };
         uint32_t hb = now_ms % 1000u;
         bool beat = (hb < 110u) || (hb >= 210u && hb < 320u); // lub-dub double pulse
+        if (hb < 110u && !s_sfx_latch) { s_pending_sfx = AUDIO_CUE_SFX_HEART; s_sfx_latch = 1; }
+        else if (hb >= 500u) { s_sfx_latch = 0; }
         uint8_t c_brt = beat ? 0x0Bu : (uint8_t)(2u + (SINE_32[(hb * 32u / 1000u) & 31u] >> 1));
         uint8_t mid_b = (c_brt > 3u) ? (uint8_t)(c_brt - 3u) : 1u;
         uint8_t out_b = (c_brt > 6u) ? (uint8_t)(c_brt - 6u) : 1u;
@@ -1537,6 +1574,8 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         int head = (int)((now_ms / 48u) % W);
         int hm = head / 8;
         uint8_t head_y = ECG_WAVE[head % 20];
+        if (head_y <= 2 && !s_sfx_latch) { s_pending_sfx = AUDIO_CUE_SFX_HEART; s_sfx_latch = 1; }
+        else if (head_y > 4) { s_sfx_latch = 0; }
         uint8_t z[MAX7219_NUM_MODULES];
         for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
             if (m == hm) z[m] = (head_y <= 2) ? 0x0Fu : 0x0Au; // Flash bright on R-peak
@@ -1672,6 +1711,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
     } break;
     case SHOW_TRAIN: {
         s_next_ms = now_ms + 16u;
+        if ((s_tick % 75u) == 0u) s_pending_sfx = AUDIO_CUE_SFX_TRAIN;
         trn_x_q8 += 42;
         if (trn_x_q8 > (W + 4) * 256) trn_x_q8 = -(28 * 256);
         int lx = trn_x_q8 >> 8;
@@ -1731,6 +1771,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
     } break;
     case SHOW_HEARTH: {
         s_next_ms = now_ms + 24u;
+        if ((next_rng() % 45u) == 0u) s_pending_sfx = AUDIO_CUE_SFX_CRACKLE;
         // Update cozy flame heights on cols 12..27 (indices 0..15)
         for (int i = 0; i < 16; i++) {
             int dist = (i < 8) ? (7 - i) : (i - 8);
@@ -1975,6 +2016,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         for (int i = 0; i < 4; i++) {
             if (snr_col == snr_bx[i] && (s_tick & 1u) == 0u) {
                 snr_age[i] = 84u;
+                s_pending_sfx = AUDIO_CUE_SFX_PING;
             }
             if (snr_age[i] > 0u) {
                 snr_age[i]--;
@@ -2127,6 +2169,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
                 stm_bx    = (uint8_t)(stm_mod * 8u + 2u + (next_rng() % 4u));
                 stm_flash = 12u;
                 stm_wait  = (uint16_t)(210u + (next_rng() % 210u)); // ~5..10 s
+                s_pending_sfx = AUDIO_CUE_SFX_THUNDER;
             }
         }
         max7219_set_module_intensities(z);
@@ -2281,6 +2324,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             int dy = (int)(1u + (next_rng() % (H - 2u)));
             pond_h[ci][dy][dx] = 240;
             pond_drop_wait = (uint16_t)(50u + (next_rng() % 55u));
+            s_pending_sfx = AUDIO_CUE_SFX_PLIP;
         }
         // 2D wave-equation update into pi buffer (no heap, no stack array)
         uint8_t z[MAX7219_NUM_MODULES] = {1, 1, 1, 1, 1};
@@ -2310,6 +2354,113 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
             if (v > 7) v = 7;
             z[m] = (uint8_t)v;
         }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_FOUNTAIN: {
+        s_next_ms = now_ms + 16u;
+        // Slowly modulate jet power with SINE_32 (approx -28..+28)
+        int16_t pwr = (int16_t)((int)SINE_32[(s_tick >> 4) & 31u] * 8 - 28);
+        uint8_t mcnt[MAX7219_NUM_MODULES] = {0};
+
+        // Basin water shimmer on row 7
+        for (int x = 0; x < W; x++) {
+            if (((x + (s_tick >> 3)) & 1u) == 0u) fb_set(fb, x, 7);
+        }
+        // Nozzle highlight at cols 19..20
+        fb_set(fb, 19, 6); fb_set(fb, 20, 6);
+
+        for (int i = 0; i < FNT_N; i++) {
+            if (fnt_splash[i] > 0u) {
+                fnt_splash[i]--;
+                // Show brief 1-px splash at (x, 6) for active droplets, not initial stagger
+                if (fnt_vy[i] != 0) {
+                    int sx = fnt_x[i] >> 8;
+                    if (sx >= 0 && sx < W) {
+                        fb_set(fb, sx, 6);
+                        mcnt[sx / 8]++;
+                    }
+                }
+                if (fnt_splash[i] == 0u) {
+                    fnt_x[i]  = (int16_t)((19 + (int)(next_rng() & 1u)) * 256);
+                    fnt_y[i]  = 7 * 256;
+                    fnt_vx[i] = (int16_t)((int)(next_rng() % 191u) - 95);          // -95..+95
+                    fnt_vy[i] = (int16_t)(-130 - (int)(next_rng() % 61u) - pwr);   // -190..-130 mod pwr
+                }
+                continue;
+            }
+            fnt_vy[i] = (int16_t)(fnt_vy[i] + 14);
+            fnt_x[i]  = (int16_t)(fnt_x[i] + fnt_vx[i]);
+            fnt_y[i]  = (int16_t)(fnt_y[i] + fnt_vy[i]);
+            int dx = fnt_x[i] >> 8;
+            int dy = fnt_y[i] >> 8;
+            if (dy >= 7) {
+                fnt_y[i] = 7 * 256;
+                fnt_splash[i] = 5u;
+                if (dx >= 0 && dx < W) {
+                    fb_set(fb, dx, 6);
+                    mcnt[dx / 8]++;
+                }
+            } else if (dx >= 0 && dx < W && dy >= 0) {
+                fb_set(fb, dx, dy);
+                mcnt[dx / 8]++;
+            }
+        }
+
+        uint8_t z[MAX7219_NUM_MODULES];
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            int v = 1 + (int)(mcnt[m] / 2) + ((m == 2) ? 1 : 0); // brightest at center
+            if (v > 7) v = 7;
+            z[m] = (uint8_t)v;
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_HIGHWAY: {
+        s_next_ms = now_ms + 16u;
+        hw_road_q8 = (uint16_t)(hw_road_q8 + 140u);
+        hw_lamp_q8 = (uint16_t)(hw_lamp_q8 + 110u);
+        hw_bg_q8   = (uint16_t)(hw_bg_q8   + 18u);
+
+        // 4 dim slow-scrolling parallax stars on rows 0..1
+        static const uint8_t STX[4] = {3, 14, 25, 34};
+        static const uint8_t STY[4] = {0,  1,  0,  1};
+        int bg_off = hw_bg_q8 >> 8;
+        for (int i = 0; i < 4; i++) {
+            int sx = ((int)STX[i] - bg_off) % W;
+            if (sx < 0) sx += W;
+            fb_set(fb, sx, STY[i]);
+        }
+
+        // Dashed road markers on row 7 (3 px on, 5 px off) scrolling right-to-left
+        int road_off = hw_road_q8 >> 8;
+        for (int x = 0; x < W; x++) {
+            if (((x + road_off) & 7) < 3) fb_set(fb, x, 7);
+        }
+
+        // Streetlight posts every 18 cols scrolling right-to-left
+        uint8_t z[MAX7219_NUM_MODULES] = {1, 3, 3, 1, 1}; // base 0x01, mod 1..2 headlight warmth 0x03
+        int lamp_off = (int)((hw_lamp_q8 >> 8) % 18u);
+        for (int lx = 18 - lamp_off; lx < W; lx += 18) {
+            if (lx >= 0 && lx < W) {
+                for (int r = 1; r <= 6; r++) fb_set(fb, lx, r);
+                fb_set(fb, lx - 1, 1); // 2-px lamp head
+                // Smooth brightness swell up to 0x07 in module with overhead lamp
+                int m = lx / 8;
+                if (m >= 0 && m < MAX7219_NUM_MODULES) {
+                    z[m] = 0x07u;
+                    if (m > 0 && z[m - 1] < 0x04u) z[m - 1] = 0x04u;
+                    if (m < MAX7219_NUM_MODULES - 1 && z[m + 1] < 0x04u) z[m + 1] = 0x04u;
+                }
+            }
+        }
+
+        // 7x3 car silhouette at cols 7..13, rows 4..6 with subtle 1-px bounce
+        int by = ((s_tick & 31u) == 0u) ? -1 : 0;
+        for (int c = 9; c <= 11; c++) fb_set(fb, c, 4 + by); // roof
+        for (int c = 7; c <= 13; c++) fb_set(fb, c, 5 + by); // body
+        fb_set(fb, 8, 6); fb_set(fb, 12, 6);                 // wheels
+        // 3-px headlight cone at cols 14..16 row 5
+        for (int c = 14; c <= 16; c++) fb_set(fb, c, 5 + by);
+
         max7219_set_module_intensities(z);
     } break;
     default: {

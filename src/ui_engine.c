@@ -1528,6 +1528,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     bool     show_shuffle = false;
     uint32_t next_shuffle_ms = 0;
     uint32_t shuffle_hud_until_ms = 0;
+    bool     show_sfx = false;
+    uint32_t sfx_hud_until_ms = 0;
 
     // Timer & Stopwatch state
     uint32_t tmr_set_sec = 300u, tmr_rem_ms = 300000u, tmr_last_ms = 0;
@@ -1620,7 +1622,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SHOW_LANTERNS, STR_SHOW_CANDLE, STR_SHOW_INCENSE,
         STR_SHOW_CITY, STR_SHOW_STORM, STR_SHOW_TIDE,
         STR_SHOW_MOON_SEA, STR_SHOW_DANDELION, STR_SHOW_PULSAR,
-        STR_SHOW_EMBERS, STR_SHOW_POND,
+        STR_SHOW_EMBERS, STR_SHOW_POND, STR_SHOW_FOUNTAIN,
+        STR_SHOW_HIGHWAY,
         STR_SHOW_RANDOM
     };
     static const char *const SUB_SETUP[16]  = {
@@ -2500,8 +2503,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 case VIEW_PLAY_SHOW:
                     if (btn == BTN_POWER || btn == BTN_MENU) {
                         show_shuffle = false;
+                        show_sfx = false;
                         fader_set_target(&fader, (st.usb_present ? compute_usb_brightness(&st) : BAT_FIXED_BRIGHTNESS), 0, false, now_ms);
                         screen = VIEW_SUB_SHOW;
+                    } else if (btn == BTN_INPUT) {
+                        show_sfx = !show_sfx;
+                        sfx_hud_until_ms = now_ms + 900u;
+                        send_audio_cue(shared, lock, AUDIO_CUE_TICK);
                     } else if (btn == BTN_AUTO) {
                         show_shuffle = !show_shuffle;
                         shuffle_hud_until_ms = now_ms + 900u;
@@ -2572,6 +2580,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         int delta = (btn == BTN_UP) ? 1 : -1;
                         uint8_t ampm_f = st.settings.fmt_24h ? 0xFFu : 3u;
                         uint8_t mode_f = st.settings.fmt_24h ? 3u : 4u;
+                        uint8_t tune_f = (uint8_t)(mode_f + 1u);
                         if (edit_field == 0) *en = (uint8_t)(!*en);
                         else if (edit_field == 1) {
                             if (!st.settings.fmt_24h) {
@@ -2583,9 +2592,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                             }
                         } else if (edit_field == 2) *am = (uint8_t)((*am + delta * (int)key_step + 60) % 60);
                         else if (edit_field == ampm_f) *ah = (uint8_t)((*ah + 12u) % 24u);
-                        else if (edit_field == mode_f) *md = (uint8_t)((*md + delta + 4) % 4);
+                        else if (edit_field == mode_f) {
+                            uint8_t next_m = (uint8_t)((AL_GET_MODE(*md) + delta + 4) % 4);
+                            AL_SET_MODE(*md, next_m);
+                        } else if (edit_field == tune_f) {
+                            uint8_t next_t = (uint8_t)((AL_GET_TUNE(*md) + delta + (int)AL_TUNE_COUNT) % (int)AL_TUNE_COUNT);
+                            AL_SET_TUNE(*md, next_t);
+                            send_audio_cue(shared, lock, (audio_cue_t)(AUDIO_CUE_TUNE_0 + next_t));
+                        }
                     } else if (btn == BTN_INPUT) {
-                        uint8_t last_f = st.settings.fmt_24h ? 3u : 4u;
+                        uint8_t last_f = st.settings.fmt_24h ? 4u : 5u;
                         if (edit_field < last_f) edit_field++;
                         else {
                             clock_settings_t out = st.settings;
@@ -2624,6 +2640,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         int delta = (btn == BTN_UP) ? 1 : -1;
                         uint8_t ampm_f = st.settings.fmt_24h ? 0xFFu : 3u;
                         uint8_t mode_f = st.settings.fmt_24h ? 3u : 4u;
+                        uint8_t tune_f = (uint8_t)(mode_f + 1u);
                         if (edit_field == 0) ed_ext.al3_en = (uint8_t)!ed_ext.al3_en;
                         else if (edit_field == 1) {
                             if (!st.settings.fmt_24h) {
@@ -2635,10 +2652,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                             }
                         } else if (edit_field == 2) ed_ext.al3_min = (uint8_t)((ed_ext.al3_min + delta * (int)key_step + 60) % 60);
                         else if (edit_field == ampm_f) ed_ext.al3_hour = (uint8_t)((ed_ext.al3_hour + 12u) % 24u);
-                        else if (edit_field == mode_f) ed_ext.al3_mode = (uint8_t)((ed_ext.al3_mode + delta + 4) % 4);
-                        else ed_ext.al3_gentle = (uint8_t)!ed_ext.al3_gentle;
+                        else if (edit_field == mode_f) {
+                            uint8_t next_m = (uint8_t)((AL_GET_MODE(ed_ext.al3_mode) + delta + 4) % 4);
+                            AL_SET_MODE(ed_ext.al3_mode, next_m);
+                        } else if (edit_field == tune_f) {
+                            uint8_t next_t = (uint8_t)((AL_GET_TUNE(ed_ext.al3_mode) + delta + (int)AL_TUNE_COUNT) % (int)AL_TUNE_COUNT);
+                            AL_SET_TUNE(ed_ext.al3_mode, next_t);
+                            send_audio_cue(shared, lock, (audio_cue_t)(AUDIO_CUE_TUNE_0 + next_t));
+                        } else ed_ext.al3_gentle = (uint8_t)!ed_ext.al3_gentle;
                     } else if (btn == BTN_INPUT) {
-                        uint8_t last_f = st.settings.fmt_24h ? 4u : 5u;
+                        uint8_t last_f = st.settings.fmt_24h ? 5u : 6u;
                         if (edit_field < last_f) edit_field++;
                         else {
                             if (ed_ext.al3_en) {
@@ -3204,6 +3227,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             } else if (screen == VIEW_PLAY_SHOW) {
                 if (hud_active_until(&shuffle_hud_until_ms, now_ms)) {
                     draw_or_scroll(show_shuffle ? STR_SHUFFLE_ON : STR_SHUFFLE_OFF, now_ms);
+                } else if (hud_active_until(&sfx_hud_until_ms, now_ms)) {
+                    draw_or_scroll(show_sfx ? STR_SFX_ON : STR_SFX_OFF, now_ms);
                 } else {
                     if (show_shuffle && (int32_t)(now_ms - next_shuffle_ms) >= 0) {
                         uint32_t rs = now_ms ^ ((uint32_t)st.sec << 8) ^ ((uint32_t)active_show << 16);
@@ -3215,6 +3240,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         next_shuffle_ms = now_ms + 45000u;
                     }
                     ambient_shows_step(active_show, now_ms);
+                    audio_cue_t sfx = ambient_shows_take_cue();
+                    if (sfx != AUDIO_CUE_NONE && show_sfx && st.settings.sound_en &&
+                        !(EXT_GET_SMART(st.ext) && is_night_window(st.hour, st.min))) {
+                        send_audio_cue(shared, lock, sfx);
+                    }
                 }
             } else if (screen == VIEW_TIMER) {
                 uint32_t s = (tmr_rem_ms + 999u) / 1000u;
@@ -3559,7 +3589,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 static const char *const AL_MODES[4] = {
                     STR_MODE_DAILY, STR_MODE_WEEKDAYS, STR_MODE_WEEKENDS, STR_MODE_ONCE
                 };
+                static const char *const AL_TUNES[AL_TUNE_COUNT] = {
+                    STR_TUNE_RAMP, STR_TUNE_CASIO, STR_TUNE_SOS,
+                    STR_TUNE_PULSE, STR_TUNE_GALLOP, STR_TUNE_URGENT
+                };
                 uint8_t time_max_f = st.settings.fmt_24h ? 2u : 3u;
+                uint8_t mode_f     = st.settings.fmt_24h ? 3u : 4u;
                 if (edit_field == 0) draw_or_scroll(en ? STR_ALARM_ON : STR_ALARM_OFF, now_ms);
                 else if (edit_field <= time_max_f) {
                     bool blk = ((now_ms / 250u) & 1u) != 0 && (uint32_t)(now_ms - last_input_ms) > 600u && !odo_row_busy(&edit_odo, now_ms);
@@ -3573,13 +3608,23 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     int8_t bt = blk ? ((edit_field == 1) ? 1 : (edit_field == 2) ? 4 : 5) : -1;
                     draw_odo_text(&edit_odo, line, edit_dir, now_ms, edit_roll_dur(&st, now_ms, last_rep_ms), !edit_odo_init, bf, bt);
                     edit_odo_init = true;
-                } else draw_or_scroll(AL_MODES[md & 3u], now_ms);
+                } else if (edit_field == mode_f) {
+                    draw_or_scroll(AL_MODES[AL_GET_MODE(md)], now_ms);
+                } else {
+                    uint8_t ti = AL_GET_TUNE(md);
+                    draw_or_scroll(AL_TUNES[(ti < AL_TUNE_COUNT) ? ti : 0u], now_ms);
+                }
             } else if (screen == VIEW_EDIT_AL3) {
                 static const char *const AL3_MODES[4] = {
                     STR_AL3_ALT_DAY, STR_AL3_WEEKLY, STR_AL3_ALT_WEEK, STR_AL3_MONTHLY
                 };
+                static const char *const AL_TUNES[AL_TUNE_COUNT] = {
+                    STR_TUNE_RAMP, STR_TUNE_CASIO, STR_TUNE_SOS,
+                    STR_TUNE_PULSE, STR_TUNE_GALLOP, STR_TUNE_URGENT
+                };
                 uint8_t time_max_f = st.settings.fmt_24h ? 2u : 3u;
                 uint8_t mode_f     = st.settings.fmt_24h ? 3u : 4u;
+                uint8_t tune_f     = (uint8_t)(mode_f + 1u);
                 if (edit_field == 0) draw_or_scroll(ed_ext.al3_en ? STR_ALARM_ON : STR_ALARM_OFF, now_ms);
                 else if (edit_field <= time_max_f) {
                     bool blk = ((now_ms / 250u) & 1u) != 0 && (uint32_t)(now_ms - last_input_ms) > 600u && !odo_row_busy(&edit_odo, now_ms);
@@ -3594,7 +3639,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     draw_odo_text(&edit_odo, line, edit_dir, now_ms, edit_roll_dur(&st, now_ms, last_rep_ms), !edit_odo_init, bf, bt);
                     edit_odo_init = true;
                 } else if (edit_field == mode_f) {
-                    draw_or_scroll(AL3_MODES[ed_ext.al3_mode & 3u], now_ms);
+                    draw_or_scroll(AL3_MODES[AL_GET_MODE(ed_ext.al3_mode)], now_ms);
+                } else if (edit_field == tune_f) {
+                    uint8_t ti = AL_GET_TUNE(ed_ext.al3_mode);
+                    draw_or_scroll(AL_TUNES[(ti < AL_TUNE_COUNT) ? ti : 0u], now_ms);
                 } else {
                     draw_or_scroll(ed_ext.al3_gentle ? STR_AL3_GENTLE : STR_AL3_LOUD, now_ms);
                 }
