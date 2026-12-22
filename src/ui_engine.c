@@ -2865,7 +2865,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         }
 
         // Update uniform hardware intensity across all 5 modules (with optional hourly shimmer wave)
-        if (screen != VIEW_PLAY_SHOW && !disp_sleep) {
+        if (screen != VIEW_PLAY_SHOW && screen != VIEW_SKY && !disp_sleep) {
             bool hud_active = pwr_stopping || (usb_anim_kind != 0u) ||
                               hud_active_until(&snz_off_until_ms, now_ms) ||
                               hud_active_until(&off_hud_until_ms, now_ms) ||
@@ -3362,8 +3362,50 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     set_px(sfb[x / 8], x % 8, y);
                 }
 
-                /* Compact human bust (head + chest + 2 hands, rows 5..7) */
                 bool anim_ok = st.usb_present && !(st.ext.smart_mode && is_night_window(st.hour, st.min));
+                /* Evening-to-night progressive twinkling starfield (18:00 -> 05:59) */
+                if (!is_day) {
+                    static const uint8_t SX[10] = {2, 6, 10, 14, 24, 28, 32, 36, 5, 34};
+                    static const uint8_t SY[10] = {1, 0,  2,  0,  0,  2,  0,  1, 4,  4};
+                    int n_stars = 10;
+                    if (sh == 18u) n_stars = 2 + (int)(st.min / 20u);       /* 2..4 at dusk */
+                    else if (sh == 19u) n_stars = 5 + (int)(st.min / 12u);  /* 5..9 thickening */
+                    else if (sh == 4u) n_stars = 9 - (int)(st.min / 15u);   /* 9..6 pre-dawn */
+                    else if (sh == 5u) n_stars = 5 - (int)(st.min / 12u);   /* 5..1 fading out */
+                    if (n_stars < 0) n_stars = 0;
+                    if (n_stars > 10) n_stars = 10;
+                    for (int i = 0; i < n_stars; i++) {
+                        int sx = SX[i], sy = SY[i];
+                        /* Keep clear of Moon 3x3 icon and human bust */
+                        if (sx >= x_cur - 2 && sx <= x_cur + 2 && sy >= y_cur - 2 && sy <= y_cur + 2) continue;
+                        if (sx >= 17 && sx <= 21 && sy >= 4) continue;
+                        bool on = !anim_ok || (((now_ms / 250u + (uint32_t)i * 3u) & 7u) != 0u);
+                        if (on) set_px(sfb[sx / 8], sx % 8, sy);
+                    }
+                }
+
+                /* Dynamic per-module brightness following the Sun/Moon across modules 0..4 */
+                {
+                    uint8_t sky_b[MAX7219_NUM_MODULES];
+                    int base = (int)fader.cur;
+                    int peak = base + (st.usb_present ? (is_day ? 4 : 2) : 0);
+                    if (peak > 15) peak = 15;
+                    for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+                        int mc = m * 8 + 4;
+                        int d = mc - x_cur;
+                        if (d < 0) d = -d;
+                        /* Falloff: full peak under body, -1 per ~6 columns away */
+                        int v = peak - (d / 6);
+                        int floor_b = (base > 1) ? (base - 1) : 0;
+                        if (v < floor_b) v = floor_b;
+                        if (v < 0) v = 0;
+                        if (v > 15) v = 15;
+                        sky_b[m] = (uint8_t)v;
+                    }
+                    max7219_set_module_intensities(sky_b);
+                }
+
+                /* Compact human bust (head + chest + 2 hands, rows 5..7) */
                 set_px(sfb[19 / 8], 19 % 8, 5); /* head */
                 set_px(sfb[19 / 8], 19 % 8, 6); /* chest */
                 set_px(sfb[19 / 8], 19 % 8, 7); /* base */
