@@ -58,6 +58,18 @@ static void clamp_settings(clock_settings_t *cfg) {
     if (AL_GET_TUNE(cfg->al2_mode) >= AL_TUNE_COUNT) AL_SET_TUNE(cfg->al2_mode, 0u);
 }
 
+// ACK-poll AT24C32 until its internal write cycle completes (up to 15 ms).
+static bool eeprom_wait_ready(void) {
+    uint8_t dummy = 0;
+    for (int i = 0; i < 15; i++) {
+        int rc = i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, &dummy, 1,
+                                      false, RTC_I2C_TIMEOUT_US);
+        if (rc == 1) return true;
+        sleep_ms(1);
+    }
+    return false;
+}
+
 static bool read_slot(uint16_t mem_addr, eeprom_record_t *rec) {
     uint8_t addr[2] = {(uint8_t)(mem_addr >> 8), (uint8_t)(mem_addr & 0xFFu)};
     if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, addr, 2, true,
@@ -148,7 +160,7 @@ bool settings_save_eeprom(const clock_settings_t *in) {
                              false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
         return false;
     }
-    sleep_ms(10);
+    if (!eeprom_wait_ready()) return false;
 
     s_active_slot    = target_slot;
     s_last_seq       = rec.seq;
@@ -294,7 +306,7 @@ bool settings_save_ext(const ext_settings_t *in) {
                              false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
         return false;
     }
-    sleep_ms(10);
+    if (!eeprom_wait_ready()) return false;
 
     s_ext_active_slot = target_slot;
     s_ext_last_seq    = rec.seq;
@@ -420,7 +432,7 @@ bool telemetry_save(const telemetry_store_t *in) {
                              false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
         return false;
     }
-    sleep_ms(10);
+    if (!eeprom_wait_ready()) return false;
 
     s_tel_active_slot = target_slot;
     s_tel_last_seq    = rec.seq;
@@ -493,7 +505,7 @@ bool event_save(uint8_t idx, const special_event_t *in) {
                              false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
         return false;
     }
-    sleep_ms(10);
+    if (!eeprom_wait_ready()) return false;
     return true;
 }
 
@@ -590,7 +602,7 @@ bool settings_save_scores(const game_scores_t *in) {
                              false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
         return false;
     }
-    sleep_ms(10);
+    if (!eeprom_wait_ready()) return false;
 
     s_sc_active_slot = target_slot;
     s_sc_last_seq    = rec.seq;

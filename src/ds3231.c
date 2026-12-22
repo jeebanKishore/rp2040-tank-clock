@@ -22,8 +22,8 @@ static uint8_t bin_to_bcd(uint8_t val) {
     return (uint8_t)(((val / 10u) << 4) | (val % 10u));
 }
 
-// Perform a 9-clock SCL bit-bang recovery sequence to release a slave holding
-// SDA LOW after an interrupted transfer, then re-initialize I2C0.
+// Perform a 9-clock SCL bit-bang recovery sequence followed by an explicit
+// STOP condition to release a slave holding SDA LOW, then re-init I2C0.
 void rtc_i2c_recover(void) {
     gpio_init(PIN_I2C0_SDA);
     gpio_set_dir(PIN_I2C0_SDA, GPIO_IN); // Release SDA so slave can clock out
@@ -34,12 +34,26 @@ void rtc_i2c_recover(void) {
     gpio_set_dir(PIN_I2C0_SCL, GPIO_OUT);
 
     for (int i = 0; i < 9; i++) {
-        gpio_put(PIN_I2C0_SCL, 0);       // Falling edge clocks stuck slave
+        if (gpio_get(PIN_I2C0_SDA)) break; // SDA already released
+        gpio_put(PIN_I2C0_SCL, 0);         // Falling edge clocks stuck slave
         sleep_us(5);
-        gpio_put(PIN_I2C0_SCL, 1);       // Rising edge
+        gpio_put(PIN_I2C0_SCL, 1);         // Rising edge
         sleep_us(5);
     }
-    rtc_i2c_init();                      // Hand pins back to hardware I2C0
+
+    // Explicit I2C STOP condition: SDA LOW -> SCL HIGH -> SDA HIGH
+    gpio_put(PIN_I2C0_SCL, 0);
+    sleep_us(5);
+    gpio_put(PIN_I2C0_SDA, 0);
+    gpio_set_dir(PIN_I2C0_SDA, GPIO_OUT);
+    sleep_us(5);
+    gpio_put(PIN_I2C0_SCL, 1);
+    sleep_us(5);
+    gpio_put(PIN_I2C0_SDA, 1);
+    sleep_us(5);
+    gpio_set_dir(PIN_I2C0_SDA, GPIO_IN);
+
+    rtc_i2c_init();                        // Hand pins back to hardware I2C0
 }
 
 // Initialize I2C0 at RTC_I2C_BAUD_HZ on GP0 (SDA) and GP1 (SCL).

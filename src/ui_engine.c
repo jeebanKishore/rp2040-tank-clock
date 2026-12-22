@@ -4,7 +4,7 @@
 // Exclusively owns SPI0 (5x MAX7219 40x8 matrix). Reads Core 0's slimmed
 // shared_state_t snapshot via spinlock once per frame, handles keypad debounce
 // & repeat, renders 8 watch faces, menus, 15+ transition FX, odometer rolls,
-// retro USB plug/unplug animations, PC STATS dashboard, games, and 42 shows.
+// retro USB plug/unplug animations, PC STATS dashboard, games, and 66 shows.
 // ============================================================================
 
 #include "ui_engine.h"
@@ -652,7 +652,7 @@ static ui_btn_t poll_keypad(uint32_t now_ms, uint16_t r1, uint16_t r2,
                             bool *key_fault, uint8_t *step_size,
                             ui_btn_t *tap, ui_btn_t *hold) {
     static ui_btn_t stable = BTN_NONE, cand = BTN_NONE;
-    static uint8_t cnt = 0;
+    static uint32_t cand_since_ms = 0;
     static uint32_t next_rep_ms = 0;
     static uint32_t press_start_ms = 0;
     static bool hold_fired = false;
@@ -677,22 +677,22 @@ static ui_btn_t poll_keypad(uint32_t now_ms, uint16_t r1, uint16_t r2,
 
     ui_btn_t evt = BTN_NONE;
     if (raw_btn != stable) {
-        if (raw_btn == cand) {
-            if (++cnt >= APP_KEY_DEBOUNCE_SAMPLES) {
-                if (stable != BTN_NONE && !hold_fired) *tap = stable;
-                stable = raw_btn;
-                cnt = 0;
-                press_start_ms = now_ms;
-                hold_fired = false;
-                next_rep_ms = now_ms + APP_KEY_REPEAT_DELAY_MS;
-                evt = stable;
-            }
-        } else {
+        if (raw_btn != cand) {
             cand = raw_btn;
-            cnt = 1;
+            cand_since_ms = now_ms;
+        }
+        // Time-based debounce (50 ms) so 10 Hz sleep polling wakes promptly
+        if ((uint32_t)(now_ms - cand_since_ms) >= 50u) {
+            if (stable != BTN_NONE && !hold_fired) *tap = stable;
+            stable = raw_btn;
+            press_start_ms = now_ms;
+            hold_fired = false;
+            next_rep_ms = now_ms + APP_KEY_REPEAT_DELAY_MS;
+            evt = stable;
         }
     } else {
-        cnt = 0;
+        cand = stable;
+        cand_since_ms = now_ms;
         uint32_t hms = (stable == BTN_MENU) ? 2000u : (stable == BTN_INPUT) ? 1000u : (stable == BTN_UP) ? 800u : 0u;
         if (hms && !hold_fired && (uint32_t)(now_ms - press_start_ms) >= hms) { hold_fired = true; *hold = stable; }
         if ((stable == BTN_UP || stable == BTN_DOWN || stable == BTN_AUTO) &&
@@ -2898,6 +2898,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     fader_set_target(&fader, brt, 1500u, false, now_ms);
                 }
                 max7219_refresh_registers_per_mod(active_mod_brt, disp_sleep);
+                max7219_invalidate_cache(); // Also heal any bit-flipped row pixel on next flush (~80 us / 10 s)
             }
             next_emi_ms = now_ms + EMI_REFRESH_MS;
         }

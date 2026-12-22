@@ -1,5 +1,5 @@
 // ============================================================================
-// ambient_shows.c — 42 full-screen 120 Hz 5-zone ambient & AI demo shows
+// ambient_shows.c — 66 full-screen 120 Hz 5-zone ambient & AI demo shows
 // ============================================================================
 // Includes classic ambient effects, Hindu iconography, Q16 physics simulations
 // (LAVA, WATER, SAND, CRADLE, ORBIT, STRING), HEART/ECG, and AI auto-play demos

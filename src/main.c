@@ -349,12 +349,12 @@ static void poll_usb_cli(bool stable_usb, ds3231_state_t *rtc,
                             g_shared.snap.settings.al1_en = (uint8_t)en;
                             g_shared.snap.settings.al1_hour = (uint8_t)hh;
                             g_shared.snap.settings.al1_min = (uint8_t)mm;
-                            g_shared.snap.settings.al1_mode = 0; // DAILY
+                            AL_SET_MODE(g_shared.snap.settings.al1_mode, 0u); // DAILY (preserve tune bits)
                         } else {
                             g_shared.snap.settings.al2_en = (uint8_t)en;
                             g_shared.snap.settings.al2_hour = (uint8_t)hh;
                             g_shared.snap.settings.al2_min = (uint8_t)mm;
-                            g_shared.snap.settings.al2_mode = 0; // DAILY
+                            AL_SET_MODE(g_shared.snap.settings.al2_mode, 0u); // DAILY (preserve tune bits)
                         }
                         clock_settings_t copy = g_shared.snap.settings;
                         spin_unlock(g_lock, irq);
