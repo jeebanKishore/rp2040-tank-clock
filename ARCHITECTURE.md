@@ -39,7 +39,7 @@ Strict bus ownership ensures zero contention:
   - Dual-mode **`GP23` (`SQW/INT`)** falling-edge IRQ (`__not_in_flash_func`): `1 Hz SQW` quartz-locked colon/rollover on USB ↔ hardware `INT` alarm wake on battery.
   - Non-blocking **`add_alarm_in_ms()` multi-signature `GP8` buzzer sequencer** with distinct per-key tactile cues (`UP` double-pip, `DOWN` single tap, `MENU`/`INPUT`/`AUTO`/`POWER`, triple-chirp long-press) + 4-stage progressive alarm ramp + gentle software **Alarm 3**.
   - **Dynamic `sysclk` scaling:** Drops to `48 MHz` on `USB → Battery` and restores `125 MHz` on `Battery → USB` (re-locking `I2C0` baudrate).
-  - Non-blocking **USB CDC CLI:** `SYNC YYYY-MM-DD HH:MM:SS` (auto drift trim ≥7 d), `STAT` (incl. `BRT=<saved>(HW=<0..15>)`), `TEST`, `EVENT ADD/LIST/DEL`.
+  - Non-blocking **USB CDC CLI:** `SYNC YYYY-MM-DD HH:MM:SS` (auto drift trim ≥7 d), `STAT` (incl. `BRT=<saved>(HW=<0..15>)`, `OUTAGE=<min> BAT=<min>`), `TEST`, `EVENT ADD/LIST/DEL`.
   - Manages **`GP7` (`IP5306 KEY`)**: idle LOW on USB; single `100 ms` pulse on `USB_ABSENT` transition + every `20 s` on battery.
   - Owns hardware **watchdog** (`4 s` timeout); fed only when Core 1's `core1_heartbeat` advances (or bus is yielded for self-test).
 
@@ -49,8 +49,8 @@ Strict bus ownership ensures zero contention:
   - **Inter-core snapshot:** Copies only `offsetof(shared_state_t, core1_heartbeat)` under `spin_lock_blocking()`, skipping `cmd_q[8]`.
   - **Brightness:** `0 = AUTO` (`NIGHT=0x00, DAWN=0x01, DAY=0x02, EVE=0x01`), manual `1..16` → hardware `0x00..0x0F`, battery locked to `0x00` (`1/32` duty).
   - **Unified `SETTINGS → FONT` selector:** Switches both `7×8` clock digits and `5×7` UI alphabets between `CLASSIC`, `IBM BIOS`, `ARCADE`, and `SPECTRUM`.
-  - **5-Zone Per-Module Intensity:** Softer `Module [0]` on USB clock view (when `SMART CLOCK` is `ON`), uniform across all 5 modules when `SMART OFF`, and spatial sweeps across ambient shows & arcade impact flashes.
-  - **Nokia-style Menu & UX:** `ALARMS` (`ALARM 1/2/3`, `HOURLY CHIME`), `TIMER` (plus 1-touch Quick Timer w/ Mod `[0]` bar), `STOPWATCH`, `GAMES` (6 playable), `SHOWS` (**44** shows incl. `HEART`, `ECG`, `AQUARIUM`, `LUNAR CYCLE`, and 5 AI auto-play games with `AUTO` 45 s shuffle), `INFO` (5 pages: `DATE`, `TEMP`, `ALARMS`, `POWER`, `MOON`), `SKY` (compact bust + sun/moon parabolic arc w/ progressive night stars & per-module brightness), `SETTINGS` (incl. `DESK LOCK`, `TEMP CAL`, `SMART CLOCK`, `ANIM SPEED`, `DIGIT FX`, `FONT`, `RESET` w/ 2 s hold bar, `HARDWARE TEST`). Clock taps: `DOWN`=`DATE`, `UP`=`TEMP`, `INPUT`=`SKY`.
+  - **5-Zone Per-Module Intensity:** Softer `Module [0]` on USB clock view (when `SMART CLOCK` is `ON`), uniform across all 5 modules when `SMART OFF` and on every screen/show/game transition, plus spatial sweeps across ambient shows & arcade impact flashes.
+  - **Nokia-style Menu & UX:** `ALARMS` (`ALARM 1/2/3`, `HOURLY CHIME`), `TIMER` (plus 1-touch Quick Timer w/ Mod `[0]` bar), `STOPWATCH`, `GAMES` (11 playable), `SHOWS` (**79** shows incl. `HEART`, `ECG`, `AQUARIUM`, `LUNAR CYCLE`, `SOUND WAVE`, 7 `GRAPH *` math curves, 2D wave `RIPPLES`, rigid-body `CRADLE`, 1D wave `STRING`, and 10 AI auto-play games + `BREAKOUT` with `AUTO` 45 s shuffle), `INFO` (5 pages: `DATE`, `TEMP`, `ALARMS`, `POWER`, `MOON`), `SKY` (compact bust + sun/moon parabolic arc w/ progressive night stars & per-module brightness), `SETTINGS` (incl. `DESK LOCK`, `TEMP CAL`, `SMART CLOCK`, `ANIM SPEED`, `DIGIT FX`, `FONT`, `RESET` w/ 2 s hold bar, `HARDWARE TEST`). Clock taps: `DOWN`=`DATE`, `UP`=`TEMP`, `INPUT`=`SKY`.
 
 ---
 
@@ -88,7 +88,7 @@ Strict bus ownership ensures zero contention:
 | `src/font_bold7x8.c/.h` | 4 switchable `7×8` clock digit fonts (`CLASSIC`, `IBM BIOS`, `ARCADE`, `SPECTRUM`) |
 | `src/font_5x7.c/.h` | Proportional `5×7` ASCII font with matching retro style overrides |
 | `src/mini_games.c/.h` | 6 playable games + `mini_games_ai_step()` auto-play controller |
-| `src/ambient_shows.c/.h` | 44 shows with `switch (id)` jump tables (`HEART`, `ECG`, `AQUARIUM`, `LUNAR CYCLE`, physics, AI demos) |
+| `src/ambient_shows.c/.h` | 79 shows with `switch (id)` jump tables (`HEART`, `ECG`, `AQUARIUM`, `LUNAR CYCLE`, `SOUND WAVE`, `GRAPH *` math curves, physics, AI demos) |
 | `src/moon_phase.c/.h` | Zero-float integer Meeus lunar phase engine (`moon_phase_q8`, `moon_illum_pct`, `moon_phase_name`, 8×8 disc) |
 | `src/anim_engine.c/.h` | Zero-float Q16 tween/easing/spring engine + global `ANIM SPEED` |
 | `src/odo_engine.c/.h` | Reusable odometer-style vertical-roll engine |

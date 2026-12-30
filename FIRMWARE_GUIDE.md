@@ -51,7 +51,7 @@ The RP2040 has **two CPU cores** that run at the same time:
 - **`src/settings_store.c`** — Saves your settings, alarms, high scores, outage logs, and special dates to the `AT24C32` EEPROM. Uses **A/B ping-pong slots + CRC16 checksums**: it writes to the backup slot first, so if power dies mid-write, the old slot is still safe!
 - **`src/hw_selftest.c`** — Built-in factory test mode (`SETTINGS → HARDWARE TEST`, or hold `GP20` LOW at boot). Tests display, brightness, RTC, EEPROM (saves & restores original bytes so nothing is lost), USB sense, buzzer, and all 6 buttons.
 - **`src/mini_games.c`** — Runs 6 playable arcade games on the `40×8` screen (`SNAKE`, `JUMP`, `PONG`, `BREAKOUT`, `SPACE IMPACT`, `DINO RUN`) **plus** an AI player (`mini_games_ai_step()`) so they can run as live ambient demos.
-- **`src/ambient_shows.c`** — Runs 44 full-screen 120 Hz visual shows (physics simulations like `LAVA`/`WATER`/`SAND`, Hindu symbols, `HEART`/`ECG`, `AQUARIUM`, `LUNAR CYCLE`, and AI game demos) using `switch(id)` jump tables.
+- **`src/ambient_shows.c`** — Runs 79 full-screen 120 Hz visual shows (physics simulations like `LAVA`/`WATER`/`SAND`/`RIPPLES`/`CRADLE`/`STRING`, `SOUND WAVE`, 7 `GRAPH *` math curves, Hindu symbols, `HEART`/`ECG`, `AQUARIUM`, `LUNAR CYCLE`, and AI game demos) using `switch(id)` jump tables.
 - **`src/moon_phase.c`** — Pure integer Meeus lunar phase calculator (zero float/RAM) powering `SHOWS → LUNAR CYCLE`, `INFO → MOON` (live 8×8 disc), and the synced 3×3 moon icon on the main clock PM indicator and `VIEW_SKY`.
 
 ### The Two Core Loops
