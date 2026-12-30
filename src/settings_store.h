@@ -39,4 +39,8 @@ bool event_delete(uint8_t idx);
 bool settings_load_scores(game_scores_t *out);
 bool settings_save_scores(const game_scores_t *in);
 
+void settings_load_pet_defaults(pet_state_t *out, uint32_t now_epoch_s);
+bool settings_load_pet(pet_state_t *out, uint32_t now_epoch_s);
+bool settings_save_pet(const pet_state_t *in);
+
 #endif // SETTINGS_STORE_H

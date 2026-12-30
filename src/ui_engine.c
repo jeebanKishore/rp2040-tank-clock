@@ -22,6 +22,7 @@
 #include "fx_engine.h"
 #include "moon_phase.h"
 #include "odo_engine.h"
+#include "pet_engine.h"
 #include "settings_store.h"
 #include "pico/stdlib.h"
 #include <stddef.h>
@@ -51,6 +52,7 @@ typedef enum {
     VIEW_CLOCK = 0,
     VIEW_INFO,
     VIEW_SKY,
+    VIEW_PET,
     VIEW_SYS_STATS,
     VIEW_TOP_MENU,
     VIEW_SUB_ALRMS,
@@ -83,13 +85,11 @@ typedef enum {
     VIEW_CONFIRM_REBOOT
 } ui_screen_t;
 
-#if !APP_AMPM_ICON
 // 4x4 crisp A / P glyphs for Module [0] when rows 4..7 are used by alarm badge
 static const uint8_t AMPM_4X4[2][4] = {
     {0x06, 0x09, 0x0F, 0x09}, // A: .##. / #..# / #### / #..#
     {0x0E, 0x0A, 0x0E, 0x08}, // P: ###. / #.#. / ###. / #...
 };
-#endif
 
 // Compact 3x3 4-phase AC wave (USB) and battery (bat) icons (rows 0..2, cols 0..2)
 static const uint8_t AC_WAVE_3X3[4][3] = {
@@ -756,6 +756,17 @@ static void send_scores_cmd(shared_state_t *shared, spin_lock_t *lock, const gam
     spin_unlock(lock, irq);
 }
 
+static void send_pet_cmd(shared_state_t *shared, spin_lock_t *lock, const pet_state_t *pet) {
+    uint32_t irq = spin_lock_blocking(lock);
+    uint8_t next = (uint8_t)((shared->cmd_head + 1u) % CORE_CMD_QUEUE_SIZE);
+    if (next != shared->cmd_tail) {
+        shared->cmd_q[shared->cmd_head].cmd = CORE_CMD_SAVE_PET;
+        if (pet) shared->cmd_q[shared->cmd_head].pet = *pet;
+        shared->cmd_head = next;
+    }
+    spin_unlock(lock, irq);
+}
+
 static void send_ext_cmd(shared_state_t *shared, spin_lock_t *lock, const ext_settings_t *ext) {
     uint32_t irq = spin_lock_blocking(lock);
     uint8_t next = (uint8_t)((shared->cmd_head + 1u) % CORE_CMD_QUEUE_SIZE);
@@ -892,47 +903,48 @@ static void render_clock_screen(const ui_snapshot_t *st,
     bool any_alarm = is_alarm_active(st, 1u) || is_alarm_active(st, 2u) || is_alarm_active(st, 3u);
     bool show_tmr_bar = tmr_run && tmr_set_sec > 0;
     if (!st->settings.fmt_24h) {
-#if APP_AMPM_ICON
-        bool is_pm = (st->hour >= 12);
-        bool anim_ok = st->usb_present && !(st->ext.smart_mode && is_night_window(st->hour, st->min));
-        int ry = any_alarm ? 0 : 1;
-        if (!is_pm) {
-            /* Sun (AM): solid center dot + 4 rays alternating '+' and 'x' */
-            bool diag = anim_ok && (((now_ms / 800u) & 1u) != 0);
-            set_px(fb[0], 6, ry + 1);
-            if (!diag) {
-                set_px(fb[0], 6, ry);     set_px(fb[0], 6, ry + 2);
-                set_px(fb[0], 5, ry + 1); set_px(fb[0], 7, ry + 1);
+        if (EXT_GET_AMPM_ICON(st->ext)) {
+            bool is_pm = (st->hour >= 12);
+            bool anim_ok = st->usb_present && !(EXT_GET_SMART(st->ext) && is_night_window(st->hour, st->min));
+            int ry = any_alarm ? 0 : 1;
+            if (!is_pm) {
+                /* Sun (AM): solid center dot + 4 rays alternating '+' and 'X' */
+                bool diag = anim_ok && (((now_ms / 800u) & 1u) != 0);
+                set_px(fb[0], 6, ry + 1);
+                if (!diag) {
+                    set_px(fb[0], 6, ry);     set_px(fb[0], 6, ry + 2);
+                    set_px(fb[0], 5, ry + 1); set_px(fb[0], 7, ry + 1);
+                } else {
+                    set_px(fb[0], 5, ry);     set_px(fb[0], 7, ry);
+                    set_px(fb[0], 5, ry + 2); set_px(fb[0], 7, ry + 2);
+                }
             } else {
-                set_px(fb[0], 5, ry);     set_px(fb[0], 7, ry);
-                set_px(fb[0], 5, ry + 2); set_px(fb[0], 7, ry + 2);
+                /* Moon (PM): simple 3x3 hollow rectangle */
+                for (int c = 5; c <= 7; c++) {
+                    set_px(fb[0], c, ry);
+                    set_px(fb[0], c, ry + 2);
+                }
+                set_px(fb[0], 5, ry + 1);
+                set_px(fb[0], 7, ry + 1);
             }
-        } else {
-            /* Moon (PM): 3x3 real Meeus lunar phase + twinkling star */
-            uint8_t pq = moon_phase_q8(st->year, st->month, st->date, st->hour, st->min, st->sec);
-            bool star_on = !anim_ok || (((now_ms / 1000u) & 1u) == 0);
-            draw_moon_3x3(fb, 6, ry + 1, pq, star_on);
-        }
-        if (!any_alarm) {
-            if (show_tmr_bar) {
-                uint32_t total_ms = tmr_set_sec * 1000u;
-                int lit = (int)((tmr_rem_ms * 8u + total_ms - 1u) / total_ms);
-                if (lit > 8) lit = 8;
-                for (int c = 0; c < lit; c++) set_px(fb[0], c, 6);
-            }
-        } else {
-            // If timer is also running, alternate rows 4..7 every 2s so nothing clips
-            if (show_tmr_bar && (((now_ms / 2000u) & 1u) != 0) && st->alarm_ringing == 0) {
-                uint32_t total_ms = tmr_set_sec * 1000u;
-                int lit = (int)((tmr_rem_ms * 8u + total_ms - 1u) / total_ms);
-                if (lit > 8) lit = 8;
-                for (int c = 0; c < lit; c++) set_px(fb[0], c, 6);
+            if (!any_alarm) {
+                if (show_tmr_bar) {
+                    uint32_t total_ms = tmr_set_sec * 1000u;
+                    int lit = (int)((tmr_rem_ms * 8u + total_ms - 1u) / total_ms);
+                    if (lit > 8) lit = 8;
+                    for (int c = 0; c < lit; c++) set_px(fb[0], c, 6);
+                }
             } else {
-                draw_bell_alarm_badge_4h(fb, 0, 4, st, now_ms, blink_on);
+                if (show_tmr_bar && (((now_ms / 2000u) & 1u) != 0) && st->alarm_ringing == 0) {
+                    uint32_t total_ms = tmr_set_sec * 1000u;
+                    int lit = (int)((tmr_rem_ms * 8u + total_ms - 1u) / total_ms);
+                    if (lit > 8) lit = 8;
+                    for (int c = 0; c < lit; c++) set_px(fb[0], c, 6);
+                } else {
+                    draw_bell_alarm_badge_4h(fb, 0, 4, st, now_ms, blink_on);
+                }
             }
-        }
-#else
-        if (!any_alarm) {
+        } else if (!any_alarm) {
             // Reclaim bottom half: larger 4x5 A/P glyph + optional timer bar on row 6
             const uint8_t *ap = font_bold7x8_ampm((st->hour >= 12) ? 'P' : 'A');
             for (int c = 0; c < 4; c++) {
@@ -964,7 +976,6 @@ static void render_clock_screen(const ui_snapshot_t *st,
                 draw_bell_alarm_badge_4h(fb, 0, 4, st, now_ms, blink_on);
             }
         }
-#endif
     } else {
         // 24H mode: full 4x5 bell + 3x5 digit on rows 3..7; timer bar on row 2 when active
         if (show_tmr_bar) {
@@ -1587,17 +1598,24 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint8_t  wave_frame = 0;
     uint8_t  active_mod_brt[MAX7219_NUM_MODULES] = {0x01, 0x01, 0x01, 0x01, 0x01};
 
-    static const char *const TOP_MENU[9]   = {
+    static const char *const TOP_MENU[10]  = {
         STR_MENU_ALARMS, STR_MENU_TIMER, STR_MENU_STOPWATCH,
         STR_MENU_GAMES, STR_MENU_SHOWS, STR_MENU_PC_STATS,
-        STR_MENU_INFO, STR_MENU_SKY, STR_MENU_SETTINGS
+        STR_MENU_INFO, STR_MENU_SKY, STR_MENU_PET, STR_MENU_SETTINGS
     };
+    pet_state_t pet_ed = st.pet;
+    pet_action_t pet_act = PET_ACT_NONE;
+    uint32_t pet_hold_start_ms = 0;
+    bool pet_hold_armed = false;
+    bool pet_hold_swallow = false;
     static const char *const SUB_ALRMS[4]  = {
         STR_SUB_ALARM1, STR_SUB_ALARM2, STR_SUB_ALARM3, STR_SUB_CHIME
     };
     static const char *const SUB_GAMES[GAME_COUNT]  = {
         STR_GAME_SNAKE, STR_GAME_JUMP, STR_GAME_PONG,
-        STR_GAME_BREAKOUT, STR_GAME_SPACE, STR_GAME_DINO
+        STR_GAME_BREAKOUT, STR_GAME_SPACE, STR_GAME_DINO,
+        STR_GAME_RACE, STR_GAME_TETRIS, STR_GAME_TANK,
+        STR_GAME_GAP, STR_GAME_FROGGER
     };
     static const char *const SUB_SHOW[SHOW_COUNT + 1u] = {
         STR_SHOW_RAIN, STR_SHOW_WAVE, STR_SHOW_LIFE, STR_SHOW_STARS,
@@ -1624,6 +1642,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SHOW_MOON_SEA, STR_SHOW_DANDELION, STR_SHOW_PULSAR,
         STR_SHOW_EMBERS, STR_SHOW_POND, STR_SHOW_FOUNTAIN,
         STR_SHOW_HIGHWAY,
+        STR_SHOW_AI_RACE, STR_SHOW_AI_TETRIS, STR_SHOW_AI_TANK,
+        STR_SHOW_AI_GAP, STR_SHOW_AI_FROGGER,
         STR_SHOW_RANDOM
     };
     static const char *const SUB_SETUP[16]  = {
@@ -2170,12 +2190,12 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     if (btn == BTN_POWER || btn == BTN_MENU) screen = VIEW_CLOCK;
                     else if (btn == BTN_DOWN) {
                         menu_old_str = TOP_MENU[top_idx];
-                        top_idx = (uint8_t)((top_idx + 1u) % 9u);
+                        top_idx = (uint8_t)((top_idx + 1u) % 10u);
                         menu_new_str = TOP_MENU[top_idx];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_UP) {
                         menu_old_str = TOP_MENU[top_idx];
-                        top_idx = (uint8_t)((top_idx + 8u) % 9u);
+                        top_idx = (uint8_t)((top_idx + 9u) % 10u);
                         menu_new_str = TOP_MENU[top_idx];
                         menu_slide_step = 1; menu_slide_dir = -1; menu_slide_start_ms = now_ms; menu_slide_dur = is_rep ? ODO_REPEAT_DUR_MS : ODO_MENU_DUR_MS;
                     } else if (btn == BTN_INPUT) {
@@ -2189,7 +2209,20 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         else if (top_idx == 5) { screen = VIEW_SYS_STATS; sys_page = 0; menu_old_str = TOP_MENU[5]; menu_new_str = "4-QUAD"; menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS; }
                         else if (top_idx == 6) { screen = VIEW_INFO; info_page = 0; info_ret_screen = VIEW_TOP_MENU; menu_old_str = TOP_MENU[6]; menu_new_str = "DATE"; menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS; }
                         else if (top_idx == 7) { screen = VIEW_SKY; sky_enter_ms = now_ms; sky_hr_off = 0; sky_ret_screen = VIEW_TOP_MENU; }
-                        else { screen = VIEW_SUB_SETUP; menu_old_str = TOP_MENU[8]; menu_new_str = SUB_SETUP[0]; menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS; }
+                        else if (top_idx == 8) { pet_ed = st.pet; pet_ui_enter(&pet_ed, now_ms); pet_hold_armed = false; pet_hold_swallow = false; screen = VIEW_PET; }
+                        else { screen = VIEW_SUB_SETUP; menu_old_str = TOP_MENU[9]; menu_new_str = SUB_SETUP[0]; menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS; }
+                    }
+                    break;
+
+                case VIEW_PET:
+                    if (btn == BTN_POWER) {
+                        send_pet_cmd(shared, lock, &pet_ed);
+                        send_audio_cue(shared, lock, AUDIO_CUE_BACK);
+                        screen = VIEW_TOP_MENU;
+                        menu_old_str = STR_MENU_PET;
+                        menu_new_str = TOP_MENU[top_idx];
+                        menu_slide_step = 1; menu_slide_dir = -1;
+                        menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
                     }
                     break;
 
@@ -2814,12 +2847,42 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 case VIEW_EDIT_FMT:
                     if (btn == BTN_MENU || btn == BTN_POWER) { send_audio_cue(shared, lock, AUDIO_CUE_BACK); cancel_hud_until_ms = now_ms + 500u; screen = VIEW_SUB_SETUP; }
                     else if (btn == BTN_UP || btn == BTN_DOWN) {
-                        menu_old_str = ed_cfg.fmt_24h ? STR_FMT_24H : STR_FMT_12H;
-                        ed_cfg.fmt_24h = (uint8_t)!ed_cfg.fmt_24h;
-                        menu_new_str = ed_cfg.fmt_24h ? STR_FMT_24H : STR_FMT_12H;
+                        if (edit_field == 0) {
+                            menu_old_str = ed_cfg.fmt_24h ? STR_FMT_24H : STR_FMT_12H;
+                            ed_cfg.fmt_24h = (uint8_t)!ed_cfg.fmt_24h;
+                            menu_new_str = ed_cfg.fmt_24h ? STR_FMT_24H : STR_FMT_12H;
+                        } else {
+                            uint8_t prev_ap = (uint8_t)EXT_GET_AMPM_ICON(ed_ext);
+                            uint8_t next_ap = (uint8_t)(prev_ap ^ 1u);
+                            EXT_SET_AMPM_ICON(ed_ext, next_ap);
+                            menu_old_str = prev_ap ? STR_AP_ICON : STR_AP_TEXT;
+                            menu_new_str = next_ap ? STR_AP_ICON : STR_AP_TEXT;
+                        }
                         menu_slide_step = 1; menu_slide_dir = (btn == BTN_DOWN) ? 1 : -1;
                         menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
-                    } else if (btn == BTN_INPUT) { clock_settings_t out = st.settings; out.fmt_24h = ed_cfg.fmt_24h; st.settings.fmt_24h = out.fmt_24h; send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &out); send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM); saved_hud_until_ms = now_ms + SAVED_HUD_MS; screen = VIEW_CLOCK; }
+                    } else if (btn == BTN_INPUT) {
+                        if (edit_field == 0 && !ed_cfg.fmt_24h) {
+                            edit_field = 1;
+                            menu_old_str = STR_FMT_12H;
+                            menu_new_str = EXT_GET_AMPM_ICON(ed_ext) ? STR_AP_ICON : STR_AP_TEXT;
+                            menu_slide_step = 1; menu_slide_dir = 1;
+                            menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
+                        } else {
+                            clock_settings_t out = st.settings;
+                            out.fmt_24h = ed_cfg.fmt_24h;
+                            st.settings.fmt_24h = out.fmt_24h;
+                            send_cmd(shared, lock, CORE_CMD_SAVE_SETTINGS, 0, 0, 0, &out);
+                            if (!ed_cfg.fmt_24h) {
+                                ext_settings_t out_ext = st.ext;
+                                EXT_SET_AMPM_ICON(out_ext, EXT_GET_AMPM_ICON(ed_ext));
+                                st.ext.smart_mode = out_ext.smart_mode;
+                                send_ext_cmd(shared, lock, &out_ext);
+                            }
+                            send_audio_cue(shared, lock, AUDIO_CUE_CONFIRM);
+                            saved_hud_until_ms = now_ms + SAVED_HUD_MS;
+                            screen = VIEW_CLOCK;
+                        }
+                    }
                     break;
 
                 case VIEW_EDIT_BRT:
@@ -3433,7 +3496,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         int sx = SX[i], sy = SY[i];
                         /* Keep clear of Moon 3x3 icon and human bust */
                         if (sx >= x_cur - 2 && sx <= x_cur + 2 && sy >= y_cur - 2 && sy <= y_cur + 2) continue;
-                        if (sx >= 17 && sx <= 21 && sy >= 4) continue;
+                        if (sx >= 17 && sx <= 22 && sy >= 4) continue;
                         bool on = !anim_ok || (((now_ms / 250u + (uint32_t)i * 3u) & 7u) != 0u);
                         if (on) set_px(sfb[sx / 8], sx % 8, sy);
                     }
@@ -3460,14 +3523,11 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     max7219_set_module_intensities(sky_b);
                 }
 
-                /* Compact human bust (head + chest + 2 hands, rows 5..7) */
-                set_px(sfb[19 / 8], 19 % 8, 5); /* head */
-                set_px(sfb[19 / 8], 19 % 8, 6); /* chest */
-                set_px(sfb[19 / 8], 19 % 8, 7); /* base */
-                int ly = (x_cur < 17) ? 5 : 6;  /* raise left hand if body is west */
-                int ry = (x_cur > 21) ? 5 : 6;  /* raise right hand if body is east */
-                set_px(sfb[18 / 8], 18 % 8, ly);
-                set_px(sfb[20 / 8], 20 % 8, ry);
+                /* Static human bust silhouette: 2-dot head (row 5), 6-dot shoulders (row 6), 4-dot base (row 7) */
+                set_px(sfb[19 / 8], 19 % 8, 5);
+                set_px(sfb[20 / 8], 20 % 8, 5);
+                for (int bx = 17; bx <= 22; bx++) set_px(sfb[bx / 8], bx % 8, 6);
+                for (int bx = 18; bx <= 21; bx++) set_px(sfb[bx / 8], bx % 8, 7);
 
                 /* Sun (3x3 rotating +/x) or Moon (3x3 crescent + twinkling star) */
                 if (is_day) {
@@ -3494,6 +3554,41 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 max7219_flush(sfb);
                 if (sky_ret_screen == VIEW_CLOCK && sky_hr_off == 0 && el >= 8000u) {
                     screen = VIEW_CLOCK;
+                }
+            } else if (screen == VIEW_PET) {
+                bool any_non_pwr_held = menu_held || input_held || down_held ||
+                                        (keypad_decode_key1(st.adc_key1_raw, KEY1_IDLE) == KEY1_AUTO) ||
+                                        (keypad_decode_key2(st.adc_key2_raw, KEY2_IDLE) == KEY2_UP);
+                if (any_non_pwr_held) {
+                    if (!pet_hold_armed) {
+                        pet_hold_armed = true;
+                        pet_hold_start_ms = now_ms;
+                    } else if (!pet_hold_swallow && (uint32_t)(now_ms - pet_hold_start_ms) >= 2000u) {
+                        pet_hold_swallow = true;
+                        pet_ui_show_status(now_ms);
+                        send_audio_cue(shared, lock, AUDIO_CUE_LONG_PRESS);
+                    }
+                } else {
+                    pet_hold_armed = false;
+                    pet_hold_swallow = false;
+                }
+                pet_act = PET_ACT_NONE;
+                if (!pet_hold_swallow) {
+                    if (tap == BTN_UP)         pet_act = PET_ACT_FEED;
+                    else if (tap == BTN_DOWN)  pet_act = PET_ACT_PLAY;
+                    else if (tap == BTN_AUTO)  pet_act = PET_ACT_CLEAN;
+                    else if (tap == BTN_INPUT) pet_act = PET_ACT_MED_PET;
+                    else if (tap == BTN_MENU)  pet_act = PET_ACT_LIGHTS;
+                }
+                uint32_t pet_ep = (uint32_t)days_since_2000(st.year, st.month, st.date) * 86400u +
+                                  (uint32_t)st.hour * 3600u + (uint32_t)st.min * 60u + st.sec;
+                bool pet_dirty = false;
+                audio_cue_t pet_cue = AUDIO_CUE_NONE;
+                pet_ui_step(&pet_ed, pet_act, now_ms, pet_ep, &pet_dirty, &pet_cue);
+                if (pet_cue != AUDIO_CUE_NONE) send_audio_cue(shared, lock, pet_cue);
+                if (pet_dirty) {
+                    st.pet = pet_ed;
+                    send_pet_cmd(shared, lock, &pet_ed);
                 }
             } else if (screen == VIEW_SYS_STATS) {
                 bool stale = (st.sys.last_ms == 0u) || ((uint32_t)(now_ms - st.sys.last_ms) > 5000u);
@@ -3542,7 +3637,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 }
             } else if (screen == VIEW_TOP_MENU) {
                 if (font5x7_measure_text(TOP_MENU[top_idx]) <= 38) {
-                    draw_text_with_scrollbar(TOP_MENU[top_idx], top_idx, 9);
+                    draw_text_with_scrollbar(TOP_MENU[top_idx], top_idx, 10);
                 } else {
                     draw_or_scroll(TOP_MENU[top_idx], now_ms);
                 }
@@ -3726,7 +3821,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             } else if (screen == VIEW_EDIT_CHIME) {
                 draw_or_scroll(ed_cfg.chime_en ? STR_CHIME_ON : STR_CHIME_OFF, now_ms);
             } else if (screen == VIEW_EDIT_FMT) {
-                draw_or_scroll(ed_cfg.fmt_24h ? STR_FMT_24H : STR_FMT_12H, now_ms);
+                if (edit_field == 0) draw_or_scroll(ed_cfg.fmt_24h ? STR_FMT_24H : STR_FMT_12H, now_ms);
+                else draw_or_scroll(EXT_GET_AMPM_ICON(ed_ext) ? STR_AP_ICON : STR_AP_TEXT, now_ms);
             } else if (screen == VIEW_EDIT_BRT) {
                 if (ed_cfg.brightness == 0) draw_or_scroll(STR_AUTO_BRIGHT, now_ms);
                 else { snprintf(line, sizeof(line), "BRIGHT %02u", ed_cfg.brightness); draw_or_scroll(line, now_ms); }

@@ -65,6 +65,8 @@ typedef struct {
 #define EXT_SET_SCROLL_SPEED(e,v) ((e).smart_mode = (uint8_t)(((e).smart_mode & ~0x06u) | (((v) & 0x03u) << 1)))
 #define EXT_GET_SCROLL_MODE(e)    (((e).smart_mode >> 3) & 0x01u)
 #define EXT_SET_SCROLL_MODE(e,m)  ((e).smart_mode = (uint8_t)(((e).smart_mode & ~0x08u) | (((m) & 0x01u) << 3)))
+#define EXT_GET_AMPM_ICON(e)      (((e).smart_mode >> 4) & 0x01u)
+#define EXT_SET_AMPM_ICON(e,v)    ((e).smart_mode = (uint8_t)(((e).smart_mode & ~0x10u) | (((v) & 0x01u) << 4)))
 
 typedef struct {
     uint16_t breakout_hi;
@@ -84,8 +86,25 @@ typedef enum {
     CORE_CMD_RESET,
     CORE_CMD_STOP_ALARM,
     CORE_CMD_SNOOZE_ALARM,
-    CORE_CMD_REBOOT
+    CORE_CMD_REBOOT,
+    CORE_CMD_SAVE_PET
 } core_cmd_type_t;
+
+#define PET_FLAG_SICK       (1u << 0)
+#define PET_FLAG_SLEEP      (1u << 1)
+#define PET_FLAG_LIGHTS_OFF (1u << 2)
+
+typedef struct {
+    uint8_t  stage;             // 0=Egg, 1=Baby, 2=Teen, 3=Adult
+    uint8_t  species;           // 0..2 variant
+    uint8_t  hunger;            // 0..100
+    uint8_t  happiness;         // 0..100
+    uint8_t  poop_count;        // 0..3
+    uint8_t  flags;             // PET_FLAG_*
+    uint16_t reserved;
+    uint32_t birth_epoch_s;     // DS3231 epoch_from_ymdhms()
+    uint32_t last_update_s;     // Last decay calculation epoch
+} pet_state_t;
 
 // Bitmask for CORE_CMD_RESET (p1)
 #define RESET_MASK_SETTINGS  (1u << 0)
@@ -131,6 +150,7 @@ typedef struct {
     clock_settings_t settings;
     ext_settings_t   ext;
     game_scores_t    scores;
+    pet_state_t      pet;
 } core_cmd_msg_t;
 
 typedef struct {
@@ -177,6 +197,7 @@ typedef struct {
     clock_settings_t settings;
     ext_settings_t   ext;
     game_scores_t    scores;
+    pet_state_t      pet;
     sys_stats_t      sys;
 } ui_snapshot_t;
 

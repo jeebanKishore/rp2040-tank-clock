@@ -14,6 +14,7 @@
 #define STR_MENU_PC_STATS    "PC STATS"
 #define STR_MENU_INFO        "INFO"
 #define STR_MENU_SETTINGS    "SETTINGS"
+#define STR_MENU_PET         "PET"
 #define STR_MENU_SKY         "SKY"
 #define STR_NO_HOST          "NO HOST"
 
@@ -30,6 +31,11 @@
 #define STR_GAME_BREAKOUT    "BREAKOUT"
 #define STR_GAME_SPACE       "SPACE IMPACT"
 #define STR_GAME_DINO        "DINO RUN"
+#define STR_GAME_RACE        "BRICK RACE"
+#define STR_GAME_TETRIS      "TETRIS"
+#define STR_GAME_TANK        "TANK WAR"
+#define STR_GAME_GAP         "GAP FILL"
+#define STR_GAME_FROGGER     "FROGGER"
 
 // Shows submenu
 #define STR_SHOW_RAIN        "RAIN"
@@ -98,6 +104,11 @@
 #define STR_SHOW_POND        "POND RIPPLE"
 #define STR_SHOW_FOUNTAIN    "FOUNTAIN"
 #define STR_SHOW_HIGHWAY     "HIGHWAY"
+#define STR_SHOW_AI_RACE     "AI RACE"
+#define STR_SHOW_AI_TETRIS   "AI TETRIS"
+#define STR_SHOW_AI_TANK     "AI TANK"
+#define STR_SHOW_AI_GAP      "AI GAP"
+#define STR_SHOW_AI_FROGGER  "AI FROGGER"
 #define STR_SHOW_RANDOM      "RANDOM"
 
 // Settings submenu
@@ -191,6 +202,8 @@
 #define STR_SOUND_OFF        "SOUND OFF"
 #define STR_FMT_12H          "12 HOUR"
 #define STR_FMT_24H          "24 HOUR"
+#define STR_AP_TEXT          "AP: A/P"
+#define STR_AP_ICON          "AP: SUN/MN"
 #define STR_AUTO_BRIGHT      "AUTO BRIGHT"
 #define STR_USB_POWER        "USB IN"
 #define STR_BATTERY          "ON BATTERY"

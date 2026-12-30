@@ -364,6 +364,21 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
     case SHOW_AI_DINO: {
         mini_games_start(GAME_DINO, seed);
     } break;
+    case SHOW_AI_RACE: {
+        mini_games_start(GAME_CAR_RACE, seed);
+    } break;
+    case SHOW_AI_TETRIS: {
+        mini_games_start(GAME_TETRIS, seed);
+    } break;
+    case SHOW_AI_TANK: {
+        mini_games_start(GAME_TANK, seed);
+    } break;
+    case SHOW_AI_GAP: {
+        mini_games_start(GAME_GAP_FILL, seed);
+    } break;
+    case SHOW_AI_FROGGER: {
+        mini_games_start(GAME_FROGGER, seed);
+    } break;
     case SHOW_BOUNCE: {
         bnc_x = 0; bnc_y = 0; bnc_dx = 1; bnc_dy = 1; bnc_shade_idx = 0; bnc_corner_until_ms = 0;
         max7219_set_intensity(BNC_SHADES[0]);
@@ -588,7 +603,8 @@ static void fb_set_cb(int x, int y, void *ctx) {
 
 // Advance and render one frame of ambient show id at timestamp now_ms.
 void ambient_shows_step(show_id_t id, uint32_t now_ms) {
-    if (id >= SHOW_AI_SNAKE && id <= SHOW_AI_DINO) {
+    if ((id >= SHOW_AI_SNAKE && id <= SHOW_AI_DINO) ||
+        (id >= SHOW_AI_RACE && id <= SHOW_AI_FROGGER)) {
         mini_games_ai_step(now_ms);
         return;
     }

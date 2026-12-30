@@ -33,6 +33,7 @@ add_executable(tank_clock
     src/font_bold7x8.c
     src/ds3231.c
     src/keypad_adc.c
+    src/pet_engine.c
     src/power_mgr.c
     src/settings_store.c
     src/ui_engine.c

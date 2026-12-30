@@ -188,7 +188,7 @@ static void clamp_ext(ext_settings_t *e) {
     if (e->desk_lock > 1)   e->desk_lock = 0;
     // All 8 watch faces (0..7) and extended FX (0..17) are valid
     if (((e->clock_face >> 3) & 0x1Fu) > 17u) e->clock_face &= 0x07u;
-    e->smart_mode &= 0x0Fu;
+    e->smart_mode &= 0x1Fu;
     if (EXT_GET_SCROLL_SPEED(*e) > 2u) EXT_SET_SCROLL_SPEED(*e, 0u);
     if (EXT_GET_DIGIT_FX(*e) > 4u) EXT_SET_DIGIT_FX(*e, 4u);
 }
@@ -595,5 +595,122 @@ bool settings_save_scores(const game_scores_t *in) {
     s_sc_active_slot = target_slot;
     s_sc_last_seq    = rec.seq;
     s_sc_last_saved  = *in;
+    return true;
+}
+
+// --- Tamagotchi Pet State (TKP1, 0x0200 / 0x0220) ---
+#define PET_SLOT_A_ADDR 0x0200u
+#define PET_SLOT_B_ADDR 0x0220u
+#define PET_MAGIC       0x544B5031u // "TKP1"
+
+typedef struct {
+    uint32_t    magic;
+    uint32_t    seq;
+    pet_state_t pet;
+    uint16_t    crc;
+} pet_record_t;
+
+_Static_assert(sizeof(pet_record_t) <= 32, "AT24C32 pet page overflow");
+
+static uint8_t     s_pet_active_slot = 0;
+static uint32_t    s_pet_last_seq    = 0;
+static pet_state_t s_pet_last_saved  = {0};
+
+static void clamp_pet(pet_state_t *p) {
+    if (p->stage > 3u) p->stage = 0;
+    if (p->species > 2u) p->species = 0;
+    if (p->hunger > 100u) p->hunger = 100u;
+    if (p->happiness > 100u) p->happiness = 100u;
+    if (p->poop_count > 3u) p->poop_count = 3u;
+    p->flags &= (PET_FLAG_SICK | PET_FLAG_SLEEP | PET_FLAG_LIGHTS_OFF);
+    p->reserved = 0;
+}
+
+void settings_load_pet_defaults(pet_state_t *out, uint32_t now_epoch_s) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->stage         = 0;
+    out->species       = 0;
+    out->hunger        = 80;
+    out->happiness     = 80;
+    out->poop_count    = 0;
+    out->flags         = 0;
+    out->birth_epoch_s = now_epoch_s;
+    out->last_update_s = now_epoch_s;
+}
+
+static bool read_pet_slot(uint16_t mem_addr, pet_record_t *rec) {
+    uint8_t addr[2] = {(uint8_t)(mem_addr >> 8), (uint8_t)(mem_addr & 0xFFu)};
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, addr, 2, true,
+                             RTC_I2C_TIMEOUT_US) != 2 ||
+        i2c_read_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, (uint8_t *)rec,
+                            sizeof(*rec), false, RTC_I2C_TIMEOUT_US) != (int)sizeof(*rec)) {
+        return false;
+    }
+    uint16_t expected = calc_crc16((const uint8_t *)rec, offsetof(pet_record_t, crc));
+    return (rec->magic == PET_MAGIC && rec->crc == expected && rec->seq > 0);
+}
+
+bool settings_load_pet(pet_state_t *out, uint32_t now_epoch_s) {
+    if (!out) return false;
+    pet_record_t rec_a = {0};
+    pet_record_t rec_b = {0};
+    bool valid_a = read_pet_slot(PET_SLOT_A_ADDR, &rec_a);
+    bool valid_b = read_pet_slot(PET_SLOT_B_ADDR, &rec_b);
+
+    if (valid_a && (!valid_b || rec_a.seq >= rec_b.seq)) {
+        *out = rec_a.pet;
+        clamp_pet(out);
+        s_pet_active_slot = 0;
+        s_pet_last_seq    = rec_a.seq;
+        s_pet_last_saved  = *out;
+        return true;
+    }
+    if (valid_b) {
+        *out = rec_b.pet;
+        clamp_pet(out);
+        s_pet_active_slot = 1;
+        s_pet_last_seq    = rec_b.seq;
+        s_pet_last_saved  = *out;
+        return true;
+    }
+    settings_load_pet_defaults(out, now_epoch_s);
+    s_pet_active_slot = 0;
+    s_pet_last_seq    = 0;
+    s_pet_last_saved  = *out;
+    return false;
+}
+
+bool settings_save_pet(const pet_state_t *in) {
+    if (!in) return false;
+    pet_state_t clean = *in;
+    clamp_pet(&clean);
+    if (s_pet_last_seq > 0 && memcmp(&clean, &s_pet_last_saved, sizeof(clean)) == 0) {
+        return true;
+    }
+    uint8_t target_slot = (s_pet_last_seq == 0) ? 0u : (uint8_t)(s_pet_active_slot ^ 1u);
+    uint16_t target_addr = target_slot ? PET_SLOT_B_ADDR : PET_SLOT_A_ADDR;
+
+    pet_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = PET_MAGIC;
+    rec.seq   = s_pet_last_seq + 1u;
+    rec.pet   = clean;
+    rec.crc   = calc_crc16((const uint8_t *)&rec, offsetof(pet_record_t, crc));
+
+    uint8_t pkt[2 + sizeof(pet_record_t)];
+    pkt[0] = (uint8_t)(target_addr >> 8);
+    pkt[1] = (uint8_t)(target_addr & 0xFFu);
+    memcpy(&pkt[2], &rec, sizeof(rec));
+
+    if (i2c_write_timeout_us(RTC_I2C_PORT, AT24C32_I2C_ADDR, pkt, sizeof(pkt),
+                             false, RTC_I2C_TIMEOUT_US) != (int)sizeof(pkt)) {
+        return false;
+    }
+    sleep_ms(10);
+
+    s_pet_active_slot = target_slot;
+    s_pet_last_seq    = rec.seq;
+    s_pet_last_saved  = clean;
     return true;
 }

@@ -85,6 +85,140 @@ static uint8_t brk_charge_cnt;
 static bool    brk_blaster_armed;
 static int8_t  brk_bolt_x, brk_bolt_y;
 
+// ES-132T Brick Game Classics shared union (only 1 game active at a time)
+typedef union {
+    struct {
+        uint8_t lane;       // 0 = top (rows 1..3), 1 = bot (rows 4..6)
+        uint8_t road_ph;
+        int8_t  obs_x[3];
+        uint8_t obs_lane[3];
+        uint8_t obs_on[3];
+    } race;
+    struct {
+        uint8_t col[40];    // bit y = row 0..7
+        uint8_t type, rot, tgt_rot;
+        int8_t  px, py, tgt_y;
+        uint8_t clear_cnt;
+        uint8_t clear_cols[4];
+        uint32_t clear_until_ms;
+        bool    ai_planned;
+    } tet;
+    struct {
+        int8_t  px, py, pdir;
+        int8_t  ex[3], ey[3], edir[3];
+        uint8_t eon[3];
+        int8_t  bx[4], by[4], bdx[4], bdy[4];
+        uint8_t bon[4];     // 1 = player, 2 = enemy
+        uint8_t bnk_x[4], bnk_y[4], bnk_hp[4]; // 4x 2x2 destructible bunkers
+    } tank;
+    struct {
+        uint8_t wall[40];
+        int8_t  ty;         // turret top y (0..5)
+        int8_t  shot_x, shot_y;
+        bool    shot_on;
+        uint8_t adv_cnt;
+        uint8_t clear_col;
+        uint32_t clear_until_ms;
+    } gap;
+    struct {
+        int8_t  fx, fy;
+        uint8_t lane_pos[6];
+        int8_t  lane_dir[6];
+        uint8_t lane_len[6];
+        uint8_t tick_cnt;
+    } frog;
+} bg_u_t;
+
+static bg_u_t bg;
+
+static void draw_brick_car(uint8_t fb[MAX7219_NUM_MODULES][8], int x, int y0, bool face_right) {
+    int w0 = face_right ? 0 : 1;
+    int w1 = face_right ? 2 : 3;
+    fb_set(fb, x + w0, y0);     fb_set(fb, x + w1, y0);
+    for (int c = 0; c < 4; c++) fb_set(fb, x + c, y0 + 1);
+    fb_set(fb, x + w0, y0 + 2); fb_set(fb, x + w1, y0 + 2);
+}
+
+// 7 standard tetrominoes x 4 rotations (4x4 row-major, bit 15 = (0,0))
+static uint16_t tet_mask(uint8_t t, uint8_t r) {
+    static const uint16_t T[7][4] = {
+        {0x0F00, 0x2222, 0x00F0, 0x4444}, // I
+        {0x6600, 0x6600, 0x6600, 0x6600}, // O
+        {0x4E00, 0x4640, 0x0E40, 0x4C40}, // T
+        {0x2E00, 0x4460, 0x0E80, 0xC440}, // L
+        {0x8E00, 0x6440, 0x0E20, 0x44C0}, // J
+        {0x6C00, 0x4620, 0x06C0, 0x8C40}, // S
+        {0xC600, 0x2640, 0x0C60, 0x4C80}  // Z
+    };
+    return T[t % 7u][r & 3u];
+}
+
+static bool tet_fits(const uint8_t col[40], uint8_t t, uint8_t r, int x, int y) {
+    uint16_t m = tet_mask(t, r);
+    for (int dy = 0; dy < 4; dy++) {
+        for (int dx = 0; dx < 4; dx++) {
+            if (!(m & (0x8000u >> (dy * 4 + dx)))) continue;
+            int gx = x + dx, gy = y + dy;
+            if (gx < 0 || gy < 0 || gy >= 8) return false;
+            if (gx < 40 && (col[gx] & (1u << gy))) return false;
+        }
+    }
+    return true;
+}
+
+static void tet_ai_plan(void) {
+    int32_t best_sc = -999999;
+    uint8_t best_r = 0;
+    int8_t best_y = 2;
+    for (uint8_t r = 0; r < 4; r++) {
+        for (int8_t y = -2; y < 8; y++) {
+            if (!tet_fits(bg.tet.col, bg.tet.type, r, bg.tet.px, y)) continue;
+            int x = bg.tet.px;
+            while (tet_fits(bg.tet.col, bg.tet.type, r, x - 1, y)) x--;
+            uint8_t sim[40];
+            memcpy(sim, bg.tet.col, 40);
+            uint16_t m = tet_mask(bg.tet.type, r);
+            int max_x = 0;
+            for (int dy = 0; dy < 4; dy++) {
+                for (int dx = 0; dx < 4; dx++) {
+                    if (m & (0x8000u >> (dy * 4 + dx))) {
+                        int gx = x + dx, gy = y + dy;
+                        if (gx >= 0 && gx < 40 && gy >= 0 && gy < 8) {
+                            sim[gx] |= (uint8_t)(1u << gy);
+                            if (gx > max_x) max_x = gx;
+                        }
+                    }
+                }
+            }
+            int clears = 0, holes = 0;
+            for (int cx = 0; cx < 40; cx++) {
+                if (sim[cx] == 0xFFu) clears++;
+            }
+            for (int row = 0; row < 8; row++) {
+                bool seen = false;
+                for (int cx = 39; cx >= 0; cx--) {
+                    if (sim[cx] & (1u << row)) seen = true;
+                    else if (seen) holes++;
+                }
+            }
+            int32_t sc = clears * 200 - max_x * 12 - holes * 35;
+            if (sc > best_sc) { best_sc = sc; best_r = r; best_y = y; }
+        }
+    }
+    bg.tet.tgt_rot = best_r;
+    bg.tet.tgt_y = best_y;
+    bg.tet.ai_planned = true;
+}
+
+static void draw_brick_tank(uint8_t fb[MAX7219_NUM_MODULES][8], int cx, int cy, int dir) {
+    // 3x3 '+' minus rear pixel (dir: 0=R, 1=L, 2=U, 3=D)
+    fb_set(fb, cx, cy);
+    if (dir != 1) fb_set(fb, cx + 1, cy);
+    if (dir != 0) fb_set(fb, cx - 1, cy);
+    if (dir != 3) fb_set(fb, cx, cy - 1);
+    if (dir != 2) fb_set(fb, cx, cy + 1);
+}
+
 static void brk_load_stage(uint8_t stg) {
     memset(brk_bricks, 0, sizeof(brk_bricks));
     uint8_t s = stg & 3u;
@@ -163,6 +297,44 @@ void mini_games_start(game_id_t id, uint32_t seed) {
         for (int i = 0; i < 3; i++) dino_otype[i] = 0;
         dino_spawn_ms = 0; dino_last_100 = 0;
         memset(g_mod_flash, 5, sizeof(g_mod_flash));
+    } else if (id == GAME_CAR_RACE) {
+        memset(&bg, 0, sizeof(bg));
+        bg.race.obs_x[0] = 39; bg.race.obs_lane[0] = 1; bg.race.obs_on[0] = 1;
+        bg.race.obs_x[1] = 24; bg.race.obs_lane[1] = 0; bg.race.obs_on[1] = 1;
+    } else if (id == GAME_TETRIS) {
+        memset(&bg, 0, sizeof(bg));
+        bg.tet.type = (uint8_t)(rng_next() % 7u);
+        bg.tet.px = 36; bg.tet.py = 2;
+    } else if (id == GAME_TANK) {
+        memset(&bg, 0, sizeof(bg));
+        bg.tank.px = 3; bg.tank.py = 4; bg.tank.pdir = 0;
+        for (int i = 0; i < 4; i++) {
+            bg.tank.bnk_x[i] = (uint8_t)(10 + i * 7);
+            bg.tank.bnk_y[i] = (uint8_t)((i & 1) ? 5 : 1);
+            bg.tank.bnk_hp[i] = 0x0Fu;
+        }
+        for (int i = 0; i < 3; i++) {
+            bg.tank.ex[i] = (int8_t)(22 + i * 7);
+            bg.tank.ey[i] = (int8_t)(1 + (i * 2) % 6);
+            bg.tank.edir[i] = 1;
+            bg.tank.eon[i] = 1;
+        }
+    } else if (id == GAME_GAP_FILL) {
+        memset(&bg, 0, sizeof(bg));
+        bg.gap.ty = 2;
+        for (int x = 32; x < 40; x++) {
+            uint8_t m = (uint8_t)(rng_next() & 0xFFu);
+            if (m == 0xFFu) m = 0xFEu;
+            bg.gap.wall[x] = m;
+        }
+    } else if (id == GAME_FROGGER) {
+        memset(&bg, 0, sizeof(bg));
+        bg.frog.fx = 20; bg.frog.fy = 7;
+        for (int l = 0; l < 6; l++) {
+            bg.frog.lane_pos[l] = (uint8_t)(rng_next() % 40u);
+            bg.frog.lane_dir[l] = (l & 1) ? -1 : 1;
+            bg.frog.lane_len[l] = (uint8_t)(2u + (l % 3u));
+        }
     } else {
         p1_y = 3; p2_y = 3;
         ball_x = 20; ball_y = 4;
@@ -463,7 +635,7 @@ bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
             int leg = ((now_ms / 90u) & 1u);
             fb_set(fb, 4 + leg, dy);
         }
-    } else {
+    } else if (g_game == GAME_PONG) {
         g_next_tick_ms = now_ms + 70u;
 
         ball_x += ball_dx;
@@ -500,6 +672,250 @@ bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
             fb_set(fb, 38, p2_y + i);
         }
         fb_set(fb, ball_x, ball_y);
+    } else if (g_game == GAME_CAR_RACE) {
+        if (btn == GB_UP) bg.race.lane = 0;
+        else if (btn == GB_DOWN) bg.race.lane = 1;
+        uint32_t step_ms = (btn == GB_OK || btn == GB_RIGHT) ? 45u :
+                           (g_score >= 30u ? 65u : (uint32_t)(105u - g_score));
+        if (!g_tick_init) { g_next_tick_ms = now_ms + step_ms; g_tick_init = true; }
+        if ((int32_t)(now_ms - g_next_tick_ms) >= 0) {
+            g_next_tick_ms = now_ms + step_ms;
+            bg.race.road_ph = (uint8_t)((bg.race.road_ph + 1u) % 3u);
+            for (int i = 0; i < 3; i++) {
+                if (!bg.race.obs_on[i]) continue;
+                bg.race.obs_x[i]--;
+                if (bg.race.obs_x[i] < -4) {
+                    bg.race.obs_on[i] = 0;
+                    g_score++; *eat_chirp = true;
+                } else if (bg.race.obs_lane[i] == bg.race.lane &&
+                           bg.race.obs_x[i] <= 5 && bg.race.obs_x[i] + 3 >= 2) {
+                    g_game_over = true;
+                }
+            }
+            int max_x = -10, free_slot = -1;
+            for (int i = 0; i < 3; i++) {
+                if (!bg.race.obs_on[i]) free_slot = i;
+                else if (bg.race.obs_x[i] > max_x) max_x = bg.race.obs_x[i];
+            }
+            if (free_slot >= 0 && max_x <= 25) {
+                bg.race.obs_on[free_slot] = 1;
+                bg.race.obs_x[free_slot] = 39;
+                bg.race.obs_lane[free_slot] = (uint8_t)(rng_next() & 1u);
+            }
+        }
+        for (int x = 0; x < ARENA_W; x++) {
+            if (((x + bg.race.road_ph) % 3) != 0) { fb_set(fb, x, 0); fb_set(fb, x, 7); }
+        }
+        draw_brick_car(fb, 2, bg.race.lane ? 4 : 1, true);
+        for (int i = 0; i < 3; i++) {
+            if (bg.race.obs_on[i]) draw_brick_car(fb, bg.race.obs_x[i], bg.race.obs_lane[i] ? 4 : 1, false);
+        }
+    } else if (g_game == GAME_TETRIS) {
+        if (bg.tet.clear_cnt > 0) {
+            if ((int32_t)(now_ms - bg.tet.clear_until_ms) >= 0) {
+                for (int c = bg.tet.clear_cnt - 1; c >= 0; c--) {
+                    int cx = bg.tet.clear_cols[c];
+                    for (int x = cx; x < 39; x++) bg.tet.col[x] = bg.tet.col[x + 1];
+                    bg.tet.col[39] = 0;
+                }
+                g_score += (uint16_t)(bg.tet.clear_cnt * 5u);
+                bg.tet.clear_cnt = 0;
+                *eat_chirp = true;
+            }
+        } else {
+            if (btn == GB_UP && tet_fits(bg.tet.col, bg.tet.type, bg.tet.rot, bg.tet.px, bg.tet.py - 1)) bg.tet.py--;
+            else if (btn == GB_DOWN && tet_fits(bg.tet.col, bg.tet.type, bg.tet.rot, bg.tet.px, bg.tet.py + 1)) bg.tet.py++;
+            else if (btn == GB_OK) {
+                uint8_t nr = (uint8_t)((bg.tet.rot + 1u) & 3u);
+                if (tet_fits(bg.tet.col, bg.tet.type, nr, bg.tet.px, bg.tet.py)) bg.tet.rot = nr;
+            } else if (btn == GB_LEFT) {
+                while (tet_fits(bg.tet.col, bg.tet.type, bg.tet.rot, bg.tet.px - 1, bg.tet.py)) bg.tet.px--;
+            }
+            uint32_t step_ms = down_held ? 45u : (g_score >= 60u ? 80u : 130u);
+            if (!g_tick_init) { g_next_tick_ms = now_ms + step_ms; g_tick_init = true; }
+            if ((int32_t)(now_ms - g_next_tick_ms) >= 0) {
+                g_next_tick_ms = now_ms + step_ms;
+                if (tet_fits(bg.tet.col, bg.tet.type, bg.tet.rot, bg.tet.px - 1, bg.tet.py)) {
+                    bg.tet.px--;
+                } else {
+                    uint16_t m = tet_mask(bg.tet.type, bg.tet.rot);
+                    for (int dy = 0; dy < 4; dy++) {
+                        for (int dx = 0; dx < 4; dx++) {
+                            if (m & (0x8000u >> (dy * 4 + dx))) {
+                                int gx = bg.tet.px + dx, gy = bg.tet.py + dy;
+                                if (gx >= 0 && gx < 40 && gy >= 0 && gy < 8) bg.tet.col[gx] |= (uint8_t)(1u << gy);
+                            }
+                        }
+                    }
+                    for (int x = 0; x < 40 && bg.tet.clear_cnt < 4; x++) {
+                        if (bg.tet.col[x] == 0xFFu) bg.tet.clear_cols[bg.tet.clear_cnt++] = (uint8_t)x;
+                    }
+                    if (bg.tet.clear_cnt > 0) bg.tet.clear_until_ms = now_ms + 300u;
+                    bg.tet.type = (uint8_t)(rng_next() % 7u);
+                    bg.tet.rot = 0; bg.tet.px = 36; bg.tet.py = 2; bg.tet.ai_planned = false;
+                    if (!tet_fits(bg.tet.col, bg.tet.type, bg.tet.rot, bg.tet.px, bg.tet.py)) {
+                        g_game_over = true;
+                    }
+                }
+            }
+        }
+        bool blink7 = ((now_ms / 75u) & 1u) == 0;
+        for (int x = 0; x < 40; x++) {
+            bool is_clr = false;
+            for (int c = 0; c < bg.tet.clear_cnt; c++) if (bg.tet.clear_cols[c] == x) is_clr = true;
+            if (is_clr && !blink7) continue;
+            for (int y = 0; y < 8; y++) if (bg.tet.col[x] & (1u << y)) fb_set(fb, x, y);
+        }
+        if (bg.tet.clear_cnt == 0) {
+            uint16_t m = tet_mask(bg.tet.type, bg.tet.rot);
+            for (int dy = 0; dy < 4; dy++) for (int dx = 0; dx < 4; dx++)
+                if (m & (0x8000u >> (dy * 4 + dx))) fb_set(fb, bg.tet.px + dx, bg.tet.py + dy);
+        }
+    } else if (g_game == GAME_TANK) {
+        if (btn == GB_UP && bg.tank.py > 1)         { bg.tank.py--; bg.tank.pdir = 2; }
+        else if (btn == GB_DOWN && bg.tank.py < 6)   { bg.tank.py++; bg.tank.pdir = 3; }
+        else if (btn == GB_LEFT && bg.tank.px > 1)   { bg.tank.px--; bg.tank.pdir = 1; }
+        else if (btn == GB_RIGHT && bg.tank.px < 38) { bg.tank.px++; bg.tank.pdir = 0; }
+        else if (btn == GB_OK && !bg.tank.bon[0]) {
+            bg.tank.bon[0] = 1; bg.tank.bx[0] = bg.tank.px; bg.tank.by[0] = bg.tank.py;
+            bg.tank.bdx[0] = (bg.tank.pdir == 0) ? 1 : (bg.tank.pdir == 1 ? -1 : 0);
+            bg.tank.bdy[0] = (bg.tank.pdir == 3) ? 1 : (bg.tank.pdir == 2 ? -1 : 0);
+        }
+        if (!g_tick_init) { g_next_tick_ms = now_ms + 90u; g_tick_init = true; }
+        if ((int32_t)(now_ms - g_next_tick_ms) >= 0) {
+            g_next_tick_ms = now_ms + 90u;
+            for (int b = 0; b < 4; b++) {
+                if (!bg.tank.bon[b]) continue;
+                bg.tank.bx[b] += bg.tank.bdx[b]; bg.tank.by[b] += bg.tank.bdy[b];
+                if (bg.tank.bx[b] < 0 || bg.tank.bx[b] >= 40 || bg.tank.by[b] < 0 || bg.tank.by[b] >= 8) {
+                    bg.tank.bon[b] = 0; continue;
+                }
+                for (int k = 0; k < 4 && bg.tank.bon[b]; k++) {
+                    int rx = bg.tank.bx[b] - bg.tank.bnk_x[k], ry = bg.tank.by[b] - bg.tank.bnk_y[k];
+                    if (rx >= 0 && rx < 2 && ry >= 0 && ry < 2) {
+                        uint8_t bit = (uint8_t)(1u << (ry * 2 + rx));
+                        if (bg.tank.bnk_hp[k] & bit) { bg.tank.bnk_hp[k] &= (uint8_t)~bit; bg.tank.bon[b] = 0; }
+                    }
+                }
+                if (bg.tank.bon[b] == 1) {
+                    for (int e = 0; e < 3; e++) {
+                        if (bg.tank.eon[e] && bg.tank.bx[b] >= bg.tank.ex[e] - 1 && bg.tank.bx[b] <= bg.tank.ex[e] + 1 &&
+                            bg.tank.by[b] >= bg.tank.ey[e] - 1 && bg.tank.by[b] <= bg.tank.ey[e] + 1) {
+                            bg.tank.bon[b] = 0; g_score++; *eat_chirp = true;
+                            bg.tank.ex[e] = (int8_t)(28 + (rng_next() % 10u));
+                            bg.tank.ey[e] = (int8_t)(1 + (rng_next() % 6u));
+                            break;
+                        }
+                    }
+                } else if (bg.tank.bon[b] == 2) {
+                    if (bg.tank.bx[b] >= bg.tank.px - 1 && bg.tank.bx[b] <= bg.tank.px + 1 &&
+                        bg.tank.by[b] >= bg.tank.py - 1 && bg.tank.by[b] <= bg.tank.py + 1) {
+                        g_game_over = true;
+                    }
+                }
+            }
+            for (int e = 0; e < 3; e++) {
+                if (!bg.tank.eon[e]) continue;
+                if ((rng_next() & 3u) == 0) bg.tank.edir[e] = (int8_t)(rng_next() & 3u);
+                int nx = bg.tank.ex[e] + ((bg.tank.edir[e] == 0) ? 1 : (bg.tank.edir[e] == 1 ? -1 : 0));
+                int ny = bg.tank.ey[e] + ((bg.tank.edir[e] == 3) ? 1 : (bg.tank.edir[e] == 2 ? -1 : 0));
+                if (nx >= 1 && nx <= 38) bg.tank.ex[e] = (int8_t)nx;
+                if (ny >= 1 && ny <= 6)  bg.tank.ey[e] = (int8_t)ny;
+                if (!bg.tank.bon[e + 1] && (rng_next() % 10u) == 0) {
+                    bg.tank.bon[e + 1] = 2; bg.tank.bx[e + 1] = bg.tank.ex[e]; bg.tank.by[e + 1] = bg.tank.ey[e];
+                    bg.tank.bdx[e + 1] = (bg.tank.edir[e] == 0) ? 1 : (bg.tank.edir[e] == 1 ? -1 : 0);
+                    bg.tank.bdy[e + 1] = (bg.tank.edir[e] == 3) ? 1 : (bg.tank.edir[e] == 2 ? -1 : 0);
+                }
+            }
+        }
+        bool blink7 = ((now_ms / 75u) & 1u) == 0;
+        for (int k = 0; k < 4; k++) {
+            for (int i = 0; i < 4; i++) if (bg.tank.bnk_hp[k] & (1u << i))
+                fb_set(fb, bg.tank.bnk_x[k] + (i & 1), bg.tank.bnk_y[k] + (i >> 1));
+        }
+        draw_brick_tank(fb, bg.tank.px, bg.tank.py, bg.tank.pdir);
+        for (int e = 0; e < 3; e++) if (bg.tank.eon[e]) draw_brick_tank(fb, bg.tank.ex[e], bg.tank.ey[e], bg.tank.edir[e]);
+        if (blink7) for (int b = 0; b < 4; b++) if (bg.tank.bon[b]) fb_set(fb, bg.tank.bx[b], bg.tank.by[b]);
+    } else if (g_game == GAME_GAP_FILL) {
+        if (bg.gap.clear_col) {
+            if ((int32_t)(now_ms - bg.gap.clear_until_ms) >= 0) {
+                for (int x = bg.gap.clear_col; x < 39; x++) bg.gap.wall[x] = bg.gap.wall[x + 1];
+                bg.gap.wall[39] = 0; bg.gap.clear_col = 0;
+                g_score += 5; *eat_chirp = true;
+            }
+        } else {
+            if (btn == GB_UP && bg.gap.ty > 0) bg.gap.ty--;
+            else if (btn == GB_DOWN && bg.gap.ty < 5) bg.gap.ty++;
+            else if (btn == GB_OK && !bg.gap.shot_on) {
+                bg.gap.shot_on = true; bg.gap.shot_x = 2; bg.gap.shot_y = (int8_t)(bg.gap.ty + 1);
+            }
+            if (!g_tick_init) { g_next_tick_ms = now_ms + 45u; g_tick_init = true; }
+            if ((int32_t)(now_ms - g_next_tick_ms) >= 0) {
+                g_next_tick_ms = now_ms + 45u;
+                if (bg.gap.shot_on) {
+                    int nx = bg.gap.shot_x + 1;
+                    if (nx >= 40 || (bg.gap.wall[nx] & (1u << bg.gap.shot_y))) {
+                        bg.gap.wall[bg.gap.shot_x] |= (uint8_t)(1u << bg.gap.shot_y);
+                        bg.gap.shot_on = false;
+                        if (bg.gap.wall[bg.gap.shot_x] == 0xFFu) {
+                            bg.gap.clear_col = (uint8_t)bg.gap.shot_x;
+                            bg.gap.clear_until_ms = now_ms + 260u;
+                        }
+                    } else {
+                        bg.gap.shot_x = (int8_t)nx;
+                    }
+                }
+                if (++bg.gap.adv_cnt >= 32u) {
+                    bg.gap.adv_cnt = 0;
+                    for (int x = 1; x < 39; x++) bg.gap.wall[x] = bg.gap.wall[x + 1];
+                    uint8_t m = (uint8_t)(rng_next() & 0xFFu);
+                    bg.gap.wall[39] = (m == 0xFFu) ? 0xFEu : m;
+                    if (bg.gap.wall[2] != 0) g_game_over = true;
+                }
+            }
+        }
+        bool blink7 = ((now_ms / 75u) & 1u) == 0;
+        fb_set(fb, 0, bg.gap.ty); fb_set(fb, 0, bg.gap.ty + 1); fb_set(fb, 1, bg.gap.ty + 1); fb_set(fb, 0, bg.gap.ty + 2);
+        if (bg.gap.shot_on) fb_set(fb, bg.gap.shot_x, bg.gap.shot_y);
+        for (int x = 0; x < 40; x++) {
+            if (bg.gap.clear_col == x && !blink7) continue;
+            for (int y = 0; y < 8; y++) if (bg.gap.wall[x] & (1u << y)) fb_set(fb, x, y);
+        }
+    } else if (g_game == GAME_FROGGER) {
+        if (btn == GB_UP && bg.frog.fy > 0)         bg.frog.fy--;
+        else if (btn == GB_DOWN && bg.frog.fy < 7)  bg.frog.fy++;
+        else if (btn == GB_LEFT && bg.frog.fx > 0)  bg.frog.fx--;
+        else if (btn == GB_RIGHT && bg.frog.fx < 39)bg.frog.fx++;
+        if (bg.frog.fy == 0) {
+            g_score += 5; *eat_chirp = true;
+            bg.frog.fy = 7; bg.frog.fx = 20;
+        }
+        if (!g_tick_init) { g_next_tick_ms = now_ms + 110u; g_tick_init = true; }
+        if ((int32_t)(now_ms - g_next_tick_ms) >= 0) {
+            g_next_tick_ms = now_ms + 110u;
+            bg.frog.tick_cnt++;
+            for (int l = 0; l < 6; l++) {
+                if ((l % 2 == 0) || (bg.frog.tick_cnt & 1u)) {
+                    bg.frog.lane_pos[l] = (uint8_t)((bg.frog.lane_pos[l] + bg.frog.lane_dir[l] + 40) % 40);
+                }
+            }
+            if (bg.frog.fy >= 1 && bg.frog.fy <= 6) {
+                int l = bg.frog.fy - 1;
+                for (int k = 0; k < 2; k++) {
+                    int sx = (bg.frog.lane_pos[l] + k * 20) % 40;
+                    for (int c = 0; c < bg.frog.lane_len[l]; c++) {
+                        if (((sx + c) % 40) == bg.frog.fx) g_game_over = true;
+                    }
+                }
+            }
+        }
+        for (int l = 0; l < 6; l++) {
+            for (int k = 0; k < 2; k++) {
+                int sx = (bg.frog.lane_pos[l] + k * 20) % 40;
+                for (int c = 0; c < bg.frog.lane_len[l]; c++) fb_set(fb, (sx + c) % 40, l + 1);
+            }
+        }
+        if (((now_ms / 75u) & 1u) == 0) fb_set(fb, bg.frog.fx, bg.frog.fy);
     }
 
     max7219_flush(fb);
@@ -523,9 +939,20 @@ static bool snake_ai_safe(int8_t dx, int8_t dy) {
 // Drive one frame of the active game with an autonomous AI player (ambient shows).
 void mini_games_ai_step(uint32_t now_ms) {
     if (g_game_over) {
-        if (g_ai_restart_ms == 0) {
-            g_ai_restart_ms = now_ms + 800u;
-        } else if ((int32_t)(now_ms - g_ai_restart_ms) >= 0) {
+        if (g_ai_restart_ms == 0) g_ai_restart_ms = now_ms;
+        uint32_t el = now_ms - g_ai_restart_ms;
+        if (el < 720u) {
+            // Signature 90s Brick Game curtain wipe: sweep ON then sweep OFF
+            uint8_t cfb[MAX7219_NUM_MODULES][8] = {0};
+            if (el < 360u) {
+                int lim = (int)((el * 40u) / 360u);
+                for (int x = 0; x <= lim && x < 40; x++) for (int y = 0; y < 8; y++) fb_set(cfb, x, y);
+            } else {
+                int start = (int)(((el - 360u) * 40u) / 360u);
+                for (int x = start; x < 40; x++) for (int y = 0; y < 8; y++) fb_set(cfb, x, y);
+            }
+            max7219_flush(cfb);
+        } else {
             g_ai_restart_ms = 0;
             mini_games_start(g_game, now_ms ^ 0xA53Cu);
         }
@@ -596,6 +1023,84 @@ void mini_games_ai_step(uint32_t now_ms) {
                 }
                 break;
             }
+        }
+    } else if (g_game == GAME_CAR_RACE) {
+        for (int i = 0; i < 3; i++) {
+            if (bg.race.obs_on[i] && bg.race.obs_lane[i] == bg.race.lane &&
+                bg.race.obs_x[i] >= 2 && bg.race.obs_x[i] <= 12) {
+                btn = bg.race.lane ? GB_UP : GB_DOWN;
+                break;
+            }
+        }
+    } else if (g_game == GAME_TETRIS && bg.tet.clear_cnt == 0) {
+        if (!bg.tet.ai_planned) tet_ai_plan();
+        if (!g_tick_init) g_ai_p_ms = now_ms;
+        if ((int32_t)(now_ms - g_ai_p_ms) >= 0) {
+            g_ai_p_ms = now_ms + 70u;
+            if (bg.tet.rot != bg.tet.tgt_rot) btn = GB_OK;
+            else if (bg.tet.py < bg.tet.tgt_y) btn = GB_DOWN;
+            else if (bg.tet.py > bg.tet.tgt_y) btn = GB_UP;
+            else down_held = true;
+        }
+    } else if (g_game == GAME_TANK) {
+        if (!g_tick_init) g_ai_p_ms = now_ms;
+        if ((int32_t)(now_ms - g_ai_p_ms) >= 0) {
+            g_ai_p_ms = now_ms + 110u;
+            bool dodged = false;
+            for (int b = 1; b < 4; b++) {
+                if (!bg.tank.bon[b]) continue;
+                if (bg.tank.by[b] == bg.tank.py && bg.tank.bdx[b] != 0) {
+                    btn = (bg.tank.py > 2) ? GB_UP : GB_DOWN; dodged = true; break;
+                }
+            }
+            if (!dodged) {
+                int best_e = 0, best_d = 999;
+                for (int e = 0; e < 3; e++) {
+                    if (!bg.tank.eon[e]) continue;
+                    int d = (bg.tank.ex[e] - bg.tank.px); if (d < 0) d = -d;
+                    if (d < best_d) { best_d = d; best_e = e; }
+                }
+                if (bg.tank.py < bg.tank.ey[best_e]) btn = GB_DOWN;
+                else if (bg.tank.py > bg.tank.ey[best_e]) btn = GB_UP;
+                else if (bg.tank.pdir != ((bg.tank.ex[best_e] >= bg.tank.px) ? 0 : 1))
+                    btn = (bg.tank.ex[best_e] >= bg.tank.px) ? GB_RIGHT : GB_LEFT;
+                else btn = GB_OK;
+            }
+        }
+    } else if (g_game == GAME_GAP_FILL && bg.gap.clear_col == 0) {
+        if (!g_tick_init) g_ai_p_ms = now_ms;
+        if ((int32_t)(now_ms - g_ai_p_ms) >= 0) {
+            g_ai_p_ms = now_ms + 65u;
+            int tgt_y = bg.gap.ty + 1;
+            for (int x = 3; x < 40; x++) {
+                if (bg.gap.wall[x] != 0) {
+                    for (int y = 0; y < 8; y++) {
+                        if (!(bg.gap.wall[x] & (1u << y))) { tgt_y = y; break; }
+                    }
+                    break;
+                }
+            }
+            int cy = bg.gap.ty + 1;
+            if (cy < tgt_y) btn = GB_DOWN;
+            else if (cy > tgt_y) btn = GB_UP;
+            else if (!bg.gap.shot_on) btn = GB_OK;
+        }
+    } else if (g_game == GAME_FROGGER) {
+        if (!g_tick_init) g_ai_p_ms = now_ms;
+        if ((int32_t)(now_ms - g_ai_p_ms) >= 0) {
+            g_ai_p_ms = now_ms + 130u;
+            int ny = bg.frog.fy - 1;
+            bool safe_up = true;
+            if (ny >= 1 && ny <= 6) {
+                int l = ny - 1;
+                for (int k = 0; k < 2; k++) {
+                    int sx = (bg.frog.lane_pos[l] + k * 20) % 40;
+                    for (int c = -1; c <= bg.frog.lane_len[l] + 1; c++) {
+                        if (((sx + c + 40) % 40) == bg.frog.fx) safe_up = false;
+                    }
+                }
+            }
+            btn = safe_up ? GB_UP : ((bg.frog.fx < 20) ? GB_RIGHT : GB_LEFT);
         }
     }
 

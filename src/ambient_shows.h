@@ -71,6 +71,11 @@ typedef enum {
     SHOW_POND,
     SHOW_FOUNTAIN,
     SHOW_HIGHWAY,
+    SHOW_AI_RACE,
+    SHOW_AI_TETRIS,
+    SHOW_AI_TANK,
+    SHOW_AI_GAP,
+    SHOW_AI_FROGGER,
     SHOW_COUNT
 } show_id_t;
 

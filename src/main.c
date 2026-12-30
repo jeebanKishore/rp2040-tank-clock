@@ -12,6 +12,7 @@
 #include "ambient_shows.h"
 #include "ds3231.h"
 #include "keypad_adc.h"
+#include "pet_engine.h"
 #include "power_mgr.h"
 #include "settings_store.h"
 #include "shared_state.h"
@@ -481,6 +482,11 @@ int main(void) {
     g_shared.snap.month     = rtc.month;
     g_shared.snap.year      = rtc.year;
     int16_t init_cal_q2 = (int16_t)(rtc.temp_c_q2 + (int16_t)g_shared.snap.ext.temp_offset_q2);
+    uint32_t boot_ep = epoch_from_ymdhms(rtc.year, rtc.month, rtc.date, rtc.hour, rtc.min, rtc.sec);
+    (void)settings_load_pet(&g_shared.snap.pet, boot_ep);
+    if (!rtc.osf && pet_apply_rtc_decay(&g_shared.snap.pet, boot_ep, rtc.hour)) {
+        (void)settings_save_pet(&g_shared.snap.pet);
+    }
     g_shared.snap.temp_c_q2   = init_cal_q2;
     g_shared.snap.temp_hi_q2  = init_cal_q2;
     g_shared.snap.temp_lo_q2  = init_cal_q2;
@@ -701,7 +707,9 @@ int main(void) {
                 int16_t mcu_q2 = keypad_adc_read_mcu_temp_q2();
                 i2c_err_cnt = 0;
                 bool save_once_disable = false;
+                bool save_pet_periodic = false;
                 clock_settings_t once_cfg;
+                pet_state_t pet_copy;
 
                 irq = spin_lock_blocking(g_lock);
                 bool rtc_recovered = !g_shared.snap.rtc_ok;
@@ -742,6 +750,16 @@ int main(void) {
                 // Check Alarms & Snooze on minute boundary
                 if (rtc.min != last_trig_min) {
                     last_trig_min = rtc.min;
+                    if (!rtc.osf) {
+                        uint32_t now_ep = epoch_from_ymdhms(rtc.year, rtc.month, rtc.date,
+                                                            rtc.hour, rtc.min, rtc.sec);
+                        uint8_t old_st = g_shared.snap.pet.stage;
+                        if (pet_apply_rtc_decay(&g_shared.snap.pet, now_ep, rtc.hour) &&
+                            (rtc.min == 0 || g_shared.snap.pet.stage != old_st)) {
+                            pet_copy = g_shared.snap.pet;
+                            save_pet_periodic = true;
+                        }
+                    }
                     bool al1_hit = g_shared.snap.settings.al1_en &&
                                    rtc.hour == g_shared.snap.settings.al1_hour &&
                                    rtc.min == g_shared.snap.settings.al1_min &&
@@ -806,6 +824,9 @@ int main(void) {
                 } else if (rtc_recovered) {
                     sync_ds3231_irq_mode(stable_usb, &reinit_cfg, snooze_active, snooze_h, snooze_m);
                 }
+                if (save_pet_periodic) {
+                    (void)settings_save_pet(&pet_copy);
+                }
             } else {
                 if (++i2c_err_cnt >= 3) {
                     irq = spin_lock_blocking(g_lock);
@@ -865,6 +886,12 @@ int main(void) {
                     g_shared.snap.scores = msg.scores;
                     spin_unlock(g_lock, irq);
                     (void)settings_save_scores(&msg.scores);
+                    break;
+                case CORE_CMD_SAVE_PET:
+                    irq = spin_lock_blocking(g_lock);
+                    g_shared.snap.pet = msg.pet;
+                    spin_unlock(g_lock, irq);
+                    (void)settings_save_pet(&msg.pet);
                     break;
                 case CORE_CMD_RESET: {
                     uint8_t mask = msg.p1;

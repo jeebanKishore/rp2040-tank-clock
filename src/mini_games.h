@@ -11,6 +11,11 @@ typedef enum {
     GAME_BREAKOUT,
     GAME_SPACE,
     GAME_DINO,
+    GAME_CAR_RACE,
+    GAME_TETRIS,
+    GAME_TANK,
+    GAME_GAP_FILL,
+    GAME_FROGGER,
     GAME_COUNT
 } game_id_t;
 
