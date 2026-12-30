@@ -1,0 +1,7 @@
+CompileFlags:
+  Add:
+    - -I../wasm/shim
+    - -I../include
+    - -I../src
+    - -IC:/emsdk/upstream/emscripten/cache/sysroot/include
+    - -D__EMSCRIPTEN__

@@ -1499,9 +1499,115 @@ static game_btn_t map_game_btn(ui_btn_t b) {
     }
 }
 
-// Core 1 main loop: 120 Hz active UI/rendering, 10 Hz when display is asleep.
-void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
-    ui_snapshot_t st = {0};
+// Core 1 UI state (split into init + single-frame step for both RP2040 & WASM 1:1 simulator)
+static ui_snapshot_t st;
+static ui_screen_t screen = VIEW_CLOCK;
+static uint8_t top_idx = 0, sub_idx = 0, edit_field = 0, rst_idx = 0;
+static uint32_t rst_hold_start_ms = 0;
+static bool     rst_holding = false;
+static uint32_t rst_done_until_ms = 0;
+static uint8_t ed_h = 12, ed_m = 0, ed_y = 26, ed_mo = 12, ed_d = 18;
+static clock_settings_t ed_cfg;
+static ext_settings_t ed_ext;
+static uint32_t input_hold_start_ms = 0;
+static bool input_hold_fired = false;
+static uint32_t lock_hud_until_ms = 0;
+static const char *lock_hud_str = STR_LOCKED;
+static uint32_t cancel_hud_until_ms = 0;
+static bool sunrise_active = false;
+static uint32_t peek_until_ms = 0;
+static uint32_t shimmer_start_ms = 0;
+static uint8_t  last_shimmer_hr = 0xFF;
+static uint32_t lp_pulse_until_ms = 0;
+static const uint16_t QT_PRESETS_SEC[5] = {300u, 600u, 900u, 1500u, 2700u};
+static bool     qt_active = false;
+static uint8_t  qt_idx = 0;
+static uint32_t qt_commit_ms = 0;
+static char     qt_buf[12];
+static bool     show_shuffle = false;
+static uint32_t next_shuffle_ms = 0;
+static uint32_t shuffle_hud_until_ms = 0;
+static bool     show_sfx = false;
+static uint32_t sfx_hud_until_ms = 0;
+
+static uint32_t tmr_set_sec = 300u, tmr_rem_ms = 300000u, tmr_last_ms = 0;
+static uint32_t tmr_done_ms = 0;
+static bool tmr_run = false, tmr_done = false;
+static uint32_t sw_elap_ms = 0, sw_last_ms = 0;
+static bool sw_run = false;
+
+static game_id_t active_game = GAME_SNAKE;
+static uint16_t  game_session_best = 0;
+static show_id_t active_show = SHOW_RAIN;
+
+static int8_t cur_d[4] = {-1, -1, -1, -1};
+static int8_t old_d[4] = {-1, -1, -1, -1};
+static uint8_t slide_step[4] = {0, 0, 0, 0};
+static anim_tween_t digit_tw[4];
+
+static brt_fader_t fader = { .cur = 0, .target = 0, .step_ms = 20, .next_ms = 0, .pending_shutdown = false };
+static uint32_t next_tmr_beep_ms = 0;
+
+static bool prev_usb = true, disp_sleep = false, user_sleep = false, first_frame = true;
+static uint32_t bat_start_ms = 0, bat_wake_until_ms = 0, last_input_ms = 0;
+static uint32_t usb_anim_start_ms = 0;
+static uint8_t  usb_anim_kind = 0;
+static uint32_t brt_hud_until_ms = 0, brt_save_at_ms = 0, saved_hud_until_ms = 0;
+static uint32_t snooze_hud_until_ms = 0, off_hud_until_ms = 0;
+static uint32_t al_eta_until_ms = 0, snz_off_until_ms = 0;
+static char     al_eta_buf[20];
+static uint32_t pwr_stop_start_ms = 0;
+static bool pwr_stopping = false;
+static bool brt_dirty = false;
+static int8_t b_cur_t = -1, b_old_t = -1, b_cur_o = 1, b_old_o = 1;
+static uint8_t b_step_t = 0, b_step_o = 0;
+static uint32_t b_slide_start_t_ms = 0, b_slide_start_o_ms = 0;
+static const char *menu_old_str = NULL, *menu_new_str = NULL;
+static char slide_old_buf[64], slide_new_buf[64];
+static uint8_t menu_slide_step = 0;
+static int8_t menu_slide_dir = 1;
+static uint32_t menu_slide_start_ms = 0;
+static uint32_t next_anim_ms = 0, next_emi_ms = 0;
+static uint8_t  info_page = 0;
+static uint32_t info_enter_ms = 0;
+static uint32_t info_banner_until_ms = 0;
+static const char *info_banner_str = NULL;
+static uint8_t  sys_page = 0;
+static ui_screen_t info_ret_screen = VIEW_CLOCK;
+static uint32_t sky_enter_ms = 0;
+static int8_t   sky_hr_off = 0;
+static ui_screen_t sky_ret_screen = VIEW_CLOCK;
+static ui_screen_t reboot_ret_screen = VIEW_CLOCK;
+static bool     power_reboot_armed = false;
+static uint32_t power_reboot_start_ms = 0;
+static bool     reboot_holding = false;
+static uint32_t reboot_hold_start_ms = 0;
+static uint32_t reboot_hud_until_ms = 0;
+static uint8_t  wave_frame = 0;
+static uint8_t  active_mod_brt[MAX7219_NUM_MODULES] = {0x01, 0x01, 0x01, 0x01, 0x01};
+static pet_state_t pet_ed;
+static pet_action_t pet_act = PET_ACT_NONE;
+static uint32_t pet_hold_start_ms = 0;
+static bool pet_hold_armed = false;
+static bool pet_hold_swallow = false;
+static bool swallow = false;
+static ui_screen_t press_origin = VIEW_CLOCK;
+static ui_screen_t prev_screen = VIEW_CLOCK;
+static uint32_t clock_left_ms = 0;
+static bool clock_resnap = false;
+static odo_row_t edit_odo, tmr_odo;
+static bool edit_odo_init = false, tmr_odo_init = false;
+static int8_t edit_dir = 1;
+static uint32_t last_rep_ms = 0;
+static uint8_t prev_edit_field = 0xFF;
+static uint16_t menu_slide_dur = ODO_MENU_DUR_MS;
+static uint32_t fx_t0[4];
+static uint16_t fx_dur[4];
+static uint8_t fx_cur[4];
+static uint32_t fx_seed = 1u;
+
+void ui_engine_init_ctx(shared_state_t *shared, spin_lock_t *lock) {
+    memset(&st, 0, sizeof(st));
     {
         uint32_t irq0 = spin_lock_blocking(lock);
         st = shared->snap;
@@ -1512,104 +1618,66 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     font5x7_set_style((uint8_t)EXT_GET_FONT(st.ext));
     max7219_init(init_b);
 
-    ui_screen_t screen = VIEW_CLOCK;
-    uint8_t top_idx = 0, sub_idx = 0, edit_field = 0, rst_idx = 0;
-    uint32_t rst_hold_start_ms = 0;
-    bool     rst_holding = false;
-    uint32_t rst_done_until_ms = 0;
-    uint8_t ed_h = 12, ed_m = 0, ed_y = 26, ed_mo = 12, ed_d = 18;
-    clock_settings_t ed_cfg = {0};
-    ext_settings_t ed_ext = {0};
-    uint32_t input_hold_start_ms = 0;
-    bool input_hold_fired = false;
-    uint32_t lock_hud_until_ms = 0;
-    const char *lock_hud_str = STR_LOCKED;
-    uint32_t cancel_hud_until_ms = 0;
-    bool sunrise_active = false;
-    uint32_t peek_until_ms = 0;
-    uint32_t shimmer_start_ms = 0;
-    uint8_t  last_shimmer_hr = 0xFF;
-    uint32_t lp_pulse_until_ms = 0;
-    // 1-touch Quick Timer (long-press INPUT on VIEW_CLOCK)
-    static const uint16_t QT_PRESETS_SEC[5] = {300u, 600u, 900u, 1500u, 2700u};
-    bool     qt_active = false;
-    uint8_t  qt_idx = 0;
-    uint32_t qt_commit_ms = 0;
-    char     qt_buf[12] = {0};
-    bool     show_shuffle = false;
-    uint32_t next_shuffle_ms = 0;
-    uint32_t shuffle_hud_until_ms = 0;
-    bool     show_sfx = false;
-    uint32_t sfx_hud_until_ms = 0;
+    screen = VIEW_CLOCK;
+    top_idx = 0; sub_idx = 0; edit_field = 0; rst_idx = 0;
+    rst_hold_start_ms = 0; rst_holding = false; rst_done_until_ms = 0;
+    ed_h = 12; ed_m = 0; ed_y = 26; ed_mo = 12; ed_d = 18;
+    memset(&ed_cfg, 0, sizeof(ed_cfg));
+    memset(&ed_ext, 0, sizeof(ed_ext));
+    input_hold_start_ms = 0; input_hold_fired = false;
+    lock_hud_until_ms = 0; lock_hud_str = STR_LOCKED; cancel_hud_until_ms = 0;
+    sunrise_active = false; peek_until_ms = 0; shimmer_start_ms = 0;
+    last_shimmer_hr = 0xFF; lp_pulse_until_ms = 0;
+    qt_active = false; qt_idx = 0; qt_commit_ms = 0; memset(qt_buf, 0, sizeof(qt_buf));
+    show_shuffle = false; next_shuffle_ms = 0; shuffle_hud_until_ms = 0;
+    show_sfx = false; sfx_hud_until_ms = 0;
+    tmr_set_sec = 300u; tmr_rem_ms = 300000u; tmr_last_ms = 0; tmr_done_ms = 0;
+    tmr_run = false; tmr_done = false;
+    sw_elap_ms = 0; sw_last_ms = 0; sw_run = false;
+    active_game = GAME_SNAKE; game_session_best = 0; active_show = SHOW_RAIN;
+    for (int i = 0; i < 4; i++) { cur_d[i] = -1; old_d[i] = -1; slide_step[i] = 0; }
+    memset(digit_tw, 0, sizeof(digit_tw));
+    fader = (brt_fader_t){ .cur = 0, .target = 0, .step_ms = 20, .next_ms = 0, .pending_shutdown = false };
+    next_tmr_beep_ms = 0;
+    prev_usb = true; disp_sleep = false; user_sleep = false; first_frame = true;
+    bat_start_ms = 0; bat_wake_until_ms = 0; last_input_ms = 0;
+    usb_anim_start_ms = 0; usb_anim_kind = 0;
+    brt_hud_until_ms = 0; brt_save_at_ms = 0; saved_hud_until_ms = 0;
+    snooze_hud_until_ms = 0; off_hud_until_ms = 0;
+    al_eta_until_ms = 0; snz_off_until_ms = 0; memset(al_eta_buf, 0, sizeof(al_eta_buf));
+    pwr_stop_start_ms = 0; pwr_stopping = false; brt_dirty = false;
+    b_cur_t = -1; b_old_t = -1; b_cur_o = 1; b_old_o = 1;
+    b_step_t = 0; b_step_o = 0; b_slide_start_t_ms = 0; b_slide_start_o_ms = 0;
+    menu_old_str = NULL; menu_new_str = NULL;
+    memset(slide_old_buf, 0, sizeof(slide_old_buf));
+    memset(slide_new_buf, 0, sizeof(slide_new_buf));
+    menu_slide_step = 0; menu_slide_dir = 1; menu_slide_start_ms = 0;
+    next_anim_ms = 0; next_emi_ms = 0;
+    info_page = 0; info_enter_ms = 0; info_banner_until_ms = 0; info_banner_str = NULL;
+    sys_page = 0; info_ret_screen = VIEW_CLOCK;
+    sky_enter_ms = 0; sky_hr_off = 0; sky_ret_screen = VIEW_CLOCK;
+    reboot_ret_screen = VIEW_CLOCK; power_reboot_armed = false; power_reboot_start_ms = 0;
+    reboot_holding = false; reboot_hold_start_ms = 0; reboot_hud_until_ms = 0;
+    wave_frame = 0;
+    for (int m = 0; m < MAX7219_NUM_MODULES; m++) active_mod_brt[m] = 0x01;
+    pet_ed = st.pet; pet_act = PET_ACT_NONE;
+    pet_hold_start_ms = 0; pet_hold_armed = false; pet_hold_swallow = false;
+    swallow = false; press_origin = VIEW_CLOCK; prev_screen = VIEW_CLOCK;
+    clock_left_ms = 0; clock_resnap = false;
+    memset(&edit_odo, 0, sizeof(edit_odo)); memset(&tmr_odo, 0, sizeof(tmr_odo));
+    edit_odo_init = false; tmr_odo_init = false;
+    edit_dir = 1; last_rep_ms = 0; prev_edit_field = 0xFF;
+    menu_slide_dur = ODO_MENU_DUR_MS;
+    memset(fx_t0, 0, sizeof(fx_t0)); memset(fx_dur, 0, sizeof(fx_dur));
+    memset(fx_cur, 0, sizeof(fx_cur)); fx_seed = 1u;
+}
 
-    // Timer & Stopwatch state
-    uint32_t tmr_set_sec = 300u, tmr_rem_ms = 300000u, tmr_last_ms = 0;
-    uint32_t tmr_done_ms = 0;
-    bool tmr_run = false, tmr_done = false;
-    uint32_t sw_elap_ms = 0, sw_last_ms = 0;
-    bool sw_run = false;
-
-    game_id_t active_game = GAME_SNAKE;
-    uint16_t  game_session_best = 0;
-    show_id_t active_show = SHOW_RAIN;
-
-    int8_t cur_d[4] = {-1, -1, -1, -1};
-    int8_t old_d[4] = {-1, -1, -1, -1};
-    uint8_t slide_step[4] = {0, 0, 0, 0};
-    anim_tween_t digit_tw[4] = {0};
-
-    brt_fader_t fader = { .cur = 0, .target = 0, .step_ms = 20, .next_ms = 0, .pending_shutdown = false };
-    uint32_t next_tmr_beep_ms = 0;
-    absolute_time_t next_frame = get_absolute_time();
-
-    bool prev_usb = true, disp_sleep = false, user_sleep = false, first_frame = true;
-    uint32_t bat_start_ms = 0, bat_wake_until_ms = 0, last_input_ms = 0;
-    uint32_t usb_anim_start_ms = 0;
-    uint8_t  usb_anim_kind = 0; // 0 = none, 1 = plug (4s), 2 = unplug (2s)
-    uint32_t brt_hud_until_ms = 0, brt_save_at_ms = 0, saved_hud_until_ms = 0;
-    uint32_t snooze_hud_until_ms = 0, off_hud_until_ms = 0;
-    uint32_t al_eta_until_ms = 0, snz_off_until_ms = 0;
-    char     al_eta_buf[20] = {0};
-    uint32_t pwr_stop_start_ms = 0;
-    bool pwr_stopping = false;
-    bool brt_dirty = false;
-    int8_t b_cur_t = -1, b_old_t = -1, b_cur_o = 1, b_old_o = 1;
-    uint8_t b_step_t = 0, b_step_o = 0;
-    uint32_t b_slide_start_t_ms = 0, b_slide_start_o_ms = 0;
-    const char *menu_old_str = NULL, *menu_new_str = NULL;
-    char slide_old_buf[64] = {0}, slide_new_buf[64] = {0};
-    uint8_t menu_slide_step = 0;
-    int8_t menu_slide_dir = 1;
-    uint32_t menu_slide_start_ms = 0;
-    uint32_t next_anim_ms = 0, next_emi_ms = 0;
-    uint8_t  info_page = 0;
-    uint32_t info_enter_ms = 0;
-    uint32_t info_banner_until_ms = 0;
-    const char *info_banner_str = NULL;
-    uint8_t  sys_page = 0;
-    ui_screen_t info_ret_screen = VIEW_CLOCK;
-    uint32_t sky_enter_ms = 0;
-    int8_t   sky_hr_off = 0;
-    ui_screen_t sky_ret_screen = VIEW_CLOCK;
-    ui_screen_t reboot_ret_screen = VIEW_CLOCK;
-    bool     power_reboot_armed = false;
-    uint32_t power_reboot_start_ms = 0;
-    bool     reboot_holding = false;
-    uint32_t reboot_hold_start_ms = 0;
-    uint32_t reboot_hud_until_ms = 0;
-    uint8_t  wave_frame = 0;
-    uint8_t  active_mod_brt[MAX7219_NUM_MODULES] = {0x01, 0x01, 0x01, 0x01, 0x01};
-
+bool ui_engine_step_once(shared_state_t *shared, spin_lock_t *lock, uint32_t now_ms) {
     static const char *const TOP_MENU[10]  = {
         STR_MENU_ALARMS, STR_MENU_TIMER, STR_MENU_STOPWATCH,
         STR_MENU_GAMES, STR_MENU_SHOWS, STR_MENU_PC_STATS,
         STR_MENU_INFO, STR_MENU_SKY, STR_MENU_PET, STR_MENU_SETTINGS
     };
-    pet_state_t pet_ed = st.pet;
-    pet_action_t pet_act = PET_ACT_NONE;
-    uint32_t pet_hold_start_ms = 0;
-    bool pet_hold_armed = false;
-    bool pet_hold_swallow = false;
     static const char *const SUB_ALRMS[4]  = {
         STR_SUB_ALARM1, STR_SUB_ALARM2, STR_SUB_ALARM3, STR_SUB_CHIME
     };
@@ -1669,24 +1737,6 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         RESET_MASK_TELEMETRY, RESET_MASK_FACTORY
     };
 
-    bool swallow = false;
-    ui_screen_t press_origin = VIEW_CLOCK;
-    ui_screen_t prev_screen = VIEW_CLOCK;
-    uint32_t clock_left_ms = 0;
-    bool clock_resnap = false;
-    odo_row_t edit_odo = {0}, tmr_odo = {0};
-    bool edit_odo_init = false, tmr_odo_init = false;
-    int8_t edit_dir = 1;
-    uint32_t last_rep_ms = 0;
-    uint8_t prev_edit_field = 0xFF;
-    uint16_t menu_slide_dur = ODO_MENU_DUR_MS;
-    uint32_t fx_t0[4] = {0};
-    uint16_t fx_dur[4] = {0};
-    uint8_t fx_cur[4] = {0};
-    uint32_t fx_seed = 1u;
-    while (true) {
-        uint32_t now_ms = to_ms_since_boot(get_absolute_time());
-
         uint32_t irq = spin_lock_blocking(lock);
         // Copy only Core 0 -> Core 1 ui_snapshot_t (skips cmd_q[8] ring buffer)
         st = shared->snap;
@@ -1708,7 +1758,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             run_selftest_with_yield(shared, lock);
             disp_sleep = false;
             first_frame = true;
-            continue;
+            return disp_sleep;
         }
 
         // USB <-> Battery transitions
@@ -3854,8 +3904,17 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             }
         }
 
-        // Fixed-timestep 120.0 Hz pacer (20.0 Hz while display is in shutdown)
-        uint32_t frame_us = disp_sleep ? APP_SLEEP_FRAME_US : APP_UI_FRAME_US;
+        return disp_sleep;
+}
+
+// Core 1 main loop: 120 Hz active UI/rendering, 10 Hz when display is asleep.
+void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
+    ui_engine_init_ctx(shared, lock);
+    absolute_time_t next_frame = get_absolute_time();
+    while (true) {
+        uint32_t now_ms = to_ms_since_boot(get_absolute_time());
+        bool asleep = ui_engine_step_once(shared, lock, now_ms);
+        uint32_t frame_us = asleep ? APP_SLEEP_FRAME_US : APP_UI_FRAME_US;
         next_frame = delayed_by_us(next_frame, frame_us);
         absolute_time_t now_abs = get_absolute_time();
         if (absolute_time_diff_us(now_abs, next_frame) < 0) {

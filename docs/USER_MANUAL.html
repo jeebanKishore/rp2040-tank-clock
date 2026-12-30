@@ -287,7 +287,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
 <section class="sim-shell" id="simulator" aria-label="Interactive Tank Clock Simulator">
   <div class="sim-head">
     <div>
-      <div class="sim-title"><span class="sim-dot"></span>Live 40×8 Red LED Simulator (Offline JS)</div>
+      <div class="sim-title"><span class="sim-dot"></span>Live 40×8 Red LED Simulator (1:1 C Firmware WASM)</div>
       <div class="sim-sub">Click or hold the 6 physical keys below (or use keyboard: <code>M</code> Menu, <code>↓</code> Down, <code>↑</code> Up, <code>Enter</code> Input, <code>A</code> Auto, <code>P</code> Power).</div>
     </div>
     <div style="font-family:ui-monospace,monospace;font-size:11px;color:#cbd5e1;" id="simHint">Clock Home: ↓ DATE · ↑ TEMP · INPUT SKY · MENU Open</div>
@@ -324,7 +324,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
     <button class="sc-btn" data-sc="sky">SKY Tracker</button>
     <button class="sc-btn" data-sc="moon">INFO: MOON</button>
     <button class="sc-btn" data-sc="alarm">Ring Alarm 1</button>
-    <button class="sc-btn" data-sc="shows">Shows (44)</button>
+    <button class="sc-btn" data-sc="shows">Shows (79)</button>
     <button class="sc-btn" data-sc="snake">Play SNAKE</button>
     <button class="sc-btn" data-sc="stats">PC Stats</button>
     <button class="sc-btn" data-sc="timer">Timer</button>
@@ -991,20 +991,25 @@ tr { break-inside: avoid; page-break-inside: avoid; }
       </tbody>
     </table>
 
-    <h2>4. Complete List of All 44 Ambient Shows (USB Only)</h2>
-    <p style="font-size:8pt;color:var(--muted);">Click any show chip below to preview it in the simulator above!</p>
+    <h2>4. Complete List of All 79 Ambient Shows (USB Only)</h2>
+    <p style="font-size:8pt;color:var(--muted);">79 full-screen shows including ambient effects, physics simulations (<code>LAVA</code>, <code>WATER</code>, <code>SAND</code>, 2D wave <code>RIPPLES</code>, rigid-body <code>CRADLE</code>, 1D wave <code>STRING</code>, <code>SOUND WAVE</code>), 7 math curves (<code>GRAPH SIN/COS/TAN/LOG/EXP/X^2/SINC</code>), colliding <code>HEART</code>, <code>AQUARIUM</code>, <code>LUNAR CYCLE</code>, and 10 AI auto-play game demos + <code>BREAKOUT</code>.</p>
     <div class="show-grid" id="showGrid"></div>
 
-    <h2>5. All 6 Arcade Games (USB Only)</h2>
+    <h2>5. All 11 Arcade Games (USB Only)</h2>
     <table>
       <thead><tr><th>Game</th><th>Controls</th><th>Objective</th></tr></thead>
       <tbody>
-        <tr><td><strong>SNAKE</strong></td><td>UP/DOWN/INPUT/AUTO steer</td><td>Eat food dots, grow longer without hitting walls or tail. <em>Playable in simulator!</em></td></tr>
-        <tr><td><strong>JUMP</strong></td><td>UP/INPUT jump</td><td>Auto-scrolling runner — jump over incoming blocks.</td></tr>
-        <tr><td><strong>PONG</strong></td><td>UP / DOWN paddle</td><td>Classic rally against AI paddle on 40×8 field.</td></tr>
+        <tr><td><strong>SNAKE</strong></td><td>UP/DOWN/INPUT/AUTO steer</td><td>Eat food dots, grow longer without hitting walls or tail.</td></tr>
+        <tr><td><strong>JUMP</strong></td><td>UP/INPUT jump</td><td>Auto-scrolling runner — 1-pixel jumper clears incoming blocks.</td></tr>
+        <tr><td><strong>PONG</strong></td><td>UP / DOWN paddle</td><td>Q8 bounce physics rally against an independent AI paddle.</td></tr>
         <tr><td><strong>BREAKOUT</strong></td><td>UP / DOWN paddle</td><td>Clear brick rows using the bouncing ball.</td></tr>
         <tr><td><strong>SPACE IMPACT</strong></td><td>UP/DOWN move · INPUT fire</td><td>Dodge enemies and shoot incoming waves.</td></tr>
-        <tr><td><strong>DINO RUN</strong></td><td>UP/INPUT jump</td><td>Endless cactus/bird obstacle sprint with increasing speed.</td></tr>
+        <tr><td><strong>DINO RUN</strong></td><td>UP jump · DOWN duck</td><td>Endless cactus/bird obstacle sprint with ducking &amp; increasing speed.</td></tr>
+        <tr><td><strong>CAR RACE</strong></td><td>UP / DOWN lane · OK/RIGHT boost</td><td>Brick-game 2-lane racing — dodge oncoming traffic cars.</td></tr>
+        <tr><td><strong>TETRIS</strong></td><td>UP/DOWN move · INPUT rotate · HOLD DOWN drop</td><td>Horizontal 40×8 Brick Game Tetris with 0xFF column clears.</td></tr>
+        <tr><td><strong>TANK BATTLE</strong></td><td>D-pad move · INPUT fire</td><td>3×3 brick tank skirmish around destructible 2×2 bunkers.</td></tr>
+        <tr><td><strong>GAP FILL</strong></td><td>UP/DOWN aim · INPUT fire</td><td>Fire bricks into advancing partial columns to complete 0xFF lines.</td></tr>
+        <tr><td><strong>FROGGER</strong></td><td>D-pad hop</td><td>Cross 9 vertical traffic lanes from left (<code>x=0</code>) to right (<code>x=39</code>).</td></tr>
       </tbody>
     </table>
 
@@ -1042,15 +1047,15 @@ tr { break-inside: avoid; page-break-inside: avoid; }
     <h2>7. USB-C Serial CLI Reference (115200 baud)</h2>
     <p>Plug the rear USB-C port into a computer and open any serial terminal (CDC ACM).</p>
     <div class="code-blk">SYNC YYYY-MM-DD HH:MM:SS                     — Sync DS3231 RTC (auto-DOW + aging drift trim after ≥7 days)
-STAT                                         — Print TIME, TEMP, USB, SQW, OSF, BRT, AL1, AL2, WD
+STAT                                         — Print TIME, TEMP, USB, SQW, OSF, BRT, AL1, AL2, OUTAGE, BAT, WD
 TEST                                         — Trigger boot engineering hardware self-test mode
 AL &lt;1|2&gt; HH:MM [0|1]                         — Set Alarm 1 or 2 as DAILY (optional 0=OFF, 1=ON; default 1)
 SYS cpu ram_p ram_u ram_t dsk_p dsk_u dsk_t dn up [gpu]
                                              — Feed PC STATS (9 or 10 ints; expires after 5 s)
 EVENT LIST                                   — List stored special-event slots
-EVENT ADD MM-DD &lt;show_id 0..42&gt; &lt;label&gt;      — Add special event (max 15-char label)
+EVENT ADD MM-DD &lt;show_id 0..78&gt; &lt;label&gt;      — Add special event (max 15-char label)
 EVENT DEL &lt;slot&gt;                             — Delete event slot by index</div>
-    <p style="font-size:8pt;color:var(--muted);"><em>Note:</em> Face 0 also switches to the <strong>Smart Night Face</strong> (thin 5×7 <code>HH:MM</code> + <code>A/P</code> and 3 bottom-right alarm dots) during <code>23:00–06:29</code> when <code>SMART CLOCK</code> is ON and no alarm is ringing/snoozed. <code>EVENT ADD</code> currently checks <code>show_id &lt; 43</code> (<code>0..42</code>), so <code>LUNAR CYCLE</code> (<code>43</code>) is not yet selectable via CLI.</p>
+    <p style="font-size:8pt;color:var(--muted);"><em>Note:</em> Face 0 also switches to the <strong>Smart Night Face</strong> (thin 5×7 <code>HH:MM</code> + <code>A/P</code> and 3 bottom-right alarm dots) during <code>23:00–06:29</code> when <code>SMART CLOCK</code> is ON and no alarm is ringing/snoozed. <code>STAT</code> reports <code>OUTAGE=&lt;min&gt; BAT=&lt;min&gt;</code> from EEPROM telemetry.</p>
 
     <h2>8. Troubleshooting &amp; Care</h2>
     <table>
@@ -1077,21 +1082,18 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
 
 </div>
 
+<script src="tank_clock_sim.js"></script>
 <script>
-// ==================== RP2040 TANK CLOCK JS SIMULATOR ====================
+// ==================== RP2040 TANK CLOCK 1:1 WASM SIMULATOR ====================
 (function(){
   const COLS = 40, ROWS = 8;
   const svg = document.getElementById('ledSvg');
   const ns = 'http://www.w3.org/2000/svg';
-  const ledOff = [], ledGlow = [], ledOn = [];
-  const fb = Array.from({length: 5}, () => new Uint8Array(8));
-  let modBrt = [2, 2, 2, 2, 2];
+  const ledGlow = [], ledOn = [];
 
-  // Build 40x8 LED SVG pool once (zero DOM churn per frame)
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < COLS; x++) {
-      const cx = 5 + x * 10;
-      const cy = 7 + y * 10;
+      const cx = 5 + x * 10, cy = 7 + y * 10;
       const bg = document.createElementNS(ns, 'circle');
       bg.setAttribute('cx', cx); bg.setAttribute('cy', cy); bg.setAttribute('r', '2.8');
       bg.setAttribute('fill', '#241111');
@@ -1105,10 +1107,9 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
       fg.setAttribute('fill', '#ff2b2b'); fg.setAttribute('opacity', '0');
       svg.appendChild(fg);
       const i = y * COLS + x;
-      ledOff[i] = bg; ledGlow[i] = gl; ledOn[i] = fg;
+      ledGlow[i] = gl; ledOn[i] = fg;
     }
   }
-  // Subtle module divider lines
   for (let m = 1; m < 5; m++) {
     const ln = document.createElementNS(ns, 'line');
     ln.setAttribute('x1', m * 80); ln.setAttribute('x2', m * 80);
@@ -1117,22 +1118,107 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
     svg.appendChild(ln);
   }
 
-  function clearFb(){ for (let m=0;m<5;m++) fb[m].fill(0); }
-  function px(x,y){
-    if (x>=0 && x<40 && y>=0 && y<8) fb[x>>3][y] |= (0x80 >> (x&7));
+  const SHOWS_LIST = [
+    ['RAIN','Slanted raindrops + splashes'],['WAVE','Dual-sine ribbon'],['LIFE','Conway Game of Life'],['STARS','Twinkling starfield'],
+    ['SAKURA','Drifting cherry petals'],['KAMEH','Charging energy beam'],['NEKO','Bouncing pixel cat'],['SWASTIK','Sacred Swastik symbol'],
+    ['OM','Sacred Om glyph'],['JAGANNATH','Jagannath icon'],['TRISHUL','Trishul trident'],['DIYA','Flickering oil lamp'],
+    ['BREATHE','Calm breathing wave'],['BREAKOUT','Auto-play brick breaker'],['BOUNCE','Q8 single-LED bounce'],['HORIZON','Horizon perspective'],
+    ['SCANNER','Cylon sweep beam'],['EQUALIZER','13-band audio bars'],['FIREWORKS','Bursting rockets'],['WARP','Starfield warp'],
+    ['PENDULUM','Non-repeating pendulums'],['HELIX','Double-helix DNA'],['RIPPLES','2D wave tank + reflection'],['FIREFLIES','Glowing swarm'],
+    ['LAVA','Rising lava blobs'],['WATER','Fluid wave tank'],['SAND','Falling hourglass sand'],['CRADLE','Newton cradle physics'],
+    ['ORBIT','3-body comet orbit'],['STRING','1D wave & standing modes'],['FIRE','Rising 2D flame'],['MATRIX','Mutating digital rain'],
+    ['ANT','Langton ant automaton'],['MAZE','Random maze + BFS'],['SORT','Sorting visualizer'],['HEART','Two colliding hearts'],
+    ['ECG','Cardiac monitor sweep'],['AI SNAKE','Autonomous Snake'],['AI JUMP','Autonomous Jump'],['AI PONG','Autonomous Pong'],
+    ['AI SPACE','Autonomous Space Impact'],['AI DINO','Autonomous Dino Run'],['AQUARIUM','Fish & bubbles'],['LUNAR CYCLE','Live Meeus moon'],
+    ['NIGHT TRAIN','Steam train & smoke'],['HEARTH','Crackling fireplace'],['SNOWFALL','Drifting snowbank'],['LIGHTHOUSE','Rotating sea beam'],
+    ['METEORS','Shooting star streaks'],['AURORA','Northern lights'],['PLASMA','Interference plasma'],['BOIDS','Flocking boids'],
+    ['SONAR','Sweeping radar pings'],['LANTERNS','Floating sky lanterns'],['CANDLE','Flickering candle'],['INCENSE','Rising smoke curl'],
+    ['SKYLINE','Night city windows'],['STORM','Lightning & rain'],['TIDE','Coastal waves'],['MOON SEA','Moonlit ocean'],
+    ['DANDELION','Floating seeds'],['PULSAR','Pulsing beacon'],['EMBERS','Swirling embers'],['POND RIPPLE','Concentric pond'],
+    ['FOUNTAIN','Particle fountain'],['HIGHWAY','Night highway car'],['AI RACE','Autonomous Car Race'],['AI TETRIS','Autonomous Tetris'],
+    ['AI TANK','Autonomous Tank Battle'],['AI GAP','Autonomous Gap Fill'],['AI FROGGER','Autonomous Frogger'],
+    ['SOUND WAVE','Longitudinal wave medium'],['GRAPH SIN','y = sin(x)'],['GRAPH COS','y = cos(x)'],['GRAPH TAN','y = tan(x)'],
+    ['GRAPH LOG','y = log(x)'],['GRAPH EXP','y = e^x'],['GRAPH X^2','y = x^2 parabola'],['GRAPH SINC','y = sin(x)/x']
+  ];
+  const showGrid = document.getElementById('showGrid');
+  SHOWS_LIST.forEach(([name, desc], idx) => {
+    const d = document.createElement('div');
+    d.className = 'show-chip';
+    d.innerHTML = '<strong>' + (idx + 1) + '. ' + name + '</strong><span>' + desc + '</span>';
+    showGrid.appendChild(d);
+  });
+
+  // Web Audio buzzer for real audio_cue_t feedback
+  let audioCtx = null;
+  function playCue(cue) {
+    if (!cue) return;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'square';
+      let freq = 2400, dur = 0.015;
+      if (cue === 2) { freq = 2800; dur = 0.045; }
+      else if (cue === 3) { freq = 1600; dur = 0.025; }
+      else if (cue === 4 || cue === 5) { freq = 2000; dur = 0.08; }
+      else if (cue === 12) { freq = 3000; dur = 0.06; }
+      else if (cue >= 13) { freq = 1200 + (cue % 6) * 250; dur = 0.02; }
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.03, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(); osc.stop(audioCtx.currentTime + dur);
+    } catch (_) {}
   }
-  function getPx(x,y){
-    if (x<0||x>=40||y<0||y>=8) return false;
-    return (fb[x>>3][y] & (0x80 >> (x&7))) !== 0;
+
+  let sim = null;
+  let usbOn = true;
+  let liveTime = true;
+  let manualMin = 625;
+  let simMs = 0;
+  let lastWall = performance.now();
+  let accum = 0;
+
+  const pillPower = document.getElementById('pillPower');
+  const pillAlarm = document.getElementById('pillAlarm');
+  const pillModBrt = document.getElementById('pillModBrt');
+  const timeSlider = document.getElementById('timeSlider');
+  const timeLabel = document.getElementById('timeLabel');
+
+  function syncEnvAndTime() {
+    if (!sim) return;
+    const now = new Date();
+    let yr = now.getFullYear() % 100, mo = now.getMonth() + 1, dy = now.getDate(), dow = now.getDay() + 1;
+    let hr = now.getHours(), mn = now.getMinutes(), sc = now.getSeconds();
+    if (!liveTime) {
+      hr = Math.floor(manualMin / 60); mn = manualMin % 60;
+      timeLabel.textContent = String(hr).padStart(2,'0') + ':' + String(mn).padStart(2,'0');
+    } else {
+      manualMin = hr * 60 + mn;
+      timeSlider.value = manualMin;
+      timeLabel.textContent = String(hr).padStart(2,'0') + ':' + String(mn).padStart(2,'0');
+    }
+    sim._sim_set_time(yr, mo, dy, dow, hr, mn, sc);
+    sim._sim_set_env(usbOn ? 1 : 0, 25 * 4, 31 * 4);
+    pillPower.textContent = usbOn ? 'USB 5V' : 'ON BATTERY';
   }
-  function flush(){
-    for (let y=0;y<8;y++){
-      for (let x=0;x<40;x++){
-        const i = y*40+x;
-        const on = !state.dispSleep && getPx(x,y);
+
+  function renderDisplay() {
+    const fbPtr = sim._sim_get_fb_ptr();
+    const intPtr = sim._sim_get_intens_ptr();
+    const asleep = sim._sim_get_sleep() !== 0;
+    const heap = sim.HEAPU8;
+    const brts = [heap[intPtr], heap[intPtr+1], heap[intPtr+2], heap[intPtr+3], heap[intPtr+4]];
+    pillModBrt.textContent = 'MOD BRT: [' + brts.join(',') + ']';
+
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 40; x++) {
+        const i = y * 40 + x;
+        const m = x >> 3;
+        const on = !asleep && ((heap[fbPtr + m * 8 + y] & (0x80 >> (x & 7))) !== 0);
         if (on) {
-          const b = modBrt[x>>3];
-          const op = 0.28 + (b / 15) * 0.72;
+          const op = 0.28 + (brts[m] / 15) * 0.72;
           ledOn[i].setAttribute('opacity', op.toFixed(2));
           ledGlow[i].setAttribute('opacity', (op * 0.34).toFixed(2));
         } else {
@@ -1143,780 +1229,73 @@ EVENT DEL &lt;slot&gt;                             — Delete event slot by inde
     }
   }
 
-  // Compact crisp 5x7 font (uppercase, digits, punctuation)
-  const F5 = {
-    ' ': [0x00,0x00,0x00],
-    '0': [0x3E,0x51,0x49,0x45,0x3E], '1': [0x00,0x42,0x7F,0x40,0x00],
-    '2': [0x42,0x61,0x51,0x49,0x46], '3': [0x21,0x41,0x45,0x4B,0x31],
-    '4': [0x18,0x14,0x12,0x7F,0x10], '5': [0x27,0x45,0x45,0x45,0x39],
-    '6': [0x3C,0x4A,0x49,0x49,0x30], '7': [0x01,0x71,0x09,0x05,0x03],
-    '8': [0x36,0x49,0x49,0x49,0x36], '9': [0x06,0x49,0x49,0x29,0x1E],
-    ':': [0x00,0x36,0x36,0x00],      '.': [0x00,0x60,0x60,0x00],
-    '-': [0x08,0x08,0x08,0x08],      '/': [0x20,0x10,0x08,0x04,0x02],
-    '%': [0x23,0x13,0x08,0x64,0x62], '!': [0x00,0x00,0x5F,0x00,0x00],
-    'A': [0x7E,0x11,0x11,0x11,0x7E], 'B': [0x7F,0x49,0x49,0x49,0x36],
-    'C': [0x3E,0x41,0x41,0x41,0x22], 'D': [0x7F,0x41,0x41,0x22,0x1C],
-    'E': [0x7F,0x49,0x49,0x49,0x41], 'F': [0x7F,0x09,0x09,0x09,0x01],
-    'G': [0x3E,0x41,0x49,0x49,0x7A], 'H': [0x7F,0x08,0x08,0x08,0x7F],
-    'I': [0x00,0x41,0x7F,0x41,0x00], 'J': [0x20,0x40,0x41,0x3F,0x01],
-    'K': [0x7F,0x08,0x14,0x22,0x41], 'L': [0x7F,0x40,0x40,0x40,0x40],
-    'M': [0x7F,0x02,0x0C,0x02,0x7F], 'N': [0x7F,0x04,0x08,0x10,0x7F],
-    'O': [0x3E,0x41,0x41,0x41,0x3E], 'P': [0x7F,0x09,0x09,0x09,0x06],
-    'Q': [0x3E,0x41,0x51,0x21,0x5E], 'R': [0x7F,0x09,0x19,0x29,0x46],
-    'S': [0x46,0x49,0x49,0x49,0x31], 'T': [0x01,0x01,0x7F,0x01,0x01],
-    'U': [0x3F,0x40,0x40,0x40,0x3F], 'V': [0x1F,0x20,0x40,0x20,0x1F],
-    'W': [0x3F,0x40,0x38,0x40,0x3F], 'X': [0x63,0x14,0x08,0x14,0x63],
-    'Y': [0x07,0x08,0x70,0x08,0x07], 'Z': [0x61,0x51,0x49,0x45,0x43],
-  };
-  function textWidth(str){
-    let w = 0;
-    for (const ch of String(str).toUpperCase()) { w += (F5[ch] || F5[' ']).length + 1; }
-    return w > 0 ? w - 1 : 0;
-  }
-  function drawChar(x, y, ch){
-    const g = F5[String(ch).toUpperCase()] || F5[' '];
-    for (let c=0;c<g.length;c++) for (let r=0;r<7;r++) if (g[c] & (1<<r)) px(x+c, y+r);
-    return g.length;
-  }
-  function drawText(x, y, str){
-    let cx = x;
-    for (const ch of String(str)) { cx += drawChar(cx, y, ch) + 1; }
-  }
-  function drawCentered(str, y=0){
-    const w = textWidth(str);
-    drawText(Math.max(0, Math.floor((40 - w) / 2)), y, str);
-  }
-  function drawOrScroll(str, now, y=0){
-    const w = textWidth(str);
-    if (w <= 40) { drawCentered(str, y); return; }
-    const span = w - 40;
-    const lead = 600, step = 45, tail = 600;
-    const half = span * step;
-    const cycle = lead + half + tail + half;
-    const t = now % cycle;
-    let off = 0;
-    if (t < lead) off = 0;
-    else if (t < lead + half) off = Math.floor((t - lead) / step);
-    else if (t < lead + half + tail) off = span;
-    else off = span - Math.floor((t - lead - half - tail) / step);
-    drawText(-off, y, str);
-  }
-
-  // Mini 3x4 digits & labels
-  const D34 = [
-    [7,5,5,7],[2,6,2,7],[6,1,2,7],[7,3,1,7],[5,7,1,1],
-    [7,6,1,6],[4,7,5,7],[7,1,2,2],[7,7,5,7],[7,7,1,7]
-  ];
-  const AL35 = [[2,6,2,2,7],[7,1,7,4,7],[7,1,3,1,7]];
-  const SYSLBL = [[7,4,4,7],[6,5,6,5],[6,5,5,6],[5,7,7,5]];
-  function draw3x4(x,y,rows){
-    for (let r=0;r<4;r++) for (let c=0;c<3;c++) if (rows[r] & (1<<(2-c))) px(x+c, y+r);
-  }
-  function drawAC(x,y,phase){
-    const frames = [[4,2,1],[0,5,2],[1,2,4],[2,5,0]];
-    const f = frames[phase & 3];
-    for (let r=0;r<3;r++) for (let c=0;c<3;c++) if (f[r] & (1<<(2-c))) px(x+c, y+r);
-  }
-  function drawBat(x,y){
-    const f = [2,7,7];
-    for (let r=0;r<3;r++) for (let c=0;c<3;c++) if (f[r] & (1<<(2-c))) px(x+c, y+r);
-  }
-  function drawBell4H(x,y,id,ringing,now){
-    const vis = !ringing || ((Math.floor(now/200)&1)===0);
-    if (vis) {
-      px(x+1,y); px(x+2,y); px(x+1,y+1); px(x+2,y+1);
-      for (let c=0;c<4;c++) px(x+c,y+2);
-      const sw = [0,1,2,3,2,1];
-      px(x + (ringing ? sw[Math.floor(now/110)%6] : 1), y+3);
-      draw3x4(x+5, y, D34[Math.max(1,Math.min(3,id))]);
-    }
-  }
-
-  // Meeus lunar phase (floating JS equivalent matching firmware Q8)
-  function moonPhase(y, m, d, hr, min){
-    let Y = y, M = m;
-    if (M <= 2) { Y -= 1; M += 12; }
-    const A = Math.floor(Y / 100);
-    const B = 2 - A + Math.floor(A / 4);
-    const jd = Math.floor(365.25*(Y+4716)) + Math.floor(30.6001*(M+1)) + d + (hr + min/60)/24 + B - 1524.5;
-    const T = (jd - 2451545.0) / 36525.0;
-    const r = a => a * Math.PI / 180;
-    const D = 297.8501921 + 445267.1114034*T;
-    const Sm = 357.5291092 + 35999.0502909*T;
-    const Mm = 134.9633964 + 477198.8675055*T;
-    let e = D + 6.289*Math.sin(r(Mm)) - 2.1*Math.sin(r(Sm)) - 1.274*Math.sin(r(2*D-Mm)) - 0.658*Math.sin(r(2*D)) - 0.214*Math.sin(r(2*Mm)) - 0.11*Math.sin(r(D));
-    e = ((e % 360) + 360) % 360;
-    const q = Math.round(e / 360 * 255) & 255;
-    const pct = Math.round(50 * (1 - Math.cos(r(e))));
-    const age = Math.round(e / 360 * 29.53);
-    const oct = Math.floor(((e + 22.5) / 45)) & 7;
-    const names = ['NEW MOON','WAX CRESC','FIRST QTR','WAX GIBB','FULL MOON','WAN GIBB','LAST QTR','WAN CRESC'];
-    return { q, pct, age, oct, name: names[oct] };
-  }
-  function drawMoon3x3(cx, cy, oct, starOn){
-    // Exact firmware M3[8][3] table synced with moon_phase_q8
-    const M3 = [
-      [0x02, 0x00, 0x02], // 0 New Moon
-      [0x03, 0x01, 0x03], // 1 Waxing Crescent
-      [0x03, 0x03, 0x03], // 2 First Quarter
-      [0x03, 0x07, 0x03], // 3 Waxing Gibbous
-      [0x07, 0x07, 0x07], // 4 Full Moon
-      [0x06, 0x07, 0x06], // 5 Waning Gibbous
-      [0x06, 0x06, 0x06], // 6 Last Quarter
-      [0x06, 0x04, 0x06], // 7 Waning Crescent
-    ];
-    const g = M3[oct & 7];
-    for (let r=0;r<3;r++) for (let c=0;c<3;c++) if (g[r] & (1<<(2-c))) px(cx+c-1, cy+r-1);
-    if (starOn && (oct === 0 || oct === 1 || oct === 7)) {
-      const sx = cx + (oct === 7 ? 1 : (oct === 1 ? -1 : 0));
-      px(sx, cy);
-    }
-  }
-  function drawSun3x3(cx, cy, diag){
-    px(cx, cy);
-    const dirs = diag ? [[-1,-1],[1,-1],[-1,1],[1,1]] : [[0,-1],[0,1],[-1,0],[1,0]];
-    for (const [dx,dy] of dirs) px(cx+dx, cy+dy);
-  }
-  function drawMoonDisc8x8(ox, q){
-    const ph = (q / 256) * Math.PI * 2;
-    for (let y=0;y<8;y++){
-      for (let x=0;x<8;x++){
-        const nx = (x - 3.5) / 3.7, ny = (y - 3.5) / 3.7;
-        if (nx*nx + ny*ny > 1.0) continue;
-        const nz = Math.sqrt(Math.max(0, 1 - nx*nx - ny*ny));
-        const dot = nx * Math.sin(ph) - nz * Math.cos(ph);
-        if (dot > 0) px(ox + x, y);
+  function loop(wallNow) {
+    const dt = Math.min(50, wallNow - lastWall);
+    lastWall = wallNow;
+    accum += dt;
+    syncEnvAndTime();
+    while (accum >= 8.3333) {
+      simMs += 8;
+      accum -= 8.3333;
+      sim._sim_tick(simMs);
+      const cue = sim._sim_pop_audio_cue();
+      if (cue) playCue(cue);
+      if (sim._sim_get_reboot_flag()) {
+        sim._sim_init(simMs);
       }
     }
+    renderDisplay();
+    requestAnimationFrame(loop);
   }
 
-  // Menus & Shows (exact dev firmware lists)
-  const TOP_MENU = ['ALARMS','TIMER','STOPWATCH','GAMES','SHOWS','PC STATS','INFO','SKY','SETTINGS'];
-  const ALARMS_LIST = ['ALARM 1','ALARM 2','ALARM 3','HOURLY CHIME'];
-  const GAMES_LIST = ['SNAKE','JUMP','PONG','BREAKOUT','SPACE IMPACT','DINO RUN'];
-  const SHOWS_LIST = [
-    ['RAIN','Falling rain'], ['WAVE','Sine wave'], ['GAME OF LIFE','Conway CA'], ['STARS','Twinkle field'],
-    ['SAKURA','Drifting petals'], ['KAMEHAMEHA','Beam charge'], ['NEKO','Walking cat'], ['SWASTIK','Sacred glyph'],
-    ['OM','Sacred emblem'], ['JAGANNATH','Iconic face'], ['TRISHUL','Trident motif'], ['DIYA','Oil lamp flame'],
-    ['BREATHE','Calm pulse'], ['BREAKOUT','Auto bricks'], ['BOUNCE','Bouncing ball'], ['HORIZON','Sun line'],
-    ['SCANNER','Larson sweep'], ['EQUALIZER','Audio bars'], ['FIREWORKS','Burst sparks'], ['WARP','Starfield zoom'],
-    ['PENDULUM','Swinging arc'], ['HELIX','Double DNA'], ['RIPPLES','Water rings'], ['FIREFLIES','Soft float'],
-    ['LAVA','Rising blobs'], ['WATER','Liquid surface'], ['SAND','Falling grains'], ['CRADLE','Newton balls'],
-    ['ORBIT','Twin planets'], ['STRING','Plucked wave'], ['FIRE','Campfire glow'], ['MATRIX','Digital rain'],
-    ['LANGTON ANT','Emergent ant'], ['MAZE','Path walker'], ['SORTING','Bubble bars'], ['HEART','Beat icon'],
-    ['ECG','Heart trace'], ['AI SNAKE','Auto snake'], ['AI JUMP','Auto runner'], ['AI PONG','Auto rally'],
-    ['AI SPACE','Auto shooter'], ['AI DINO','Auto dino'], ['AQUARIUM','Swimming fish'], ['LUNAR CYCLE','Full Meeus moon']
-  ];
-  const SETTINGS_LIST = [
-    'SET TIME','SET DATE','FORMAT','BRIGHTNESS','SOUND','DESK LOCK','TEMP CAL','SMART CLOCK',
-    'ANIM SPEED','DIGIT FX','FONT','SCROLL','RESET','REBOOT','HARDWARE TEST','BUILD INFO'
-  ];
-  const INFO_LABELS = ['DATE','TEMP','ALARMS','POWER','MOON'];
-  const SYS_LABELS = ['4-QUAD','CPU','GPU','RAM','DISK','NET'];
-  const FACE_NAMES = ['CLASSIC','COMPACT','TIME+TEMP','PROGRESS','BCD BINARY','DAY+DATE','WORDISH','NEON PULSE'];
-  const FX_NAMES = ['ROLL','DROP','RAIN','WIPE','ODOMETER'];
-  const FONT_NAMES = ['CLASSIC','IBM BIOS','ARCADE','SPECTRUM','CHUNKY 8X6','LIGHT 8X6','CHUNKY 8X','LIGHT 8X'];
-  const SPD_NAMES = ['SMOOTH','ZEN','CLASSIC','TURBO'];
-
-  // Populate clickable 44-show grid in the manual body
-  const showGrid = document.getElementById('showGrid');
-  SHOWS_LIST.forEach(([name, desc], idx) => {
-    const d = document.createElement('div');
-    d.className = 'show-chip';
-    d.innerHTML = `<strong>${idx+1}. ${name}</strong><span>${desc}</span>`;
-    d.addEventListener('click', () => {
-      if (!state.usb) state.usb = true;
-      state.screen = 'PLAY_SHOW';
-      state.subIdx = idx;
-      state.showEnterMs = performance.now();
-      document.getElementById('simulator').scrollIntoView({behavior:'smooth', block:'start'});
-      updatePills();
-    });
-    showGrid.appendChild(d);
-  });
-
-  // Simulator State
-  const nowReal = new Date();
-  const state = {
-    screen: 'CLOCK',
-    face: 0,
-    fmt24: false,
-    usb: true,
-    smart: false,
-    locked: false,
-    sound: true,
-    dispSleep: false,
-    brtSetting: 0, // 0 = AUTO, 1..16 = manual (0x00..0x0F)
-    alarmArmed: [true, false, false],
-    alarmRinging: 0,
-    snoozeMin: 0,
-    fxIdx: 4,
-    fontIdx: 0,
-    spdIdx: 0,
-    topIdx: 0,
-    subIdx: 0,
-    infoPage: 0,
-    sysPage: 0,
-    skyHrOff: 0,
-    skyEnterMs: 0,
-    infoEnterMs: 0,
-    showEnterMs: 0,
-    hudStr: '',
-    hudUntil: 0,
-    useRealTime: false,
-    simMin: 10*60 + 25,
-    timerSec: 180,
-    timerRun: false,
-    timerLastMs: 0,
-    swMs: 0,
-    swRun: false,
-    swLastMs: 0,
-    snake: { body: [[10,4],[9,4],[8,4]], dir: [1,0], food: [24,3], tick: 0, score: 0 },
-    slide: { oldS:'', newS:'', start:0, dur:220, dir:1 },
-    usbAnimUntil: 0,
-    usbAnimPlug: true,
-    holdPct: 0,
-    rebootHold: false
-  };
-
-  function getClockTime(){
-    if (state.useRealTime) {
-      const d = new Date();
-      return { y:d.getFullYear(), mo:d.getMonth()+1, dt:d.getDate(), dw:d.getDay(), h:d.getHours(), m:d.getMinutes(), s:d.getSeconds() };
-    }
-    const total = ((state.simMin % 1440) + 1440) % 1440;
-    const h = Math.floor(total / 60), m = total % 60;
-    const s = Math.floor(performance.now() / 1000) % 60;
-    return { y:2026, mo:12, dt:22, dw:2, h, m, s };
-  }
-
-  function startSlide(oldS, newS, dir=1){
-    state.slide = { oldS, newS, start: performance.now(), dur: 220, dir };
-  }
-  function showHud(str, dur=1300){
-    state.hudStr = str;
-    state.hudUntil = performance.now() + dur;
-  }
-
-  function isNight(h, m){ return (h >= 23 || h < 6 || (h === 6 && m < 30)); }
-  function baseBrightness(h, m){
-    if (!state.usb) return 0;
-    if (state.brtSetting > 0) return state.brtSetting - 1;
-    if (!state.smart) return 2; // steady APP_AUTO_BRT_DAY when Smart Clock is OFF
-    if (h >= 23 || h < 6 || (h === 6 && m < 30)) return 0;
-    if (h < 9) return 1;
-    if (h < 19 || (h === 19 && m < 30)) return 2;
-    return 1;
-  }
-
-  function updatePills(){
-    document.getElementById('pillScreen').textContent = 'SCREEN: ' + state.screen;
-    document.getElementById('pillFace').textContent = 'FACE: ' + FACE_NAMES[state.face];
-    document.getElementById('pillPower').textContent = state.usb ? 'USB 5V' : 'ON BATTERY';
-    const pa = document.getElementById('pillAlarm');
-    if (state.alarmRinging) { pa.style.display='inline-block'; pa.textContent='ALARM '+state.alarmRinging+' RINGING'; }
-    else if (state.snoozeMin > 0) { pa.style.display='inline-block'; pa.textContent='SNOOZE '+state.snoozeMin+'M'; }
-    else pa.style.display='none';
-    document.getElementById('pillModBrt').textContent = 'MOD BRT: [' + modBrt.join(',') + ']';
-
-    const hints = {
-      CLOCK: 'Clock Home: ↓ DATE · ↑ TEMP · INPUT SKY · AUTO Bright · MENU Open · Hold ↑ Face',
-      INFO: 'INFO: ↓/↑ Next/Prev Page (DATE/TEMP/ALARMS/POWER/MOON) · MENU Back',
-      SKY: 'SKY: ↑/↓ Scrub ±1h · MENU/INPUT Back',
-      TOP_MENU: 'TOP MENU: ↓/↑ Scroll · INPUT Enter · MENU Home',
-      SUB_ALRMS: 'ALARMS: ↓/↑ Select · INPUT Toggle · MENU Back',
-      SUB_SHOW: 'SHOWS (44): ↓/↑ Browse · INPUT Play · MENU Back',
-      PLAY_SHOW: 'PLAYING SHOW: ↓/↑ Prev/Next Show · MENU Back',
-      SUB_GAMES: 'GAMES (6): ↓/↑ Browse · INPUT Play · MENU Back',
-      PLAY_GAME: 'SNAKE: ↑/↓/INPUT/AUTO Steer · MENU Exit',
-      SYS_STATS: 'PC STATS: ↓/↑ Switch Page (4-QUAD/CPU/GPU/RAM/DISK/NET) · MENU Back',
-      TIMER: 'TIMER: ↑/↓ ±1m · INPUT Start/Pause · MENU Back',
-      STOPWATCH: 'STOPWATCH: INPUT Start/Pause · DOWN Reset · MENU Back',
-      SUB_SETUP: 'SETTINGS (16): ↓/↑ Browse · INPUT Toggle/Preview · MENU Back'
-    };
-    document.getElementById('simHint').textContent = hints[state.screen] || 'Use MENU to go back';
-  }
-
-  // Button handlers (tap & hold)
-  function onTap(b){
-    const now = performance.now();
-    if (state.dispSleep && b !== 'POWER') {
-      state.dispSleep = false;
-      return;
-    }
-    if (state.locked && b !== 'MENU') {
-      showHud('LOCKED', 1000);
-      return;
-    }
-    if (state.alarmRinging) {
-      if (b !== 'POWER') {
-        state.alarmRinging = 0;
-        state.snoozeMin = 5;
-        showHud('Z z Z', 2000);
-      } else {
-        showHud('HOLD 3S STOP', 1200);
-      }
-      updatePills();
-      return;
-    }
-    switch (state.screen) {
-      case 'CLOCK':
-        if (b === 'MENU') { state.screen='TOP_MENU'; state.topIdx=0; startSlide('CLOCK', TOP_MENU[0], 1); }
-        else if (b === 'DOWN') { state.screen='INFO'; state.infoPage=0; state.infoEnterMs=now; startSlide('CLOCK','DATE',1); }
-        else if (b === 'UP') { state.screen='INFO'; state.infoPage=1; state.infoEnterMs=now; startSlide('CLOCK','TEMP',1); }
-        else if (b === 'INPUT') { state.screen='SKY'; state.skyHrOff=0; state.skyEnterMs=now; }
-        else if (b === 'AUTO') {
-          if (!state.usb) { showHud('ON BATTERY', 1200); break; }
-          state.brtSetting = (state.brtSetting >= 16) ? 0 : (state.brtSetting + 1);
-          showHud(state.brtSetting === 0 ? 'AUTO BRT' : ('B:' + String(state.brtSetting).padStart(2,'0')), 1100);
-        }
-        else if (b === 'POWER') { state.dispSleep = !state.dispSleep; }
-        break;
-      case 'INFO':
-        if (b === 'DOWN') { const o=INFO_LABELS[state.infoPage]; state.infoPage=(state.infoPage+1)%5; state.infoEnterMs=now; startSlide(o,INFO_LABELS[state.infoPage],1); }
-        else if (b === 'UP') { const o=INFO_LABELS[state.infoPage]; state.infoPage=(state.infoPage+4)%5; state.infoEnterMs=now; startSlide(o,INFO_LABELS[state.infoPage],-1); }
-        else state.screen='CLOCK';
-        break;
-      case 'SKY':
-        if (b === 'UP') state.skyHrOff = (state.skyHrOff + 1) % 24;
-        else if (b === 'DOWN') state.skyHrOff = (state.skyHrOff + 23) % 24;
-        else state.screen='CLOCK';
-        break;
-      case 'TOP_MENU':
-        if (b === 'DOWN') { const o=TOP_MENU[state.topIdx]; state.topIdx=(state.topIdx+1)%9; startSlide(o,TOP_MENU[state.topIdx],1); }
-        else if (b === 'UP') { const o=TOP_MENU[state.topIdx]; state.topIdx=(state.topIdx+8)%9; startSlide(o,TOP_MENU[state.topIdx],-1); }
-        else if (b === 'MENU' || b === 'POWER') state.screen='CLOCK';
-        else if (b === 'INPUT') {
-          if (!state.usb && (state.topIdx===3 || state.topIdx===4 || state.topIdx===5)) { showHud('ON BATTERY', 1400); break; }
-          state.subIdx = 0;
-          if (state.topIdx===0) state.screen='SUB_ALRMS';
-          else if (state.topIdx===1) state.screen='TIMER';
-          else if (state.topIdx===2) state.screen='STOPWATCH';
-          else if (state.topIdx===3) state.screen='SUB_GAMES';
-          else if (state.topIdx===4) state.screen='SUB_SHOW';
-          else if (state.topIdx===5) { state.screen='SYS_STATS'; state.sysPage=0; }
-          else if (state.topIdx===6) { state.screen='INFO'; state.infoPage=0; state.infoEnterMs=now; }
-          else if (state.topIdx===7) { state.screen='SKY'; state.skyHrOff=0; state.skyEnterMs=now; }
-          else state.screen='SUB_SETUP';
-        }
-        break;
-      case 'SUB_ALRMS':
-        if (b==='DOWN') state.subIdx=(state.subIdx+1)%4;
-        else if (b==='UP') state.subIdx=(state.subIdx+3)%4;
-        else if (b==='INPUT') {
-          if (state.subIdx < 3) {
-            state.alarmArmed[state.subIdx] = !state.alarmArmed[state.subIdx];
-            showHud('AL'+(state.subIdx+1)+(state.alarmArmed[state.subIdx]?' ON':' OFF'), 1000);
-          } else showHud('CHIME TOGGLED', 1000);
-        } else state.screen='TOP_MENU';
-        break;
-      case 'SUB_SHOW':
-        if (b==='DOWN') state.subIdx=(state.subIdx+1)%SHOWS_LIST.length;
-        else if (b==='UP') state.subIdx=(state.subIdx+SHOWS_LIST.length-1)%SHOWS_LIST.length;
-        else if (b==='INPUT') { state.screen='PLAY_SHOW'; state.showEnterMs=now; }
-        else state.screen='TOP_MENU';
-        break;
-      case 'PLAY_SHOW':
-        if (b==='DOWN') { state.subIdx=(state.subIdx+1)%SHOWS_LIST.length; state.showEnterMs=now; }
-        else if (b==='UP') { state.subIdx=(state.subIdx+SHOWS_LIST.length-1)%SHOWS_LIST.length; state.showEnterMs=now; }
-        else state.screen='SUB_SHOW';
-        break;
-      case 'SUB_GAMES':
-        if (b==='DOWN') state.subIdx=(state.subIdx+1)%GAMES_LIST.length;
-        else if (b==='UP') state.subIdx=(state.subIdx+GAMES_LIST.length-1)%GAMES_LIST.length;
-        else if (b==='INPUT') {
-          if (state.subIdx === 0) {
-            state.snake = { body:[[10,4],[9,4],[8,4]], dir:[1,0], food:[24,3], tick:0, score:0 };
-            state.screen = 'PLAY_GAME';
-          } else showHud('PLAYING '+GAMES_LIST[state.subIdx], 1300);
-        } else state.screen='TOP_MENU';
-        break;
-      case 'PLAY_GAME':
-        if (b==='UP' && state.snake.dir[1]!==1) state.snake.dir=[0,-1];
-        else if (b==='DOWN' && state.snake.dir[1]!==-1) state.snake.dir=[0,1];
-        else if (b==='INPUT' && state.snake.dir[0]!==1) state.snake.dir=[-1,0];
-        else if (b==='AUTO' && state.snake.dir[0]!==-1) state.snake.dir=[1,0];
-        else if (b==='MENU' || b==='POWER') state.screen='SUB_GAMES';
-        break;
-      case 'SYS_STATS':
-        if (b==='DOWN') state.sysPage=(state.sysPage+1)%6;
-        else if (b==='UP') state.sysPage=(state.sysPage+5)%6;
-        else state.screen='TOP_MENU';
-        break;
-      case 'TIMER':
-        if (b==='UP') state.timerSec = Math.min(3599, state.timerSec + 60);
-        else if (b==='DOWN') state.timerSec = Math.max(0, state.timerSec - 60);
-        else if (b==='INPUT') { state.timerRun = !state.timerRun; state.timerLastMs = now; }
-        else state.screen='TOP_MENU';
-        break;
-      case 'STOPWATCH':
-        if (b==='INPUT') { state.swRun = !state.swRun; state.swLastMs = now; }
-        else if (b==='DOWN') { state.swMs = 0; state.swRun = false; }
-        else state.screen='TOP_MENU';
-        break;
-      case 'SUB_SETUP':
-        if (b==='DOWN') state.subIdx=(state.subIdx+1)%SETTINGS_LIST.length;
-        else if (b==='UP') state.subIdx=(state.subIdx+SETTINGS_LIST.length-1)%SETTINGS_LIST.length;
-        else if (b==='INPUT') {
-          if (state.subIdx===2) { state.fmt24=!state.fmt24; document.getElementById('chk24h').checked=state.fmt24; showHud(state.fmt24?'24 HOUR':'12 HOUR', 1000); }
-          else if (state.subIdx===4) { state.sound=!state.sound; showHud(state.sound?'SOUND ON':'SOUND OFF', 1000); }
-          else if (state.subIdx===5) { state.locked=!state.locked; showHud(state.locked?'LOCK ON':'LOCK OFF', 1000); }
-          else if (state.subIdx===7) { state.smart=!state.smart; document.getElementById('chkSmart').checked=state.smart; showHud(state.smart?'SMART ON':'SMART OFF', 1000); }
-          else if (state.subIdx===8) { state.spdIdx=(state.spdIdx+1)%4; showHud(SPD_NAMES[state.spdIdx], 1000); }
-          else if (state.subIdx===9) { state.fxIdx=(state.fxIdx+1)%5; showHud(FX_NAMES[state.fxIdx], 1000); }
-          else if (state.subIdx===10) { state.fontIdx=(state.fontIdx+1)%8; showHud(FONT_NAMES[state.fontIdx], 1000); }
-          else if (state.subIdx===14) showHud('HW TEST OK', 1500);
-          else if (state.subIdx===15) showHud('REV 3.0 DEV', 1500);
-          else showHud('SAVED', 900);
-        } else state.screen='TOP_MENU';
-        break;
-    }
-    updatePills();
-  }
-
-  function onHold(b){
-    if (b === 'MENU') {
-      state.locked = !state.locked;
-      showHud(state.locked ? 'LOCKED' : 'UNLOCKED', 1300);
-    } else if (b === 'UP' && state.screen === 'CLOCK') {
-      state.face = (state.face + 1) % FACE_NAMES.length;
-      showHud(FACE_NAMES[state.face], 900);
-    } else if (b === 'POWER') {
-      if (state.alarmRinging) { state.alarmRinging = 0; showHud('ALARM OFF', 1800); }
-      else if (state.snoozeMin > 0) { state.snoozeMin = 0; showHud('SNOOZE OFF', 1600); }
-      else showHud('REBOOTING', 1500);
-    }
-    updatePills();
-  }
-
-  // Wire physical buttons with tap vs hold progress bar
+  const BTN_MAP = { MENU: 0, DOWN: 1, UP: 2, INPUT: 3, AUTO: 4, POWER: 5 };
   document.querySelectorAll('.hw-btn').forEach(btn => {
-    const b = btn.dataset.btn;
-    const bar = btn.querySelector('.hold-bar');
-    let timer = null, raf = null, startT = 0, fired = false;
-    const holdDur = (b === 'POWER') ? 3000 : (b === 'MENU' ? 2000 : 800);
-    const down = (e) => {
-      e.preventDefault();
-      btn.classList.add('pressed');
-      startT = performance.now(); fired = false;
-      const tickBar = () => {
-        if (!timer) return;
-        const p = Math.min(1, (performance.now() - startT) / holdDur);
-        bar.style.width = (p * 100) + '%';
-        if (b === 'POWER' && state.alarmRinging) state.holdPct = p;
-        if (p < 1) raf = requestAnimationFrame(tickBar);
-      };
-      timer = setTimeout(() => { fired = true; bar.style.width='0%'; state.holdPct=0; onHold(b); timer=null; }, holdDur);
-      raf = requestAnimationFrame(tickBar);
-    };
-    const up = () => {
-      btn.classList.remove('pressed');
-      if (raf) cancelAnimationFrame(raf);
-      bar.style.width = '0%'; state.holdPct = 0;
-      if (timer) { clearTimeout(timer); timer = null; if (!fired) onTap(b); }
-    };
-    btn.addEventListener('pointerdown', down);
-    btn.addEventListener('pointerup', up);
-    btn.addEventListener('pointerleave', up);
-    btn.addEventListener('pointercancel', up);
+    const id = BTN_MAP[btn.dataset.btn];
+    const down = (e) => { e.preventDefault(); if (sim) sim._sim_set_btn(id, 1); btn.classList.add('pressed'); };
+    const up   = (e) => { e.preventDefault(); if (sim) sim._sim_set_btn(id, 0); btn.classList.remove('pressed'); };
+    btn.addEventListener('mousedown', down);
+    btn.addEventListener('mouseup', up);
+    btn.addEventListener('mouseleave', up);
+    btn.addEventListener('touchstart', down, {passive:false});
+    btn.addEventListener('touchend', up, {passive:false});
   });
 
-  // Keyboard shortcuts
+  const KEY_MAP = { KeyM: 0, ArrowDown: 1, ArrowUp: 2, Enter: 3, KeyA: 4, KeyP: 5 };
   window.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'INPUT') return;
-    if (e.key==='m'||e.key==='M'||e.key==='Escape') onTap('MENU');
-    else if (e.key==='ArrowDown') { e.preventDefault(); onTap('DOWN'); }
-    else if (e.key==='ArrowUp') { e.preventDefault(); onTap('UP'); }
-    else if (e.key==='Enter') onTap('INPUT');
-    else if (e.key==='a'||e.key==='A') onTap('AUTO');
-    else if (e.key==='p'||e.key==='P') onTap('POWER');
+    if (e.code in KEY_MAP && !e.repeat) {
+      e.preventDefault();
+      if (sim) sim._sim_set_btn(KEY_MAP[e.code], 1);
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code in KEY_MAP) {
+      if (sim) sim._sim_set_btn(KEY_MAP[e.code], 0);
+    }
   });
 
-  // Scenario pills
-  document.querySelectorAll('.sc-btn[data-sc]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const sc = btn.dataset.sc;
-      state.dispSleep = false;
-      if (sc === 'clock') state.screen='CLOCK';
-      else if (sc === 'sky') { state.screen='SKY'; state.skyHrOff=0; state.skyEnterMs=performance.now(); }
-      else if (sc === 'moon') { state.screen='INFO'; state.infoPage=4; state.infoEnterMs=performance.now(); }
-      else if (sc === 'alarm') { state.alarmRinging=1; state.screen='CLOCK'; }
-      else if (sc === 'shows') { state.usb=true; state.screen='SUB_SHOW'; state.subIdx=SHOWS_LIST.length-1; }
-      else if (sc === 'snake') { state.usb=true; state.snake={body:[[10,4],[9,4],[8,4]],dir:[1,0],food:[24,3],tick:0,score:0}; state.screen='PLAY_GAME'; }
-      else if (sc === 'stats') { state.usb=true; state.screen='SYS_STATS'; state.sysPage=0; }
-      else if (sc === 'timer') { state.screen='TIMER'; }
-      else if (sc === 'settings') { state.screen='SUB_SETUP'; state.subIdx=0; }
-      else if (sc === 'usbcut') {
-        state.usb = !state.usb;
-        state.usbAnimPlug = state.usb;
-        state.usbAnimUntil = performance.now() + (state.usb ? 1800 : 1400);
+  timeSlider.addEventListener('input', () => { liveTime = false; manualMin = parseInt(timeSlider.value, 10); });
+  document.getElementById('btnLiveTime').addEventListener('click', () => { liveTime = true; });
+  document.querySelectorAll('.sc-btn[data-sc]').forEach(b => {
+    b.addEventListener('click', () => {
+      if (!sim) return;
+      const sc = b.dataset.sc;
+      if (sc === 'usbcut') usbOn = !usbOn;
+      else if (sc === 'alarm') {
+        const ring = pillAlarm.style.display === 'none';
+        sim._sim_trigger_alarm(ring ? 1 : 0);
+        pillAlarm.style.display = ring ? 'inline-block' : 'none';
+      } else if (sc === 'stats') {
+        sim._sim_set_pc_stats(1, 42, 35, 64, 48, simMs);
       }
-      updatePills();
     });
   });
 
-  // Extra controls
-  const chk24 = document.getElementById('chk24h');
-  const chkSmart = document.getElementById('chkSmart');
-  const slider = document.getElementById('timeSlider');
-  const timeLbl = document.getElementById('timeLabel');
-  chk24.addEventListener('change', () => { state.fmt24 = chk24.checked; });
-  chkSmart.addEventListener('change', () => { state.smart = chkSmart.checked; });
-  slider.addEventListener('input', () => {
-    state.useRealTime = false;
-    state.simMin = parseInt(slider.value, 10);
-    const h = Math.floor(state.simMin/60), m = state.simMin%60;
-    timeLbl.textContent = String(h).padStart(2,'0') + ':' + String(m).padStart(2,'0');
+  createTankClockSim().then(instance => {
+    sim = instance;
+    sim._sim_init(0);
+    syncEnvAndTime();
+    requestAnimationFrame(loop);
   });
-  document.getElementById('btnLiveTime').addEventListener('click', () => {
-    state.useRealTime = true;
-    const d = new Date();
-    slider.value = d.getHours()*60 + d.getMinutes();
-    timeLbl.textContent = 'LIVE';
-  });
-
-  // Main render loop (smooth ~30 fps for zero CPU waste)
-  function renderFrame(now){
-    clearFb();
-    const t = getClockTime();
-    const bBase = baseBrightness(t.h, t.m);
-    modBrt = [bBase, bBase, bBase, bBase, bBase];
-    const animOk = state.usb && !(state.smart && isNight(t.h, t.m));
-    const dispHr = state.fmt24 ? t.h : ((t.h % 12) ? (t.h % 12) : 12);
-
-    // Update timers
-    if (state.timerRun && now - state.timerLastMs >= 1000) {
-      state.timerLastMs = now;
-      if (state.timerSec > 0) state.timerSec--;
-      else { state.timerRun = false; showHud('DONE!!', 2200); }
-    }
-    if (state.swRun) {
-      state.swMs += (now - state.swLastMs);
-      state.swLastMs = now;
-    }
-
-    // Priority overlays
-    if (now < state.usbAnimUntil) {
-      drawCentered(state.usbAnimPlug ? 'USB IN' : 'ON BAT');
-    } else if (now < state.hudUntil) {
-      drawCentered(state.hudStr);
-    } else if (state.holdPct > 0 && state.alarmRinging) {
-      drawCentered('STOP');
-      const fill = Math.round(state.holdPct * 40);
-      for (let c=0;c<fill;c++) px(c,7);
-    } else if (state.screen === 'CLOCK') {
-      const hm = String(dispHr).padStart(2,'0') + ':' + String(t.m).padStart(2,'0');
-      const anyAl = state.alarmArmed.some(Boolean) || state.alarmRinging || state.snoozeMin>0;
-      const alId = state.alarmRinging || (state.alarmArmed[0]?1:(state.alarmArmed[1]?2:(state.alarmArmed[2]?3:0)));
-      if (state.face === 0) {
-        if (state.usb) drawAC(0, 0, Math.floor(now/250));
-        else drawBat(0, 0);
-        const ry = anyAl ? 0 : 1;
-        if (!state.fmt24) {
-          if (t.h < 12) drawSun3x3(6, ry + 1, animOk && ((Math.floor(now/800)&1)===1));
-          else {
-            const mp = moonPhase(t.y, t.mo, t.dt, t.h, t.m);
-            drawMoon3x3(6, ry + 1, mp.oct, !animOk || ((Math.floor(now/1000)&1)===0));
-          }
-        }
-        if (anyAl && alId) drawBell4H(0, 4, alId, state.alarmRinging>0, now);
-        drawText(10, 0, hm);
-      } else if (state.face === 1) {
-        drawText(1, 0, hm);
-        draw3x4(32, 3, D34[Math.floor(t.s/10)]);
-        draw3x4(36, 3, D34[t.s%10]);
-      } else if (state.face === 2) {
-        if ((Math.floor(now/1000)%6) < 4) drawCentered(hm);
-        else drawCentered('24.5C');
-        if (anyAl && alId) drawBell4H(31, 2, alId, state.alarmRinging>0, now);
-      } else if (state.face === 3) {
-        drawText(1, 0, hm);
-        if (anyAl && alId) drawBell4H(31, 1, alId, state.alarmRinging>0, now);
-        const spx = Math.min(40, Math.floor(((t.s*1000 + (now%1000))*40)/60000));
-        for (let c=0;c<spx;c++) px(c,7);
-      } else if (state.face === 4) {
-        const digs = [Math.floor(dispHr/10),dispHr%10,Math.floor(t.m/10),t.m%10,Math.floor(t.s/10),t.s%10];
-        const xs = [10,14,20,24,30,34];
-        for (let d=0;d<6;d++) for (let b=0;b<4;b++) if (digs[d]&(1<<b)) { px(xs[d],7-b*2); px(xs[d]+1,7-b*2); }
-        if (anyAl && alId) drawBell4H(0, 2, alId, state.alarmRinging>0, now);
-        px(18,7); px(28,7);
-      } else if (state.face === 5) {
-        if ((Math.floor(now/1000)%6) < 4) drawCentered(hm);
-        else drawCentered('TUE ' + String(t.dt).padStart(2,'0'));
-      } else if (state.face === 6) {
-        if (t.m===0) drawCentered(dispHr+' OCK');
-        else if (t.m===15) drawCentered('QTR '+dispHr);
-        else if (t.m===30) drawCentered('HLF '+dispHr);
-        else if (t.m===45) drawCentered('15T '+((dispHr%12)+1));
-        else drawCentered(hm);
-      } else {
-        drawText(1, 0, hm);
-        if (anyAl && alId) drawBell4H(31, 1, alId, state.alarmRinging>0, now);
-        if (!animOk) { for (let c=0;c<40;c+=2) px(c,7); }
-        else {
-          const head = Math.floor(((now%1000)*40)/1000);
-          for (let c=0;c<40;c++) { const d=(head-c+40)%40; if (d===0||d===1||d===3) px(c,7); }
-        }
-      }
-    } else if (state.screen === 'SKY') {
-      const sh = (t.h + state.skyHrOff) % 24;
-      const isDay = sh >= 6 && sh < 18;
-      const halfMins = isDay ? (sh - 6)*60 + t.m : ((sh + 6) % 12)*60 + t.m;
-      const xTgt = Math.min(38, 1 + Math.floor((halfMins * 37) / 720));
-      const el = now - state.skyEnterMs;
-      const xCur = (state.usb && el < 800) ? (1 + Math.floor(((xTgt - 1) * el) / 800)) : xTgt;
-      const uc = xCur - 19;
-      const yCur = Math.floor((uc*uc*6)/361);
-      // Tracking dots
-      for (let x=1; x<xCur-2; x+=3) {
-        const u = x - 19; px(x, Math.floor((u*u*6)/361));
-      }
-      // Evening-to-night progressive starfield
-      if (!isDay) {
-        const SX = [2,6,10,14,24,28,32,36,5,34], SY = [1,0,2,0,0,2,0,1,4,4];
-        let nStars = 10;
-        if (sh===18) nStars = 2 + Math.floor(t.m/20);
-        else if (sh===19) nStars = 5 + Math.floor(t.m/12);
-        else if (sh===4) nStars = 9 - Math.floor(t.m/15);
-        else if (sh===5) nStars = 5 - Math.floor(t.m/12);
-        for (let i=0;i<nStars;i++) {
-          const sx=SX[i], sy=SY[i];
-          if (sx>=xCur-2 && sx<=xCur+2 && sy>=yCur-2 && sy<=yCur+2) continue;
-          if (sx>=17 && sx<=21 && sy>=4) continue;
-          if (!animOk || (((Math.floor(now/250) + i*3) & 7) !== 0)) px(sx, sy);
-        }
-      }
-      // Dynamic per-module brightness sweep
-      const peak = Math.min(15, bBase + (state.usb ? (isDay ? 4 : 2) : 0));
-      for (let m=0;m<5;m++) {
-        const d = Math.abs((m*8+4) - xCur);
-        modBrt[m] = Math.max(Math.max(0, bBase-1), Math.min(15, peak - Math.floor(d/6)));
-      }
-      // Compact bust (rows 5..7)
-      px(19,5); px(19,6); px(19,7);
-      px(18, xCur<17 ? 5 : 6);
-      px(20, xCur>21 ? 5 : 6);
-      if (isDay) drawSun3x3(xCur, yCur, animOk && ((Math.floor(now/800)&1)===1));
-      else {
-        const mp = moonPhase(t.y, t.mo, t.dt, t.h, t.m);
-        drawMoon3x3(xCur, yCur, mp.oct, !animOk || ((Math.floor(now/1000)&1)===0));
-      }
-      document.getElementById('pillModBrt').textContent = 'MOD BRT: [' + modBrt.join(',') + ']';
-    } else if (state.screen === 'INFO') {
-      if (state.infoPage === 0) drawOrScroll('TUESDAY 22 DECEMBER 2026', now);
-      else if (state.infoPage === 1) drawOrScroll('TEMP 24.5C H:26.0 L:21.5 MCU 29.2C', now);
-      else if (state.infoPage === 2) drawOrScroll(state.snoozeMin ? ('SNOOZE '+state.snoozeMin+'M') : (state.alarmArmed[0]?'AL1 07:00A':'ALARMS OFF'), now);
-      else if (state.infoPage === 3) drawOrScroll(state.usb ? 'USB IN' : 'ON BATTERY', now);
-      else {
-        const mp = moonPhase(t.y, t.mo, t.dt, t.h, t.m);
-        if (now - state.infoEnterMs < 2500) {
-          drawMoonDisc8x8(1, mp.q);
-          drawText(15, 0, mp.pct + '%');
-        } else drawOrScroll(mp.name + ' ' + mp.pct + '% D' + mp.age + '/29', now);
-      }
-    } else if (state.screen === 'TOP_MENU') {
-      const el = now - state.slide.start;
-      if (el < state.slide.dur) {
-        const p = el / state.slide.dur;
-        const shift = Math.round(p * 8) * state.slide.dir;
-        drawCentered(state.slide.oldS, -shift);
-        drawCentered(TOP_MENU[state.topIdx], (8 * state.slide.dir) - shift);
-      } else drawOrScroll(TOP_MENU[state.topIdx], now);
-    } else if (state.screen === 'SUB_ALRMS') {
-      drawOrScroll(ALARMS_LIST[state.subIdx], now);
-    } else if (state.screen === 'SUB_SHOW') {
-      drawOrScroll(SHOWS_LIST[state.subIdx][0], now);
-    } else if (state.screen === 'PLAY_SHOW') {
-      const name = SHOWS_LIST[state.subIdx][0];
-      if (name === 'LUNAR CYCLE') {
-        const q = Math.floor((now / 28) % 256);
-        drawMoonDisc8x8(16, q);
-      } else if (name === 'RAIN' || name === 'MATRIX') {
-        for (let c=0;c<40;c+=2) {
-          const y = Math.floor((now/(name==='RAIN'?70:110) + c*3.7) % 10);
-          if (y<8) px(c,y);
-          if (name==='MATRIX' && y>0 && y<9) px(c,y-1);
-        }
-      } else if (name === 'WAVE' || name === 'HORIZON') {
-        for (let c=0;c<40;c++) {
-          const y = Math.round(3.5 + 3*Math.sin(c*0.32 + now*0.006));
-          px(c, y);
-        }
-      } else if (name === 'SCANNER') {
-        const hx = Math.round(19.5 + 18*Math.sin(now*0.004));
-        for (let r=1;r<7;r++) { px(hx,r); px(hx-1,r); }
-      } else if (name === 'EQUALIZER') {
-        for (let c=0;c<40;c+=3) {
-          const h = 1 + Math.floor(Math.abs(Math.sin(now*0.005 + c*0.6))*7);
-          for (let r=8-h;r<8;r++) { px(c,r); px(c+1,r); }
-        }
-      } else if (name === 'ECG') {
-        const head = Math.floor((now/40)%40);
-        for (let c=0;c<40;c++) {
-          const d = (c - head + 40) % 40;
-          let y = 5;
-          if (d===2) y=4; else if (d===3) y=1; else if (d===4) y=7; else if (d===5) y=3;
-          px(c, y);
-        }
-      } else if (name === 'STARS' || name === 'FIREFLIES') {
-        for (let i=0;i<16;i++) {
-          if (((Math.floor(now/220) + i*5)&3) !== 0) px((i*17+3)%40, (i*11+1)%8);
-        }
-      } else if (name === 'AQUARIUM') {
-        const fx = Math.floor((now/120)%44) - 4;
-        px(fx+2,3); px(fx+3,3); px(fx+1,4); px(fx+2,4); px(fx+3,4); px(fx,3); px(fx,5);
-        const f2 = 42 - Math.floor((now/160)%46);
-        px(f2,6); px(f2+1,6); px(f2+2,5); px(f2+2,7);
-      } else {
-        drawOrScroll(name, now);
-      }
-    } else if (state.screen === 'SUB_GAMES') {
-      drawOrScroll(GAMES_LIST[state.subIdx], now);
-    } else if (state.screen === 'PLAY_GAME') {
-      if (now - state.snake.tick > 150) {
-        state.snake.tick = now;
-        const h = state.snake.body[0];
-        const nh = [(h[0]+state.snake.dir[0]+40)%40, (h[1]+state.snake.dir[1]+8)%8];
-        state.snake.body.unshift(nh);
-        if (nh[0]===state.snake.food[0] && nh[1]===state.snake.food[1]) {
-          state.snake.score++;
-          state.snake.food = [(nh[0]+13)%40, (nh[1]+5)%8];
-        } else state.snake.body.pop();
-      }
-      state.snake.body.forEach(([sx,sy]) => px(sx,sy));
-      if ((Math.floor(now/200)&1)===0) px(state.snake.food[0], state.snake.food[1]);
-    } else if (state.screen === 'SYS_STATS') {
-      const cpu = Math.round(32 + 18*Math.sin(now*0.001));
-      const ram = 64, dsk = 41;
-      if (state.sysPage === 0) {
-        draw3x4(0,0,SYSLBL[0]); for (let i=0;i<Math.round(cpu*14/100);i++) px(5+i,1); px(18,2);
-        draw3x4(21,0,SYSLBL[1]); for (let i=0;i<Math.round(ram*14/100);i++) { px(26+i,1); px(26+i,2); } px(39,2);
-        draw3x4(0,4,SYSLBL[2]); for (let i=0;i<Math.round(dsk*14/100);i++) px(5+i,5); px(18,6);
-        draw3x4(21,4,SYSLBL[3]); for (let i=0;i<7;i++) px(26+i,6); px(39,6);
-      } else if (state.sysPage === 1) drawCentered('CPU '+cpu+'%');
-      else if (state.sysPage === 2) drawCentered('GPU 48%');
-      else if (state.sysPage === 3) drawCentered('RAM '+ram+'%');
-      else if (state.sysPage === 4) drawCentered('DSK '+dsk+'%');
-      else drawCentered('NET 12M');
-    } else if (state.screen === 'TIMER') {
-      const mm = String(Math.floor(state.timerSec/60)).padStart(2,'0');
-      const ss = String(state.timerSec%60).padStart(2,'0');
-      drawCentered('T ' + mm + ':' + ss);
-    } else if (state.screen === 'STOPWATCH') {
-      const ts = state.swMs / 1000;
-      const mm = String(Math.floor(ts/60)).padStart(2,'0');
-      const ss = String(Math.floor(ts%60)).padStart(2,'0');
-      const d = Math.floor((ts*10)%10);
-      drawCentered(mm + ':' + ss + '.' + d);
-    } else if (state.screen === 'SUB_SETUP') {
-      drawOrScroll(SETTINGS_LIST[state.subIdx], now);
-    }
-
-    flush();
-    requestAnimationFrame(renderFrame);
-  }
-  updatePills();
-  requestAnimationFrame(renderFrame);
 })();
 </script>
 </body>
