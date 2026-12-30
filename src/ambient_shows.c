@@ -12,6 +12,7 @@
 #include "config.h"
 #include "max7219.h"
 #include "mini_games.h"
+#include <math.h>
 #include <string.h>
 
 #define W 40
@@ -49,8 +50,10 @@ static uint8_t star_x[STAR_N], star_y[STAR_N], star_ph[STAR_N];
 
 // New shows state (P12)
 static uint8_t fire_h[H + 1][W];
-static int16_t mtx_y[W];
-static uint8_t mtx_spd[W], mtx_len[W];
+#define MTX_LANES 13
+static int16_t mtx_y[MTX_LANES];
+static uint8_t mtx_spd[MTX_LANES], mtx_len[MTX_LANES];
+static uint8_t mtx_glyph[MTX_LANES][H];
 static uint8_t ant_g[H][W];
 static uint8_t ant_x, ant_y, ant_dir, ant_stall;
 static uint16_t ant_moves, ant_last_pop;
@@ -85,9 +88,10 @@ static void srt_reset(void) {
     srt_i = 0; srt_j = 0; srt_lo = 0; srt_hi = W - 1; srt_dir = 1; srt_phase = 0;
 }
 
-// Rain (Q8 fixed point y for silky 60 FPS motion)
+// Rain (Q8 fixed point y for slanted raindrops + ground splashes)
 static int32_t rain_y_q8[W];
 static uint8_t rain_spd_q8[W];
+static uint8_t rain_splash[W];
 
 // Life
 static uint8_t life_grid[H][W];
@@ -100,11 +104,168 @@ static int32_t sak_x_q8[SAKURA_PETALS], sak_y_q8[SAKURA_PETALS];
 // Neko (Q8 x position)
 static int32_t neko_x_q8 = 0;
 
-// Bounce (Single-LED DVD corner-hit)
-static int8_t  bnc_x = 0, bnc_y = 0, bnc_dx = 1, bnc_dy = 1;
-static uint8_t bnc_shade_idx = 0;
+static uint32_t pnd_ph[10];
+static uint16_t pnd_freq[10];
+
+// Bounce (Single-LED dynamic Q8 velocity + wall boost, steady intensity)
+static int32_t bnc_x_q8 = 0, bnc_y_q8 = 0, bnc_vx_q8 = 55, bnc_vy_q8 = 32;
 static uint32_t bnc_corner_until_ms = 0;
-static const uint8_t BNC_SHADES[6] = {0x01, 0x04, 0x08, 0x02, 0x06, 0x0C};
+
+// Newton's Cradle rigid-body pendulum physics state (Q16 radians)
+static int32_t crd_th[5];
+static int32_t crd_om[5];
+static int32_t crd_rest_q16 = 62500;
+static int32_t crd_air_q16  = 32;
+static int32_t crd_piv_q16  = 80;
+static uint8_t crd_side     = 0; // 0 = start from left, 1 = start from right
+static uint8_t crd_idle_cnt = 0;
+static uint8_t crd_hit_flash = 0;
+
+static int32_t crd_sin_q16(int32_t x) {
+    // 3-term Taylor sin(x) for |x| <= 1.3 rad in Q16
+    int64_t x2 = ((int64_t)x * x) >> 16;
+    int64_t x3 = (x2 * x) >> 16;
+    int64_t x5 = (x3 * x2) >> 16;
+    return (int32_t)(x - (x3 / 6) + (x5 / 120));
+}
+
+static int32_t crd_cos_q16(int32_t x) {
+    int64_t x2 = ((int64_t)x * x) >> 16;
+    int64_t x4 = (x2 * x2) >> 16;
+    return (int32_t)(65536 - (x2 >> 1) + (x4 / 24));
+}
+
+static void crd_launch(uint8_t side) {
+    memset(crd_th, 0, sizeof(crd_th));
+    memset(crd_om, 0, sizeof(crd_om));
+    crd_side      = side & 1u;
+    crd_idle_cnt  = 0;
+    crd_hit_flash = 0;
+    crd_rest_q16  = (int32_t)(59500u + (next_rng() % 4500u)); // 0.908..0.977 restitution
+    crd_air_q16   = (int32_t)(16u + (next_rng() % 48u));      // wind resistance
+    crd_piv_q16   = (int32_t)(40u + (next_rng() % 120u));     // pivot/bearing loss
+    int32_t pull  = (int32_t)(62000u + (next_rng() % 14000u)); // 0.95..1.16 rad
+    if (crd_side == 0) crd_th[0] = -pull;
+    else               crd_th[4] =  pull;
+}
+
+// Sound wave through medium state
+static uint32_t snd_ph_q8 = 0;
+
+// Math graph plotter state
+static uint8_t gr_sweep = 0;
+static float   gr_phase = 0.0f;
+static uint16_t gr_hold = 0;
+
+static void graph_compute(show_id_t id, float ph, int8_t out_y[W], bool *out_bipolar, int *out_yx) {
+    *out_bipolar = true;
+    *out_yx = 20;
+    for (int x = 0; x < W; x++) {
+        float t = (float)x / (float)(W - 1); // 0.0 .. 1.0
+        int y = 4;
+        switch (id) {
+        case SHOW_GRAPH_SIN: {
+            float v = sinf(t * 12.56637f + ph); // 2 full cycles
+            y = (int)lroundf(3.5f - v * 3.3f);
+        } break;
+        case SHOW_GRAPH_COS: {
+            float v = cosf(t * 12.56637f + ph);
+            y = (int)lroundf(3.5f - v * 3.3f);
+        } break;
+        case SHOW_GRAPH_TAN: {
+            float v = tanf(t * 6.28318f + ph); // 2 asymptote periods
+            if (v > 4.0f) y = -1;
+            else if (v < -4.0f) y = 8;
+            else y = (int)lroundf(3.5f - v * 1.1f);
+        } break;
+        case SHOW_GRAPH_LOG: {
+            *out_bipolar = false;
+            *out_yx = 2;
+            float u = 0.15f + t * 14.0f;
+            float v = (logf(u) - logf(0.15f)) / (logf(14.15f) - logf(0.15f)); // 0..1
+            y = (int)lroundf(7.0f - v * 7.0f);
+        } break;
+        case SHOW_GRAPH_EXP: {
+            *out_bipolar = false;
+            *out_yx = 2;
+            float v = (expf(t * 3.2f) - 1.0f) / (expf(3.2f) - 1.0f); // 0..1
+            y = (int)lroundf(7.0f - v * 7.0f);
+        } break;
+        case SHOW_GRAPH_PARA: {
+            *out_bipolar = false;
+            float u = (t - 0.5f) * 2.0f; // -1..+1
+            y = (int)lroundf(7.0f - (u * u) * 7.0f);
+        } break;
+        case SHOW_GRAPH_SINC: {
+            float u = (t - 0.5f) * 18.0f; // -9..+9
+            float v = (fabsf(u) < 0.05f) ? 1.0f : (sinf(u) / u);
+            y = (int)lroundf(5.5f - v * 5.2f);
+        } break;
+        default: break;
+        }
+        out_y[x] = (int8_t)y;
+    }
+}
+
+static void graph_step(show_id_t id, uint32_t now_ms, uint8_t fb[MAX7219_NUM_MODULES][8]) {
+    s_next_ms = now_ms + 32u;
+    int8_t gy[W];
+    bool bipolar = true;
+    int yx = 20;
+    bool periodic = (id == SHOW_GRAPH_SIN || id == SHOW_GRAPH_COS || id == SHOW_GRAPH_TAN);
+
+    if (gr_sweep < W) {
+        gr_sweep++;
+    } else if (periodic) {
+        gr_phase += 0.14f;
+        if (gr_phase > 6.283185f) gr_phase -= 6.283185f;
+    } else {
+        if (++gr_hold >= 90u) {
+            gr_hold = 0;
+            gr_sweep = 0;
+        }
+    }
+
+    graph_compute(id, gr_phase, gy, &bipolar, &yx);
+
+    // Subtle dotted coordinate axes
+    int ax_y = bipolar ? 4 : 7;
+    if ((s_tick & 1u) == 0u) {
+        for (int x = 0; x < W; x += 4) fb_set(fb, x, ax_y);
+        for (int y = 0; y < H; y += 2) fb_set(fb, yx, y);
+    }
+
+    uint8_t z[MAX7219_NUM_MODULES] = {3, 3, 3, 3, 3};
+    int lim = (gr_sweep < W) ? (int)gr_sweep : W;
+    for (int x = 0; x < lim; x++) {
+        int y = gy[x];
+        if (y >= 0 && y < H) fb_set(fb, x, y);
+        if (x > 0) {
+            int py = gy[x - 1];
+            // Skip connecting across tan(x) asymptote jumps
+            bool asym = (id == SHOW_GRAPH_TAN && ((py < 0 && y >= H) || (py >= H && y < 0) || (py - y > 5) || (y - py > 5)));
+            if (!asym) {
+                int lo = (y < py) ? y : py;
+                int hi = (y > py) ? y : py;
+                if (lo < 0) lo = 0;
+                if (hi >= H) hi = H - 1;
+                for (int r = lo; r <= hi; r++) fb_set(fb, x, r);
+            }
+        }
+    }
+
+    // Highlight active plotter head or traveling tracer dot
+    int head_x = (gr_sweep < W) ? (int)(gr_sweep - 1) : (!periodic ? (int)(gr_hold % (uint16_t)W) : -1);
+    if (head_x >= 0 && head_x < W) {
+        int hy = gy[head_x];
+        if (hy >= 0 && hy < H) {
+            fb_set(fb, head_x, hy);
+            int m = head_x / 8;
+            if (m >= 0 && m < MAX7219_NUM_MODULES) z[m] = 9;
+        }
+    }
+    max7219_set_module_intensities(z);
+}
 
 // Breakout demo state
 static int32_t sb_bx_q8 = 8 * 256, sb_by_q8 = 4 * 256, sb_dx_q8 = 100, sb_dy_q8 = 65;
@@ -140,8 +301,31 @@ static int32_t wrp_x_q8[18], wrp_y_q8[18];
 static int16_t wrp_vx_q8[18], wrp_vy_q8[18];
 
 // Ripples (3 rings)
-static int8_t  rip_x[3], rip_y[3], rip_r[3];
-static bool    rip_act[3];
+// 2D Wave-equation Ripples state (top-down tank with boundary reflection & interference)
+static int16_t rip_u[H][W];
+static int16_t rip_prev[H][W];
+static uint16_t rip_drop_tick = 0;
+
+static inline int32_t rip_sample(int x, int y) {
+    if (x < 0) x = 0; else if (x >= W) x = W - 1;
+    if (y < 0) y = 0; else if (y >= H) y = H - 1;
+    return rip_u[y][x];
+}
+
+static void rip_splash(int cx, int cy, int16_t amp) {
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            int x = cx + dx, y = cy + dy;
+            if (x >= 0 && x < W && y >= 0 && y < H) {
+                int16_t w = (dx == 0 && dy == 0) ? amp : (int16_t)(amp / 2);
+                int32_t v = (int32_t)rip_u[y][x] + w;
+                if (v > 12000) v = 12000;
+                rip_u[y][x] = (int16_t)v;
+                rip_prev[y][x] = (int16_t)v;
+            }
+        }
+    }
+}
 
 // Fireflies (12 boids)
 static int32_t ff_x_q8[12], ff_y_q8[12];
@@ -161,8 +345,35 @@ static bool    sand_drain = false;
 // Orbit (3 comets)
 static int32_t ob_x[3], ob_y[3], ob_vx[3], ob_vy[3];
 
-// Plucked string (40 nodes)
-static int16_t st_y[W], st_v[W];
+// Vibrating string (40 nodes, Q12 fixed-point 1D wave physics)
+static int32_t st_y[W], st_v[W];
+static int32_t st_drv_ph = 0;
+static uint8_t st_mode = 0;
+static uint16_t st_mode_tick = 0;
+
+static void st_clear(void) {
+    memset(st_y, 0, sizeof(st_y));
+    memset(st_v, 0, sizeof(st_v));
+    st_drv_ph = 0;
+}
+
+static void st_pulse(int center, int32_t amp) {
+    for (int x = 1; x < W - 1; x++) {
+        int d = x - center;
+        if (d < 0) d = -d;
+        if (d <= 3) {
+            st_y[x] += amp * (4 - d) / 4;
+        }
+    }
+}
+
+static void st_pluck(int px, int32_t amp) {
+    for (int x = 1; x < W - 1; x++) {
+        if (x <= px) st_y[x] = (amp * x) / px;
+        else         st_y[x] = (amp * (W - 1 - x)) / (W - 1 - px);
+        st_v[x] = 0;
+    }
+}
 
 // Precomputed (v * 5) / 7 lookup for v in 0..7 (avoids Cortex-M0+ division)
 static const uint8_t SCALE_7_TO_5[8] = {0, 0, 1, 2, 2, 3, 4, 5};
@@ -329,12 +540,14 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
     s_next_ms = 0;
     s_started = false;
     s_tick = 0;
+    max7219_set_intensity(5);
 
     switch (id) {
     case SHOW_RAIN: {
         for (int x = 0; x < W; x++) {
-            rain_y_q8[x]   = (int32_t)(-(int)(next_rng() % 12) * 256);
-            rain_spd_q8[x] = (uint8_t)(11 + (next_rng() % 12));
+            rain_y_q8[x]   = (int32_t)(-(int)(2u + (next_rng() % 22u)) * 256);
+            rain_spd_q8[x] = (uint8_t)(22u + (next_rng() % 18u));
+            rain_splash[x] = 0;
         }
     } break;
     case SHOW_LIFE: {
@@ -379,9 +592,19 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
     case SHOW_AI_FROGGER: {
         mini_games_start(GAME_FROGGER, seed);
     } break;
+    case SHOW_PENDULUM: {
+        for (int i = 0; i < 10; i++) {
+            pnd_ph[i]   = next_rng() & 0x1FFFFFu;
+            pnd_freq[i] = (uint16_t)(160u + i * 21u + (next_rng() % 29u));
+        }
+    } break;
     case SHOW_BOUNCE: {
-        bnc_x = 0; bnc_y = 0; bnc_dx = 1; bnc_dy = 1; bnc_shade_idx = 0; bnc_corner_until_ms = 0;
-        max7219_set_intensity(BNC_SHADES[0]);
+        bnc_x_q8 = (int32_t)((4u + (next_rng() % 32u)) * 256u);
+        bnc_y_q8 = (int32_t)((1u + (next_rng() % 6u)) * 256u);
+        bnc_vx_q8 = (next_rng() & 1u) ? (int32_t)(48 + (next_rng() % 24u)) : -(int32_t)(48 + (next_rng() % 24u));
+        bnc_vy_q8 = (next_rng() & 2u) ? (int32_t)(24 + (next_rng() % 24u)) : -(int32_t)(24 + (next_rng() % 24u));
+        bnc_corner_until_ms = 0;
+        max7219_set_intensity(0x05u);
     } break;
     case SHOW_BREAKOUT: {
         sb_bx_q8 = 6 * 256; sb_by_q8 = 4 * 256;
@@ -407,7 +630,11 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         }
     } break;
     case SHOW_RIPPLES: {
-        memset(rip_act, 0, sizeof(rip_act));
+        memset(rip_u, 0, sizeof(rip_u));
+        memset(rip_prev, 0, sizeof(rip_prev));
+        rip_drop_tick = 0;
+        rip_splash(19, 3, 5500);
+        rip_splash(20, 4, 5500);
     } break;
     case SHOW_FIREFLIES: {
         for (int i = 0; i < 12; i++) {
@@ -434,15 +661,19 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         memset(sand_grid, 0, sizeof(sand_grid));
         sand_drain = false;
     } break;
+    case SHOW_CRADLE: {
+        crd_launch(0);
+    } break;
     case SHOW_ORBIT: {
         ob_x[0] = 8 * 256;  ob_y[0] = 4 * 256; ob_vx[0] = 0;  ob_vy[0] = 16;
         ob_x[1] = 32 * 256; ob_y[1] = 4 * 256; ob_vx[1] = 0;  ob_vy[1] = -15;
         ob_x[2] = 20 * 256; ob_y[2] = 1 * 256; ob_vx[2] = 36; ob_vy[2] = 0;
     } break;
     case SHOW_STRING: {
-        memset(st_y, 0, sizeof(st_y));
-        memset(st_v, 0, sizeof(st_v));
-        st_y[20] = 600;
+        st_clear();
+        st_mode = 0;
+        st_mode_tick = 0;
+        st_pulse(6, 1800);
     } break;
     case SHOW_STARS: {
         for (int i = 0; i < STAR_N; i++) {
@@ -455,10 +686,11 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         memset(fire_h, 0, sizeof(fire_h));
     } break;
     case SHOW_MATRIX: {
-        for (int x = 0; x < W; x++) {
-            mtx_y[x] = -(int16_t)(next_rng() % (8 * 256));
-            mtx_spd[x] = (uint8_t)(40u + (next_rng() % 101u));
-            mtx_len[x] = (uint8_t)(2u + (next_rng() % 4u));
+        for (int l = 0; l < MTX_LANES; l++) {
+            mtx_y[l]   = -(int16_t)(next_rng() % (10u * 256u));
+            mtx_spd[l] = (uint8_t)(32u + (next_rng() % 56u));
+            mtx_len[l] = (uint8_t)(3u + (next_rng() % 4u));
+            for (int r = 0; r < H; r++) mtx_glyph[l][r] = (uint8_t)(1u + (next_rng() % 3u));
         }
     } break;
     case SHOW_ANT: {
@@ -591,6 +823,20 @@ void ambient_shows_start(show_id_t id, uint32_t seed) {
         hw_lamp_q8 = 0u;
         hw_bg_q8   = 0u;
     } break;
+    case SHOW_SOUND_WAVE: {
+        snd_ph_q8 = 0u;
+    } break;
+    case SHOW_GRAPH_SIN:
+    case SHOW_GRAPH_COS:
+    case SHOW_GRAPH_TAN:
+    case SHOW_GRAPH_LOG:
+    case SHOW_GRAPH_EXP:
+    case SHOW_GRAPH_PARA:
+    case SHOW_GRAPH_SINC: {
+        gr_sweep = 0;
+        gr_phase = 0.0f;
+        gr_hold  = 0;
+    } break;
     default:
         break;
     }
@@ -620,21 +866,35 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
 
     switch (id) {
     case SHOW_RAIN: {
-        s_next_ms = now_ms + 8u; // 120 FPS Q8 fluid rain
+        s_next_ms = now_ms + 14u; // ~70 Hz slanted raindrops + ground splashes
         uint8_t z[MAX7219_NUM_MODULES];
         for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
-            z[m] = (uint8_t)(2 + SCALE_7_TO_5[SINE_32[((s_tick >> 3) + m * 5u) & 31u]]);
+            z[m] = (uint8_t)(2 + SCALE_7_TO_5[SINE_32[((s_tick >> 4) + (uint16_t)m * 5u) & 31u]]);
         }
         max7219_set_module_intensities(z);
         for (int x = 0; x < W; x++) {
             rain_y_q8[x] += rain_spd_q8[x];
             int y = (int)(rain_y_q8[x] >> 8);
-            if (y > 11) {
-                rain_y_q8[x]   = (int32_t)(-(int)(next_rng() % 8) * 256);
-                rain_spd_q8[x] = (uint8_t)(11 + (next_rng() % 12));
-                y = (int)(rain_y_q8[x] >> 8);
+            if (y >= H) {
+                rain_splash[x] = 6u;
+                rain_y_q8[x]   = (int32_t)(-(int)(4u + (next_rng() % 24u)) * 256);
+                rain_spd_q8[x] = (uint8_t)(22u + (next_rng() % 18u));
+            } else if (y >= 0) {
+                int sx = x + (y >> 2); // gentle wind slant
+                fb_set(fb, sx, y);
+                if (y > 0) fb_set(fb, sx - 1, y - 1);
             }
-            for (int t = 0; t < 3; t++) fb_set(fb, x, y - t);
+            if (rain_splash[x] > 0) {
+                int sx = x + 1;
+                if (rain_splash[x] > 3u) {
+                    fb_set(fb, sx - 1, 6);
+                    fb_set(fb, sx + 1, 6);
+                } else {
+                    fb_set(fb, sx - 1, 7);
+                    fb_set(fb, sx + 1, 7);
+                }
+                rain_splash[x]--;
+            }
         }
     } break;
     case SHOW_WAVE: {
@@ -1013,35 +1273,46 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         fb_set(fb, bx, by);
     } break;
     case SHOW_BOUNCE: {
-        s_next_ms = now_ms + 8u;
+        s_next_ms = now_ms + 12u;
         if (bnc_corner_until_ms != 0 && (int32_t)(now_ms - bnc_corner_until_ms) < 0) {
-            uint8_t pulse = (((now_ms / 80u) & 1u) == 0) ? 0x0Fu : 0x00u;
-            max7219_set_intensity(pulse);
+            // Brief corner pause without intensity strobe
         } else {
-            if (bnc_corner_until_ms != 0) {
-                bnc_corner_until_ms = 0;
-                max7219_set_intensity(BNC_SHADES[bnc_shade_idx]);
+            bnc_corner_until_ms = 0;
+            bnc_x_q8 += bnc_vx_q8;
+            bnc_y_q8 += bnc_vy_q8;
+            bool hx = (bnc_x_q8 <= 0 || bnc_x_q8 >= (W - 1) * 256);
+            bool hy = (bnc_y_q8 <= 0 || bnc_y_q8 >= (H - 1) * 256);
+            if (hx) {
+                bnc_x_q8 = (bnc_x_q8 <= 0) ? 0 : (W - 1) * 256;
+                int32_t avx = (bnc_vx_q8 < 0) ? -bnc_vx_q8 : bnc_vx_q8;
+                avx += (int32_t)(8 + (next_rng() % 10u)); // Boost speed on left/right wall hit
+                if (avx > 115) avx = (int32_t)(48 + (next_rng() % 20u));
+                bnc_vx_q8 = (bnc_x_q8 == 0) ? avx : -avx;
+                int32_t jit = (int32_t)(next_rng() % 15u) - 7;
+                bnc_vy_q8 += jit;
+                if (bnc_vy_q8 >= 0 && bnc_vy_q8 < 18) bnc_vy_q8 = 18;
+                if (bnc_vy_q8 < 0 && bnc_vy_q8 > -18) bnc_vy_q8 = -18;
+                if (bnc_vy_q8 > 72) bnc_vy_q8 = 72;
+                if (bnc_vy_q8 < -72) bnc_vy_q8 = -72;
             }
-            if ((s_tick % 5u) == 0) {
-                bnc_x = (int8_t)(bnc_x + bnc_dx);
-                bnc_y = (int8_t)(bnc_y + bnc_dy);
-                bool hx = (bnc_x <= 0 || bnc_x >= W - 1);
-                bool hy = (bnc_y <= 0 || bnc_y >= H - 1);
-                if (bnc_x <= 0) { bnc_x = 0; bnc_dx = 1; }
-                else if (bnc_x >= W - 1) { bnc_x = W - 1; bnc_dx = -1; }
-                if (bnc_y <= 0) { bnc_y = 0; bnc_dy = 1; }
-                else if (bnc_y >= H - 1) { bnc_y = H - 1; bnc_dy = -1; }
-                if (hx && hy) {
-                    bnc_corner_until_ms = now_ms + 400u;
-                    s_pending_sfx = AUDIO_CUE_SFX_PLIP;
-                } else if (hx || hy) {
-                    bnc_shade_idx = (uint8_t)((bnc_shade_idx + 1u) % 6u);
-                    max7219_set_intensity(BNC_SHADES[bnc_shade_idx]);
-                    s_pending_sfx = AUDIO_CUE_SFX_PLIP;
-                }
+            if (hy) {
+                bnc_y_q8 = (bnc_y_q8 <= 0) ? 0 : (H - 1) * 256;
+                bnc_vy_q8 = -bnc_vy_q8 + ((int32_t)(next_rng() % 9u) - 4);
+                if (bnc_vy_q8 >= 0 && bnc_vy_q8 < 18) bnc_vy_q8 = 18;
+                if (bnc_vy_q8 < 0 && bnc_vy_q8 > -18) bnc_vy_q8 = -18;
+            }
+            if (hx && hy) {
+                bnc_corner_until_ms = now_ms + 300u;
+                s_pending_sfx = AUDIO_CUE_SFX_PLIP;
+            } else if (hx || hy) {
+                s_pending_sfx = AUDIO_CUE_SFX_PLIP;
             }
         }
-        fb_set(fb, bnc_x, bnc_y); // Strictly 1 LED lit
+        int bx = (bnc_x_q8 + 128) >> 8;
+        int by = (bnc_y_q8 + 128) >> 8;
+        if (bx < 0) bx = 0; else if (bx >= W) bx = W - 1;
+        if (by < 0) by = 0; else if (by >= H) by = H - 1;
+        fb_set(fb, bx, by); // Strictly 1 LED lit
     } break;
     case SHOW_HORIZON: {
         s_next_ms = now_ms + 8u;
@@ -1157,15 +1428,19 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         }
     } break;
     case SHOW_PENDULUM: {
-        s_next_ms = now_ms + 8u;
-        uint8_t z[MAX7219_NUM_MODULES];
-        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
-            z[m] = (uint8_t)(2 + (SINE_32[((s_tick >> 3) + (uint16_t)m * 6u) & 31u] >> 1));
-        }
-        max7219_set_module_intensities(z);
+        s_next_ms = now_ms + 12u;
+        max7219_set_intensity(0x05u);
         for (int i = 0; i < 10; i++) {
-            int y = SINE_32[((s_tick * (10u + (uint16_t)i)) >> 5) & 31u];
-            fb_set(fb, 2 + i * 4, y);
+            pnd_ph[i] += (uint32_t)pnd_freq[i] << 7;
+            if ((next_rng() & 511u) == 0u) {
+                int16_t d = (int16_t)(next_rng() % 9u) - 4;
+                int32_t nf = (int32_t)pnd_freq[i] + d;
+                if (nf < 130) nf = 130;
+                if (nf > 420) nf = 420;
+                pnd_freq[i] = (uint16_t)nf;
+            }
+            uint8_t idx = (uint8_t)((pnd_ph[i] >> 16) & 31u);
+            fb_set(fb, 2 + i * 4, SINE_32[idx]);
         }
     } break;
     case SHOW_HELIX: {
@@ -1187,25 +1462,54 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         }
     } break;
     case SHOW_RIPPLES: {
-        s_next_ms = now_ms + 8u;
-        uint8_t z[MAX7219_NUM_MODULES] = {1, 1, 1, 1, 1};
-        for (int i = 0; i < 3; i++) {
-            if (!rip_act[i] && (next_rng() & 63u) == 0) {
-                rip_act[i] = true; rip_x[i] = (int8_t)(next_rng() % W);
-                rip_y[i] = (int8_t)(next_rng() % H); rip_r[i] = 0;
-            } else if (rip_act[i]) {
-                if ((s_tick & 7u) == 0) rip_r[i]++;
-                int m = rip_x[i] / 8;
-                if (m >= 0 && m < MAX7219_NUM_MODULES && z[m] < 10) z[m] = 10;
-                for (int y = 0; y < H; y++) {
-                    for (int x = 0; x < W; x++) {
-                        int d = (x > rip_x[i] ? x - rip_x[i] : rip_x[i] - x) +
-                                (y > rip_y[i] ? y - rip_y[i] : rip_y[i] - y);
-                        if (d == rip_r[i]) fb_set(fb, x, y);
-                    }
-                }
-                if (rip_r[i] > 10) rip_act[i] = false;
+        s_next_ms = now_ms + 36u; // ~28 Hz physics step for readable wave propagation
+        rip_drop_tick++;
+        if (rip_drop_tick >= 120u) {
+            rip_drop_tick = 0;
+            if ((s_tick & 1u) == 0u) {
+                rip_splash(19, 3, 5500);
+                rip_splash(20, 4, 5500);
+            } else {
+                int sx = 6 + (int)(next_rng() % (W - 12));
+                int sy = 1 + (int)(next_rng() % (H - 2));
+                rip_splash(sx, sy, 5500);
             }
+        }
+
+        static int16_t rip_next[H][W];
+        uint8_t z[MAX7219_NUM_MODULES] = {1, 1, 1, 1, 1};
+        int32_t mod_peak[MAX7219_NUM_MODULES] = {0};
+
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                int32_t c = rip_u[y][x];
+                int32_t lap = 4 * (rip_sample(x - 1, y) + rip_sample(x + 1, y) +
+                                   rip_sample(x, y - 1) + rip_sample(x, y + 1))
+                            + (rip_sample(x - 1, y - 1) + rip_sample(x + 1, y - 1) +
+                               rip_sample(x - 1, y + 1) + rip_sample(x + 1, y + 1))
+                            - 20 * c;
+                int32_t vel = c - (int32_t)rip_prev[y][x];
+                int32_t nxt = c + vel - (vel >> 7) - (c >> 9) + ((lap * 14) >> 8);
+                if (nxt > 16000) nxt = 16000;
+                else if (nxt < -16000) nxt = -16000;
+                rip_next[y][x] = (int16_t)nxt;
+
+                if (nxt > 170) {
+                    fb_set(fb, x, y);
+                }
+                int32_t abs_u = (nxt < 0) ? -nxt : nxt;
+                int m = x / 8;
+                if (abs_u > mod_peak[m]) mod_peak[m] = abs_u;
+            }
+        }
+
+        memcpy(rip_prev, rip_u, sizeof(rip_u));
+        memcpy(rip_u, rip_next, sizeof(rip_u));
+
+        for (int m = 0; m < MAX7219_NUM_MODULES; m++) {
+            int32_t b = 1 + (mod_peak[m] / 450);
+            if (b > 8) b = 8;
+            z[m] = (uint8_t)b;
         }
         max7219_set_module_intensities(z);
     } break;
@@ -1306,23 +1610,82 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         max7219_set_module_intensities(z);
     } break;
     case SHOW_CRADLE: {
-        s_next_ms = now_ms + 8u;
-        static const uint8_t SWING_16[16] = {0, 1, 2, 2, 3, 3, 4, 4, 4, 4, 3, 3, 2, 2, 1, 0};
-        uint16_t ph = (uint16_t)((s_tick >> 1) % 64u);
-        uint8_t z[MAX7219_NUM_MODULES] = {3, 3, 3, 3, 3};
-        int off_l = 0, off_r = 0;
-        if (ph < 16) off_l = (int)SWING_16[ph];
-        else if (ph < 32) { int s = (ph - 16) / 3; if (s < 5) z[s] = 0x0F; }
-        else if (ph < 48) { int r = (int)SWING_16[ph - 32]; off_r = (r > 3) ? 3 : r; }
-        else { int s = 4 - (ph - 48) / 3; if (s >= 0 && s < 5) z[s] = 0x0F; }
-        max7219_set_module_intensities(z);
+        s_next_ms = now_ms + 16u; // ~60 Hz real pendulum & collision physics
+
+        // 1. Gravity + pivot friction + quadratic wind resistance
         for (int m = 0; m < 5; m++) {
-            int bx = 4 + m * 8 + (m == 0 ? -off_l : (m == 4 ? off_r : 0));
-            int by = (m == 0 && off_l > 3) || (m == 4 && off_r > 3) ? 4 : 6;
-            if (bx >= 0 && bx < W) {
-                fb_set(fb, 4 + m * 8, 0);
-                fb_set(fb, bx, by); fb_set(fb, bx, by - 1);
+            int32_t grav = (int32_t)(((int64_t)crd_sin_q16(crd_th[m]) * 768) >> 16);
+            int32_t piv  = (int32_t)(((int64_t)crd_om[m] * crd_piv_q16) >> 16);
+            int64_t om_abs = (crd_om[m] < 0) ? -crd_om[m] : crd_om[m];
+            int32_t air = (int32_t)((((int64_t)crd_om[m] * om_abs) >> 16) * crd_air_q16 >> 12);
+            crd_om[m] -= grav + piv + air;
+            crd_th[m] += crd_om[m];
+        }
+
+        // 2. Multi-pass pairwise collision solver with restitution loss
+        bool impacted = false;
+        for (int pass = 0; pass < 3; pass++) {
+            for (int m = 0; m < 4; m++) {
+                if (crd_th[m] > crd_th[m + 1]) {
+                    int32_t avg = (crd_th[m] + crd_th[m + 1]) >> 1;
+                    crd_th[m]     = avg;
+                    crd_th[m + 1] = avg;
+                    if (crd_om[m] > crd_om[m + 1]) {
+                        int32_t v1 = crd_om[m];
+                        int32_t v2 = crd_om[m + 1];
+                        int32_t dv = v1 - v2;
+                        if (dv > 900) impacted = true;
+                        int32_t e = crd_rest_q16;
+                        int32_t nv1 = (int32_t)((((int64_t)(65536 + e) * v2) + ((int64_t)(65536 - e) * v1)) >> 17);
+                        int32_t nv2 = (int32_t)((((int64_t)(65536 + e) * v1) + ((int64_t)(65536 - e) * v2)) >> 17);
+                        crd_om[m]     = nv1;
+                        crd_om[m + 1] = nv2;
+                    }
+                }
             }
+        }
+        if (impacted) crd_hit_flash = 3;
+        else if (crd_hit_flash > 0) crd_hit_flash--;
+
+        // 3. Detect full static decay -> pause briefly, then relaunch from opposite side
+        bool all_static = true;
+        for (int m = 0; m < 5; m++) {
+            int32_t ath = (crd_th[m] < 0) ? -crd_th[m] : crd_th[m];
+            int32_t aom = (crd_om[m] < 0) ? -crd_om[m] : crd_om[m];
+            if (ath > 1800 || aom > 160) {
+                all_static = false;
+                break;
+            }
+        }
+        if (all_static) {
+            for (int m = 0; m < 5; m++) {
+                crd_th[m] = (crd_th[m] * 7) >> 3;
+                crd_om[m] = 0;
+            }
+            if (++crd_idle_cnt >= 45u) {
+                crd_launch((uint8_t)(crd_side ^ 1u));
+            }
+        } else {
+            crd_idle_cnt = 0;
+        }
+
+        // 4. Render pivots, wires, and 2x2 balls
+        uint8_t z[MAX7219_NUM_MODULES] = {3, 3, 3, 3, 3};
+        if (crd_hit_flash > 0) z[2] = 0x0B;
+        max7219_set_module_intensities(z);
+
+        for (int m = 0; m < 5; m++) {
+            int px = 14 + m * 3;
+            int bx = px + (int)((crd_sin_q16(crd_th[m]) * 10 + 32768) >> 16);
+            int by = (int)((crd_cos_q16(crd_th[m]) * 6 + 32768) >> 16);
+            if (by < 2) by = 2;
+            if (by > 6) by = 6;
+            fb_set(fb, px, 0);
+            fb_set(fb, (px + bx) >> 1, by >> 1);
+            fb_set(fb, bx, by);
+            fb_set(fb, bx, by - 1);
+            fb_set(fb, bx - 1, by);
+            fb_set(fb, bx - 1, by - 1);
         }
     } break;
     case SHOW_ORBIT: {
@@ -1355,22 +1718,78 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         max7219_set_module_intensities(z);
     } break;
     case SHOW_STRING: {
-        s_next_ms = now_ms + 8u;
-        if ((s_tick % 360u) == 0) st_y[4 + (next_rng() % 32)] = 650;
-        for (int x = 1; x < W - 1; x++) {
-            int32_t acc = ((int32_t)st_y[x - 1] + st_y[x + 1] - 2 * st_y[x]) / 10 - st_v[x] / 36;
-            st_v[x] = (int16_t)(st_v[x] + acc);
+        s_next_ms = now_ms + 24u; // ~42 Hz 1D wave physics
+        static const int32_t HARM_OMEGA[4] = {2086, 4170, 6247, 8314}; // n=1..4 modes for L=39, c=0.395
+
+        st_mode_tick++;
+        if (st_mode_tick >= 240u) {
+            st_mode_tick = 0;
+            st_mode = (uint8_t)((st_mode + 1u) % 6u);
+            if (st_mode == 0) {
+                st_clear();
+                st_pulse(6, 1800);
+            } else if (st_mode == 5) {
+                st_clear();
+                st_pluck(11, 1600);
+            } else {
+                // Smoothly clear velocity so new harmonic builds from rest/current shape
+                st_drv_ph = 0;
+            }
         }
+
+        if (st_mode == 0 && st_mode_tick == 120u) {
+            st_pulse(6, 1800);
+        }
+
+        bool driven = (st_mode >= 1 && st_mode <= 4);
+        if (driven) {
+            st_drv_ph += HARM_OMEGA[st_mode - 1];
+            if (st_drv_ph > 205887) st_drv_ph -= 411775;
+            int32_t fp = st_drv_ph;
+            if (fp > 102944) fp = 205887 - fp;
+            else if (fp < -102944) fp = -205887 - fp;
+            st_y[1] = (crd_sin_q16(fp) * 260) >> 16;
+            st_v[1] = 0;
+        }
+
+        int x_start = driven ? 2 : 1;
+        for (int x = x_start; x < W - 1; x++) {
+            int32_t lap = st_y[x - 1] + st_y[x + 1] - 2 * st_y[x];
+            int32_t acc = (lap * 160) >> 10;
+            int32_t damp = driven ? (st_v[x] >> 5) : (st_v[x] >> 7);
+            st_v[x] += acc - damp;
+        }
+        for (int x = x_start; x < W - 1; x++) {
+            st_y[x] += st_v[x];
+            if (st_y[x] > 2400) st_y[x] = 2400;
+            else if (st_y[x] < -2400) st_y[x] = -2400;
+        }
+        st_y[0] = 0;
+        st_y[W - 1] = 0;
+
         uint8_t z[MAX7219_NUM_MODULES] = {2, 2, 2, 2, 2};
+        int prev_sy = 4;
         for (int x = 0; x < W; x++) {
-            st_y[x] = (int16_t)(st_y[x] + st_v[x]);
-            int sy = 4 - (st_y[x] / 220);
+            int sy = 4 - (int)((st_y[x] + (st_y[x] >= 0 ? 225 : -225)) / 450);
             if (sy < 0) sy = 0;
             if (sy > 7) sy = 7;
-            fb_set(fb, x, sy);
+            if (x == 0) {
+                fb_set(fb, 0, 3);
+                fb_set(fb, 0, 4);
+            } else if (x == W - 1) {
+                fb_set(fb, W - 1, 3);
+                fb_set(fb, W - 1, 4);
+            } else {
+                int lo = (sy < prev_sy) ? sy : prev_sy;
+                int hi = (sy > prev_sy) ? sy : prev_sy;
+                for (int r = lo; r <= hi; r++) fb_set(fb, x, r);
+            }
+            prev_sy = sy;
+
             int m = x / 8;
-            int e = 2 + (st_y[x] >= 0 ? st_y[x] : -st_y[x]) / 80;
-            if (e > z[m]) z[m] = (uint8_t)(e > 15 ? 15 : e);
+            int32_t ay = (st_y[x] >= 0) ? st_y[x] : -st_y[x];
+            int e = 2 + (int)(ay / 260);
+            if (e > z[m]) z[m] = (uint8_t)(e > 12 ? 12 : e);
         }
         max7219_set_module_intensities(z);
     } break;
@@ -1401,23 +1820,41 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         }
     } break;
     case SHOW_MATRIX: {
-        s_next_ms = now_ms + 16u;
-        max7219_set_intensity(6);
-        for (int x = 0; x < W; x++) {
-            mtx_y[x] = (int16_t)(mtx_y[x] + mtx_spd[x]);
-            int hy = mtx_y[x] >> 8;
-            if (hy - (int)mtx_len[x] >= H) {
-                mtx_y[x] = -(int16_t)(1 + (next_rng() % 4)) * 256;
-                mtx_spd[x] = (uint8_t)(40u + (next_rng() % 101u));
-                mtx_len[x] = (uint8_t)(2u + (next_rng() % 4u));
-                hy = mtx_y[x] >> 8;
+        s_next_ms = now_ms + 24u; // ~42 Hz digital code columns with mutating 2-bit glyphs
+        uint8_t z[MAX7219_NUM_MODULES] = {2, 2, 2, 2, 2};
+        for (int l = 0; l < MTX_LANES; l++) {
+            int col_x = 1 + l * 3;
+            mtx_y[l] = (int16_t)(mtx_y[l] + mtx_spd[l]);
+            int hy = mtx_y[l] >> 8;
+            if (hy - (int)mtx_len[l] >= H) {
+                mtx_y[l]   = -(int16_t)(2u + (next_rng() % 8u)) * 256;
+                mtx_spd[l] = (uint8_t)(32u + (next_rng() % 56u));
+                mtx_len[l] = (uint8_t)(3u + (next_rng() % 4u));
+                hy = mtx_y[l] >> 8;
             }
-            for (int k = 0; k <= (int)mtx_len[x]; k++) {
+            if (hy >= 0 && hy < H) {
+                int m = col_x / 8;
+                if (m >= 0 && m < MAX7219_NUM_MODULES) z[m] = 7;
+            }
+            for (int k = 0; k <= (int)mtx_len[l]; k++) {
                 int py = hy - k;
-                if (k == 0 && ((s_tick + x) & 7u) == 0u) continue;
-                if (py >= 0 && py < H) fb_set(fb, x, py);
+                if (py < 0 || py >= H) continue;
+                if (k == 0) {
+                    // Solid 2px bright cursor head
+                    fb_set(fb, col_x, py);
+                    fb_set(fb, col_x + 1, py);
+                } else {
+                    // Stationary glyphs that mutate in-place inside the falling code stream
+                    if ((next_rng() & 15u) == 0u) {
+                        mtx_glyph[l][py] = (uint8_t)(1u + (next_rng() % 3u));
+                    }
+                    uint8_t g = mtx_glyph[l][py];
+                    if (g & 1u) fb_set(fb, col_x, py);
+                    if (g & 2u) fb_set(fb, col_x + 1, py);
+                }
             }
         }
+        max7219_set_module_intensities(z);
     } break;
     case SHOW_ANT: {
         s_next_ms = now_ms + 16u;
@@ -1550,7 +1987,7 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         }
     } break;
     case SHOW_HEART: {
-        // Classic betel-leaf heart with lub-dub heartbeat pulse + radiating waves
+        // Two hearts approach, collide with sparkle burst, and merge into 2 slightly overlapping beating hearts
         s_next_ms = now_ms + 16u;
         static const uint8_t HEART_BIG[8] = {
             0x66, 0xFF, 0xFF, 0xFF, 0x7E, 0x3C, 0x18, 0x00
@@ -1558,25 +1995,111 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         static const uint8_t HEART_SML[8] = {
             0x00, 0x66, 0x7E, 0x7E, 0x3C, 0x18, 0x00, 0x00
         };
-        uint32_t hb = now_ms % 1000u;
-        bool beat = (hb < 110u) || (hb >= 210u && hb < 320u); // lub-dub double pulse
-        if (hb < 110u && !s_sfx_latch) { s_pending_sfx = AUDIO_CUE_SFX_HEART; s_sfx_latch = 1; }
-        else if (hb >= 500u) { s_sfx_latch = 0; }
-        uint8_t c_brt = beat ? 0x0Bu : (uint8_t)(2u + (SINE_32[(hb * 32u / 1000u) & 31u] >> 1));
+
+        uint16_t ph = (uint16_t)(s_tick % 360u);
+        int lx, rx, ly = 0, ry = 0;
+        bool impact_burst = false;
+
+        if (ph < 110u) {
+            // Approach from outer edges toward center (13 and 19)
+            lx = 1 + (int)((ph * 12u) / 110u);
+            rx = 31 - (int)((ph * 12u) / 110u);
+            int bob = (SINE_32[(ph >> 2) & 31u] >= 5u) ? 1 : 0;
+            ly = bob;
+            ry = 1 - bob;
+            s_sfx_latch = 0;
+        } else if (ph < 140u) {
+            // Collision compression & rebound into slight overlap
+            uint16_t dt = (uint16_t)(ph - 110u);
+            if (dt < 8u) {
+                lx = 14; rx = 18;
+            } else {
+                lx = 13; rx = 19;
+            }
+            ly = 0; ry = 1;
+            impact_burst = true;
+            if (!s_sfx_latch) {
+                s_pending_sfx = AUDIO_CUE_SFX_HEART;
+                s_sfx_latch = 1;
+            }
+        } else if (ph < 310u) {
+            // Settled as 2 slightly overlapping hearts beating together
+            lx = 13; rx = 19;
+            ly = 0;  ry = 1;
+        } else {
+            // Gently drift apart to restart
+            uint16_t dt = (uint16_t)(ph - 310u);
+            lx = 13 - (int)((dt * 12u) / 50u);
+            rx = 19 + (int)((dt * 12u) / 50u);
+            ly = 0; ry = 1;
+        }
+
+        uint32_t hb = now_ms % 900u;
+        bool beat = (hb < 110u) || (hb >= 210u && hb < 320u);
+        if (ph >= 140u && ph < 310u) {
+            if (hb < 110u && !s_sfx_latch) { s_pending_sfx = AUDIO_CUE_SFX_HEART; s_sfx_latch = 1; }
+            else if (hb >= 450u) { s_sfx_latch = 0; }
+        }
+
+        const uint8_t *spr = (beat || impact_burst) ? HEART_BIG : HEART_SML;
+
+        // Draw left heart
+        for (int r = 0; r < 8; r++) {
+            uint8_t row = spr[r];
+            for (int c = 0; c < 8; c++) {
+                if (row & (0x80u >> c)) fb_set(fb, lx + c, ly + r);
+            }
+        }
+
+        // Carve 1px dark seam around right heart when overlapping so both hearts stay distinct
+        if (rx - lx < 9) {
+            for (int r = 0; r < 8; r++) {
+                uint8_t row = spr[r];
+                for (int c = 0; c < 8; c++) {
+                    if (row & (0x80u >> c)) {
+                        for (int dy = -1; dy <= 1; dy++) {
+                            for (int dx = -1; dx <= 1; dx++) {
+                                int px = rx + c + dx, py = ry + r + dy;
+                                if (px >= 0 && px < W && py >= 0 && py < H) {
+                                    fb[px / 8][py] &= (uint8_t)~(0x80u >> (px % 8));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Draw right heart
+        for (int r = 0; r < 8; r++) {
+            uint8_t row = spr[r];
+            for (int c = 0; c < 8; c++) {
+                if (row & (0x80u >> c)) fb_set(fb, rx + c, ry + r);
+            }
+        }
+
+        // Impact sparkles / radiating pulse waves
+        uint8_t c_brt = impact_burst ? 0x0Eu : (beat ? 0x0Bu : (uint8_t)(2u + (SINE_32[(hb * 32u / 900u) & 31u] >> 1)));
         uint8_t mid_b = (c_brt > 3u) ? (uint8_t)(c_brt - 3u) : 1u;
         uint8_t out_b = (c_brt > 6u) ? (uint8_t)(c_brt - 6u) : 1u;
-        uint8_t z[MAX7219_NUM_MODULES] = {out_b, mid_b, c_brt, mid_b, out_b};
-        max7219_set_module_intensities(z);
+        if (ph < 110u || ph >= 310u) {
+            uint8_t z[MAX7219_NUM_MODULES] = {5, 4, 2, 4, 5};
+            max7219_set_module_intensities(z);
+        } else {
+            uint8_t z[MAX7219_NUM_MODULES] = {out_b, mid_b, c_brt, mid_b, out_b};
+            max7219_set_module_intensities(z);
+        }
 
-        draw_8x8_at(fb, 16, beat ? HEART_BIG : HEART_SML);
-        // Radiating side pulse arcs across [1|0] and [3|4]
-        int w = (int)((hb * 14u) / 1000u);
-        if (w < 14) {
-            fb_set(fb, 14 - w, 3); fb_set(fb, 14 - w, 4);
-            fb_set(fb, 25 + w, 3); fb_set(fb, 25 + w, 4);
-            if (w >= 2 && w < 12) {
-                fb_set(fb, 15 - w, 2); fb_set(fb, 15 - w, 5);
-                fb_set(fb, 24 + w, 2); fb_set(fb, 24 + w, 5);
+        if (impact_burst) {
+            int sp = (int)((ph - 110u) / 2u);
+            fb_set(fb, 12 - sp, 1); fb_set(fb, 12 - sp, 6);
+            fb_set(fb, 27 + sp, 1); fb_set(fb, 27 + sp, 6);
+            fb_set(fb, 10 - sp, 3); fb_set(fb, 29 + sp, 4);
+        } else if (ph >= 140u && ph < 310u) {
+            int w = (int)((hb * 12u) / 900u);
+            if (w < 12) {
+                fb_set(fb, 11 - w, 3); fb_set(fb, 11 - w, 4);
+                fb_set(fb, 28 + w, 3); fb_set(fb, 28 + w, 4);
             }
         }
     } break;
@@ -2478,6 +3001,61 @@ void ambient_shows_step(show_id_t id, uint32_t now_ms) {
         for (int c = 14; c <= 16; c++) fb_set(fb, c, 5 + by);
 
         max7219_set_module_intensities(z);
+    } break;
+    case SHOW_SOUND_WAVE: {
+        s_next_ms = now_ms + 12u;
+        snd_ph_q8 += 64u;
+        uint8_t spk_ph = (uint8_t)((snd_ph_q8 >> 8) & 31u);
+        bool pulse_mode = (((s_tick / 640u) & 1u) != 0u);
+        int pulse_x = (int)((s_tick % 96u) / 2u) + 2;
+
+        // Speaker / source on the left (cols 0..3)
+        for (int y = 2; y <= 5; y++) fb_set(fb, 0, y);
+        bool spk_out = pulse_mode ? (pulse_x < 10) : (SINE_32[spk_ph] >= 4u);
+        int sp = spk_out ? 2 : 1;
+        for (int y = 2; y <= 5; y++) fb_set(fb, sp, y);
+        fb_set(fb, sp + 1, 1);
+        fb_set(fb, sp + 1, 6);
+
+        // Longitudinal medium particles (cols 5..38, staggered lattice)
+        uint8_t z[MAX7219_NUM_MODULES] = {2, 2, 2, 2, 2};
+        if (spk_out) z[0] = 5;
+
+        for (int y = 0; y < H; y++) {
+            int stag = (y & 1) ? 1 : 0;
+            for (int x0 = 5 + stag; x0 <= 38; x0 += 3) {
+                int dx = 0;
+                if (!pulse_mode) {
+                    uint8_t ph = (uint8_t)((spk_ph - (uint8_t)(x0 * 2)) & 31u);
+                    int s = (int)SINE_32[ph] - 3; // -3..+4
+                    dx = (s * 2) / 3;             // -2..+2 longitudinal displacement
+                    if (s >= 2) {
+                        int m = x0 / 8;
+                        if (m >= 0 && m < MAX7219_NUM_MODULES && z[m] < 6) z[m] = 6;
+                    }
+                } else {
+                    int dist = x0 - pulse_x;
+                    if (dist >= 0 && dist <= 3)       dx = 2;
+                    else if (dist >= -3 && dist < 0)  dx = -1;
+                    if (dist >= -1 && dist <= 2) {
+                        int m = x0 / 8;
+                        if (m >= 0 && m < MAX7219_NUM_MODULES) z[m] = 6;
+                    }
+                }
+                int px = x0 + dx;
+                if (px >= 4 && px < W) fb_set(fb, px, y);
+            }
+        }
+        max7219_set_module_intensities(z);
+    } break;
+    case SHOW_GRAPH_SIN:
+    case SHOW_GRAPH_COS:
+    case SHOW_GRAPH_TAN:
+    case SHOW_GRAPH_LOG:
+    case SHOW_GRAPH_EXP:
+    case SHOW_GRAPH_PARA:
+    case SHOW_GRAPH_SINC: {
+        graph_step(id, now_ms, fb);
     } break;
     default: {
         s_next_ms = now_ms + 40u;

@@ -76,6 +76,14 @@ typedef enum {
     SHOW_AI_TANK,
     SHOW_AI_GAP,
     SHOW_AI_FROGGER,
+    SHOW_SOUND_WAVE,
+    SHOW_GRAPH_SIN,
+    SHOW_GRAPH_COS,
+    SHOW_GRAPH_TAN,
+    SHOW_GRAPH_LOG,
+    SHOW_GRAPH_EXP,
+    SHOW_GRAPH_PARA,
+    SHOW_GRAPH_SINC,
     SHOW_COUNT
 } show_id_t;
 

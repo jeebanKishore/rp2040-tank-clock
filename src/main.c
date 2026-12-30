@@ -331,7 +331,7 @@ static void poll_usb_cli(bool stable_usb, ds3231_state_t *rtc,
                         else if (hm < 19u * 60u + 30u)               hw_brt = APP_AUTO_BRT_DAY;
                         else                                         hw_brt = APP_AUTO_BRT_EVENING;
                     }
-                    printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u OSF=%u BRT=%u(HW=%u) AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) WD=%u\n",
+                    printf("TIME=20%02u-%02u-%02u %02u:%02u:%02u TEMP=%s%d.%dC USB=%u SQW=%u OSF=%u BRT=%u(HW=%u) AL1=%u(%02u:%02u) AL2=%u(%02u:%02u) OUTAGE=%u BAT=%u WD=%u\n",
                            rtc->year, rtc->month, rtc->date, rtc->hour, rtc->min, rtc->sec,
                            neg ? "-" : "", aq / 4, ((aq % 4) * 25 + 5) / 10,
                            stable_usb ? 1u : 0u, sqw_lck ? 1u : 0u,
@@ -339,6 +339,7 @@ static void poll_usb_cli(bool stable_usb, ds3231_state_t *rtc,
                            cfg_snap.brightness, hw_brt,
                            cfg_snap.al1_en, cfg_snap.al1_hour, cfg_snap.al1_min,
                            cfg_snap.al2_en, cfg_snap.al2_hour, cfg_snap.al2_min,
+                           (unsigned)tel->last_outage_min, (unsigned)tel->cum_bat_min,
                            watchdog_caused_reboot() ? 1u : 0u);
                 } else if (strncmp(line, "AL ", 3) == 0) {
                     int id = 0, hh = 0, mm = 0, en = 1;

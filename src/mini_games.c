@@ -50,9 +50,11 @@ static int8_t food_x, food_y;
 static int8_t jmp_y, jmp_vy;
 static int8_t obs_x, obs_h;
 
-// Pong state
-static int8_t p1_y, p2_y;
-static int8_t ball_x, ball_y, ball_dx, ball_dy;
+// Pong state (Q8 real bounce physics + independent AI reaction)
+static int8_t  p1_y, p2_y;
+static int32_t pong_bx_q8, pong_by_q8, pong_vx_q8, pong_vy_q8;
+static int8_t  pong_p1_aim, pong_p2_aim;
+static uint32_t pong_p2_ms;
 
 // 5-zone impact flash state
 static uint8_t  g_mod_flash[MAX7219_NUM_MODULES];
@@ -122,9 +124,9 @@ typedef union {
     } gap;
     struct {
         int8_t  fx, fy;
-        uint8_t lane_pos[6];
-        int8_t  lane_dir[6];
-        uint8_t lane_len[6];
+        uint8_t lane_pos[9];
+        int8_t  lane_dir[9];
+        uint8_t lane_len[9];
         uint8_t tick_cnt;
     } frog;
 } bg_u_t;
@@ -266,6 +268,7 @@ void mini_games_start(game_id_t id, uint32_t seed) {
     g_tick_init = false;
     g_score = 0;
     g_next_tick_ms = 0;
+    max7219_set_intensity(5);
 
     if (id == GAME_SNAKE) {
         sn_len = 4;
@@ -329,16 +332,23 @@ void mini_games_start(game_id_t id, uint32_t seed) {
         }
     } else if (id == GAME_FROGGER) {
         memset(&bg, 0, sizeof(bg));
-        bg.frog.fx = 20; bg.frog.fy = 7;
-        for (int l = 0; l < 6; l++) {
-            bg.frog.lane_pos[l] = (uint8_t)(rng_next() % 40u);
+        bg.frog.fx = 0; bg.frog.fy = 4;
+        for (int l = 0; l < 9; l++) {
+            bg.frog.lane_pos[l] = (uint8_t)(rng_next() % 8u);
             bg.frog.lane_dir[l] = (l & 1) ? -1 : 1;
-            bg.frog.lane_len[l] = (uint8_t)(2u + (l % 3u));
+            bg.frog.lane_len[l] = (uint8_t)(2u + (l & 1u));
         }
     } else {
-        p1_y = 3; p2_y = 3;
-        ball_x = 20; ball_y = 4;
-        ball_dx = 1; ball_dy = 1;
+        p1_y = 2; p2_y = 3;
+        pong_bx_q8 = 20 * 256;
+        pong_by_q8 = (int32_t)((1u + (rng_next() % 6u)) * 256u);
+        pong_vx_q8 = (rng_next() & 1u) ? (int32_t)(48u + (rng_next() % 18u))
+                                       : -(int32_t)(48u + (rng_next() % 18u));
+        pong_vy_q8 = (rng_next() & 2u) ? (int32_t)(22u + (rng_next() % 20u))
+                                       : -(int32_t)(22u + (rng_next() % 20u));
+        pong_p1_aim = 0;
+        pong_p2_aim = 0;
+        pong_p2_ms  = 0;
     }
 }
 
@@ -473,7 +483,6 @@ bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
 
         for (int x = 0; x < ARENA_W; x++) fb_set(fb, x, 7);
         fb_set(fb, 5, jmp_y);
-        fb_set(fb, 5, jmp_y - 1);
         for (int h = 0; h < obs_h; h++) fb_set(fb, obs_x, 6 - h);
     } else if (g_game == GAME_BREAKOUT) {
         g_next_tick_ms = now_ms + 8u; // 120 Hz Q8 physics
@@ -626,42 +635,88 @@ bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
         int scroll = (int)(now_ms / 35u);
         for (int x = 0; x < ARENA_W; x++) if (((x + scroll) & 3) != 0) fb_set(fb, x, 7);
         if (dino_duck && dy == 6) {
-            fb_set(fb, 4, 5); fb_set(fb, 5, 5); fb_set(fb, 6, 5); fb_set(fb, 7, 5);
-            fb_set(fb, 4, 6); fb_set(fb, 6, 6);
+            // Compact ducking dino (3x2)
+            fb_set(fb, 4, 5); fb_set(fb, 5, 5); fb_set(fb, 6, 5);
+            int leg = ((now_ms / 90u) & 1u);
+            fb_set(fb, 4 + leg, 6);
         } else {
-            fb_set(fb, 5, dy - 3); fb_set(fb, 6, dy - 3);
-            fb_set(fb, 4, dy - 2); fb_set(fb, 5, dy - 2);
+            // Compact standing/running dino (3x3)
+            fb_set(fb, 5, dy - 2); fb_set(fb, 6, dy - 2);
             fb_set(fb, 4, dy - 1); fb_set(fb, 5, dy - 1);
             int leg = ((now_ms / 90u) & 1u);
             fb_set(fb, 4 + leg, dy);
         }
     } else if (g_game == GAME_PONG) {
-        g_next_tick_ms = now_ms + 70u;
+        g_next_tick_ms = now_ms + 16u; // ~60 Hz Q8 bounce physics
 
-        ball_x += ball_dx;
-        ball_y += ball_dy;
-        if (ball_y <= 0) { ball_y = 0; ball_dy = 1; }
-        if (ball_y >= 7) { ball_y = 7; ball_dy = -1; }
+        pong_bx_q8 += pong_vx_q8;
+        pong_by_q8 += pong_vy_q8;
+        if (pong_by_q8 <= 0) {
+            pong_by_q8 = 0;
+            if (pong_vy_q8 < 0) pong_vy_q8 = -pong_vy_q8;
+        }
+        if (pong_by_q8 >= 7 * 256) {
+            pong_by_q8 = 7 * 256;
+            if (pong_vy_q8 > 0) pong_vy_q8 = -pong_vy_q8;
+        }
 
-        // Simple AI for right paddle
-        if (ball_y > p2_y + 1 && p2_y < 5) p2_y++;
-        else if (ball_y < p2_y + 1 && p2_y > 0) p2_y--;
+        int bx = (int)((pong_bx_q8 + 128) >> 8);
+        int by = (int)((pong_by_q8 + 128) >> 8);
+        if (by < 0) by = 0;
+        if (by > 7) by = 7;
 
-        if (ball_x <= 2) {
-            if (ball_y >= p1_y && ball_y <= p1_y + 2) {
-                ball_dx = 1;
+        // Independent Right AI: only tracks when ball heads right; idles toward center otherwise
+        if ((int32_t)(now_ms - pong_p2_ms) >= 0) {
+            pong_p2_ms = now_ms + 58u;
+            int tgt = (pong_vx_q8 > 0) ? (by - 1 + pong_p2_aim) : 2;
+            if (tgt < 0) tgt = 0;
+            if (tgt > 5) tgt = 5;
+            if (p2_y < tgt) p2_y++;
+            else if (p2_y > tgt) p2_y--;
+        }
+
+        if (bx <= 2 && pong_vx_q8 < 0) {
+            if (by >= p1_y && by <= p1_y + 2) {
+                pong_bx_q8 = 2 * 256;
+                int32_t spd = -pong_vx_q8 + 5;
+                if (spd > 125) spd = 125;
+                pong_vx_q8 = spd;
+                int hit = by - p1_y;
+                if (hit == 0)      pong_vy_q8 -= (int32_t)(20u + (rng_next() % 16u));
+                else if (hit == 2) pong_vy_q8 += (int32_t)(20u + (rng_next() % 16u));
+                else               pong_vy_q8 += (int32_t)(rng_next() % 17u) - 8;
+                if (pong_vy_q8 > 82) pong_vy_q8 = 82;
+                if (pong_vy_q8 < -82) pong_vy_q8 = -82;
+                if (pong_vy_q8 >= 0 && pong_vy_q8 < 14) pong_vy_q8 = 14;
+                if (pong_vy_q8 < 0 && pong_vy_q8 > -14) pong_vy_q8 = -14;
+                pong_p2_aim = (int8_t)((int)(rng_next() % 3u) - 1);
                 g_score++;
                 *eat_chirp = true;
-            } else {
+            } else if (bx <= 0) {
                 g_game_over = true;
                 *out_score = g_score;
                 return true;
             }
-        } else if (ball_x >= 37) {
-            if (ball_y >= p2_y && ball_y <= p2_y + 2) {
-                ball_dx = -1;
-            } else {
-                ball_x = 20; ball_y = 4; ball_dx = -1;
+        } else if (bx >= 37 && pong_vx_q8 > 0) {
+            if (by >= p2_y && by <= p2_y + 2) {
+                pong_bx_q8 = 37 * 256;
+                int32_t spd = pong_vx_q8 + 5;
+                if (spd > 125) spd = 125;
+                pong_vx_q8 = -spd;
+                int hit = by - p2_y;
+                if (hit == 0)      pong_vy_q8 -= (int32_t)(20u + (rng_next() % 16u));
+                else if (hit == 2) pong_vy_q8 += (int32_t)(20u + (rng_next() % 16u));
+                else               pong_vy_q8 += (int32_t)(rng_next() % 17u) - 8;
+                if (pong_vy_q8 > 82) pong_vy_q8 = 82;
+                if (pong_vy_q8 < -82) pong_vy_q8 = -82;
+                if (pong_vy_q8 >= 0 && pong_vy_q8 < 14) pong_vy_q8 = 14;
+                if (pong_vy_q8 < 0 && pong_vy_q8 > -14) pong_vy_q8 = -14;
+                pong_p1_aim = (int8_t)((int)(rng_next() % 3u) - 1);
+            } else if (bx >= 39) {
+                pong_bx_q8 = 20 * 256;
+                pong_by_q8 = (int32_t)((1u + (rng_next() % 6u)) * 256u);
+                pong_vx_q8 = -(int32_t)(48u + (rng_next() % 18u));
+                pong_vy_q8 = (rng_next() & 1u) ? 26 : -26;
                 g_score += 3;
                 *eat_chirp = true;
             }
@@ -671,7 +726,7 @@ bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
             fb_set(fb, 1, p1_y + i);
             fb_set(fb, 38, p2_y + i);
         }
-        fb_set(fb, ball_x, ball_y);
+        fb_set(fb, bx, by);
     } else if (g_game == GAME_CAR_RACE) {
         if (btn == GB_UP) bg.race.lane = 0;
         else if (btn == GB_DOWN) bg.race.lane = 1;
@@ -844,14 +899,14 @@ bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
                 g_score += 5; *eat_chirp = true;
             }
         } else {
-            if (btn == GB_UP && bg.gap.ty > 0) bg.gap.ty--;
-            else if (btn == GB_DOWN && bg.gap.ty < 5) bg.gap.ty++;
+            if (btn == GB_UP && bg.gap.ty > -1) bg.gap.ty--;
+            else if (btn == GB_DOWN && bg.gap.ty < 6) bg.gap.ty++;
             else if (btn == GB_OK && !bg.gap.shot_on) {
                 bg.gap.shot_on = true; bg.gap.shot_x = 2; bg.gap.shot_y = (int8_t)(bg.gap.ty + 1);
             }
-            if (!g_tick_init) { g_next_tick_ms = now_ms + 45u; g_tick_init = true; }
+            if (!g_tick_init) { g_next_tick_ms = now_ms + 24u; g_tick_init = true; }
             if ((int32_t)(now_ms - g_next_tick_ms) >= 0) {
-                g_next_tick_ms = now_ms + 45u;
+                g_next_tick_ms = now_ms + 24u;
                 if (bg.gap.shot_on) {
                     int nx = bg.gap.shot_x + 1;
                     if (nx >= 40 || (bg.gap.wall[nx] & (1u << bg.gap.shot_y))) {
@@ -865,7 +920,7 @@ bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
                         bg.gap.shot_x = (int8_t)nx;
                     }
                 }
-                if (++bg.gap.adv_cnt >= 32u) {
+                if (++bg.gap.adv_cnt >= 65u) {
                     bg.gap.adv_cnt = 0;
                     for (int x = 1; x < 39; x++) bg.gap.wall[x] = bg.gap.wall[x + 1];
                     uint8_t m = (uint8_t)(rng_next() & 0xFFu);
@@ -882,37 +937,35 @@ bool mini_games_step(game_btn_t btn, bool down_held, uint32_t now_ms,
             for (int y = 0; y < 8; y++) if (bg.gap.wall[x] & (1u << y)) fb_set(fb, x, y);
         }
     } else if (g_game == GAME_FROGGER) {
-        if (btn == GB_UP && bg.frog.fy > 0)         bg.frog.fy--;
-        else if (btn == GB_DOWN && bg.frog.fy < 7)  bg.frog.fy++;
-        else if (btn == GB_LEFT && bg.frog.fx > 0)  bg.frog.fx--;
-        else if (btn == GB_RIGHT && bg.frog.fx < 39)bg.frog.fx++;
-        if (bg.frog.fy == 0) {
+        if (btn == GB_UP && bg.frog.fy > 0)          bg.frog.fy--;
+        else if (btn == GB_DOWN && bg.frog.fy < 7)   bg.frog.fy++;
+        else if (btn == GB_LEFT && bg.frog.fx > 0)   bg.frog.fx--;
+        else if (btn == GB_RIGHT && bg.frog.fx < 39) bg.frog.fx++;
+        if (bg.frog.fx == 39) {
             g_score += 5; *eat_chirp = true;
-            bg.frog.fy = 7; bg.frog.fx = 20;
+            bg.frog.fx = 0;
+            bg.frog.fy = (int8_t)(2 + (rng_next() % 4u));
         }
-        if (!g_tick_init) { g_next_tick_ms = now_ms + 110u; g_tick_init = true; }
+        if (!g_tick_init) { g_next_tick_ms = now_ms + 160u; g_tick_init = true; }
         if ((int32_t)(now_ms - g_next_tick_ms) >= 0) {
-            g_next_tick_ms = now_ms + 110u;
+            g_next_tick_ms = now_ms + 160u;
             bg.frog.tick_cnt++;
-            for (int l = 0; l < 6; l++) {
+            for (int l = 0; l < 9; l++) {
                 if ((l % 2 == 0) || (bg.frog.tick_cnt & 1u)) {
-                    bg.frog.lane_pos[l] = (uint8_t)((bg.frog.lane_pos[l] + bg.frog.lane_dir[l] + 40) % 40);
+                    bg.frog.lane_pos[l] = (uint8_t)((bg.frog.lane_pos[l] + bg.frog.lane_dir[l] + 8) % 8);
                 }
             }
-            if (bg.frog.fy >= 1 && bg.frog.fy <= 6) {
-                int l = bg.frog.fy - 1;
-                for (int k = 0; k < 2; k++) {
-                    int sx = (bg.frog.lane_pos[l] + k * 20) % 40;
-                    for (int c = 0; c < bg.frog.lane_len[l]; c++) {
-                        if (((sx + c) % 40) == bg.frog.fx) g_game_over = true;
-                    }
+            if (bg.frog.fx >= 4 && bg.frog.fx <= 36 && ((bg.frog.fx - 4) % 4) == 0) {
+                int l = (bg.frog.fx - 4) / 4;
+                for (int c = 0; c < bg.frog.lane_len[l]; c++) {
+                    if (((bg.frog.lane_pos[l] + c) % 8) == bg.frog.fy) g_game_over = true;
                 }
             }
         }
-        for (int l = 0; l < 6; l++) {
-            for (int k = 0; k < 2; k++) {
-                int sx = (bg.frog.lane_pos[l] + k * 20) % 40;
-                for (int c = 0; c < bg.frog.lane_len[l]; c++) fb_set(fb, (sx + c) % 40, l + 1);
+        for (int l = 0; l < 9; l++) {
+            int lx = 4 + l * 4;
+            for (int c = 0; c < bg.frog.lane_len[l]; c++) {
+                fb_set(fb, lx, (bg.frog.lane_pos[l] + c) % 8);
             }
         }
         if (((now_ms / 75u) & 1u) == 0) fb_set(fb, bg.frog.fx, bg.frog.fy);
@@ -987,8 +1040,9 @@ void mini_games_ai_step(uint32_t now_ms) {
     } else if (g_game == GAME_PONG) {
         if (!g_tick_init) g_ai_p_ms = now_ms;
         if ((int32_t)(now_ms - g_ai_p_ms) >= 0) {
-            g_ai_p_ms = now_ms + 45u;
-            int target = ball_y - 1;
+            g_ai_p_ms = now_ms + 68u;
+            int by = (int)((pong_by_q8 + 128) >> 8);
+            int target = (pong_vx_q8 < 0) ? (by - 1 + pong_p1_aim) : 3;
             if (target < 0) target = 0;
             if (target > 5) target = 5;
             if (p1_y < target) btn = GB_DOWN;
@@ -1011,18 +1065,23 @@ void mini_games_ai_step(uint32_t now_ms) {
             }
         }
     } else if (g_game == GAME_DINO) {
+        // React to the closest oncoming obstacle (stay ducked until bird clears x=2)
+        int best_ox = 99;
+        uint8_t best_type = 0;
         for (int i = 0; i < 3; i++) {
             if (!dino_otype[i]) continue;
             int ox = (int)(dino_ox_q8[i] >> 8);
-            if (ox >= 6 && ox <= 13) {
-                if (dino_otype[i] == 3) {
-                    down_held = true;
-                    btn = GB_DOWN;
-                } else if (dino_y_q8 >= 6 * 256) {
-                    btn = GB_UP;
-                }
-                break;
+            int min_x = (dino_otype[i] == 3) ? 2 : 5;
+            if (ox >= min_x && ox <= 13 && ox < best_ox) {
+                best_ox = ox;
+                best_type = dino_otype[i];
             }
+        }
+        if (best_type == 3) {
+            down_held = true;
+            btn = GB_DOWN;
+        } else if (best_type != 0 && dino_y_q8 >= 6 * 256) {
+            btn = GB_UP;
         }
     } else if (g_game == GAME_CAR_RACE) {
         for (int i = 0; i < 3; i++) {
@@ -1045,32 +1104,96 @@ void mini_games_ai_step(uint32_t now_ms) {
     } else if (g_game == GAME_TANK) {
         if (!g_tick_init) g_ai_p_ms = now_ms;
         if ((int32_t)(now_ms - g_ai_p_ms) >= 0) {
-            g_ai_p_ms = now_ms + 110u;
-            bool dodged = false;
+            g_ai_p_ms = now_ms + 90u;
+
+            // Evaluate bullet threat for candidate 3x3 tank position (nx, ny)
+            int cur_danger = 0;
             for (int b = 1; b < 4; b++) {
                 if (!bg.tank.bon[b]) continue;
-                if (bg.tank.by[b] == bg.tank.py && bg.tank.bdx[b] != 0) {
-                    btn = (bg.tank.py > 2) ? GB_UP : GB_DOWN; dodged = true; break;
+                int bx = bg.tank.bx[b], by = bg.tank.by[b];
+                for (int t = 1; t <= 8; t++) {
+                    bx += bg.tank.bdx[b];
+                    by += bg.tank.bdy[b];
+                    if (bx < 0 || bx >= 40 || by < 0 || by >= 8) break;
+                    if (bx >= bg.tank.px - 1 && bx <= bg.tank.px + 1 &&
+                        by >= bg.tank.py - 1 && by <= bg.tank.py + 1) {
+                        cur_danger += (t <= 2) ? 1000 : ((t <= 5) ? 300 : 80);
+                        break;
+                    }
                 }
             }
-            if (!dodged) {
-                int best_e = 0, best_d = 999;
-                for (int e = 0; e < 3; e++) {
-                    if (!bg.tank.eon[e]) continue;
-                    int d = (bg.tank.ex[e] - bg.tank.px); if (d < 0) d = -d;
-                    if (d < best_d) { best_d = d; best_e = e; }
+
+            // Pick closest active enemy
+            int best_e = 0, best_d = 999;
+            for (int e = 0; e < 3; e++) {
+                if (!bg.tank.eon[e]) continue;
+                int dx = bg.tank.ex[e] - bg.tank.px; if (dx < 0) dx = -dx;
+                int dy = bg.tank.ey[e] - bg.tank.py; if (dy < 0) dy = -dy;
+                if (dx + dy < best_d) { best_d = dx + dy; best_e = e; }
+            }
+            int ex = bg.tank.ex[best_e], ey = bg.tank.ey[best_e];
+
+            // Fire if safe and aligned (horizontally or vertically) with enemy
+            bool h_aligned = (bg.tank.py >= ey - 1 && bg.tank.py <= ey + 1);
+            bool v_aligned = (bg.tank.px >= ex - 1 && bg.tank.px <= ex + 1);
+            int want_dir = -1;
+            if (h_aligned)      want_dir = (ex >= bg.tank.px) ? 0 : 1;
+            else if (v_aligned) want_dir = (ey >= bg.tank.py) ? 3 : 2;
+
+            if (cur_danger == 0 && want_dir >= 0 && bg.tank.pdir == want_dir && !bg.tank.bon[0]) {
+                btn = GB_OK;
+            } else {
+                // Score 4 movement directions (RIGHT, LEFT, UP, DOWN) for safety + tactical positioning
+                static const int8_t MDX[4] = {1, -1, 0, 0};
+                static const int8_t MDY[4] = {0, 0, -1, 1};
+                static const game_btn_t MBTN[4] = {GB_RIGHT, GB_LEFT, GB_UP, GB_DOWN};
+                int best_score = 999999;
+                game_btn_t best_btn = GB_NONE;
+
+                // If staying put is safe and we just need to turn toward aligned enemy, allow turning
+                if (cur_danger == 0 && want_dir >= 0 && bg.tank.pdir != want_dir) {
+                    best_btn = MBTN[want_dir];
+                } else {
+                    for (int m = 0; m < 4; m++) {
+                        int nx = bg.tank.px + MDX[m];
+                        int ny = bg.tank.py + MDY[m];
+                        if (nx < 1 || nx > 38 || ny < 1 || ny > 6) continue;
+                        int sc = 0;
+                        for (int b = 1; b < 4; b++) {
+                            if (!bg.tank.bon[b]) continue;
+                            int bx = bg.tank.bx[b], by = bg.tank.by[b];
+                            for (int t = 1; t <= 8; t++) {
+                                bx += bg.tank.bdx[b];
+                                by += bg.tank.bdy[b];
+                                if (bx < 0 || bx >= 40 || by < 0 || by >= 8) break;
+                                if (bx >= nx - 1 && bx <= nx + 1 && by >= ny - 1 && by <= ny + 1) {
+                                    sc += (t <= 2) ? 1000 : ((t <= 5) ? 300 : 80);
+                                    break;
+                                }
+                            }
+                        }
+                        // Tactical positioning: align vertically with enemy and keep 6..14px range
+                        int ady = ey - ny; if (ady < 0) ady = -ady;
+                        int adx = ex - nx; if (adx < 0) adx = -adx;
+                        sc += ady * 12;
+                        if (adx < 6)       sc += (6 - adx) * 15;
+                        else if (adx > 16) sc += (adx - 16) * 4;
+                        if (sc < best_score) {
+                            best_score = sc;
+                            best_btn = MBTN[m];
+                        }
+                    }
+                    if (cur_danger == 0 && best_score > 15 && !bg.tank.bon[0] && want_dir >= 0) {
+                        best_btn = MBTN[want_dir];
+                    }
                 }
-                if (bg.tank.py < bg.tank.ey[best_e]) btn = GB_DOWN;
-                else if (bg.tank.py > bg.tank.ey[best_e]) btn = GB_UP;
-                else if (bg.tank.pdir != ((bg.tank.ex[best_e] >= bg.tank.px) ? 0 : 1))
-                    btn = (bg.tank.ex[best_e] >= bg.tank.px) ? GB_RIGHT : GB_LEFT;
-                else btn = GB_OK;
+                btn = best_btn;
             }
         }
     } else if (g_game == GAME_GAP_FILL && bg.gap.clear_col == 0) {
         if (!g_tick_init) g_ai_p_ms = now_ms;
         if ((int32_t)(now_ms - g_ai_p_ms) >= 0) {
-            g_ai_p_ms = now_ms + 65u;
+            g_ai_p_ms = now_ms + 24u;
             int tgt_y = bg.gap.ty + 1;
             for (int x = 3; x < 40; x++) {
                 if (bg.gap.wall[x] != 0) {
@@ -1088,19 +1211,27 @@ void mini_games_ai_step(uint32_t now_ms) {
     } else if (g_game == GAME_FROGGER) {
         if (!g_tick_init) g_ai_p_ms = now_ms;
         if ((int32_t)(now_ms - g_ai_p_ms) >= 0) {
-            g_ai_p_ms = now_ms + 130u;
-            int ny = bg.frog.fy - 1;
-            bool safe_up = true;
-            if (ny >= 1 && ny <= 6) {
-                int l = ny - 1;
-                for (int k = 0; k < 2; k++) {
-                    int sx = (bg.frog.lane_pos[l] + k * 20) % 40;
-                    for (int c = -1; c <= bg.frog.lane_len[l] + 1; c++) {
-                        if (((sx + c + 40) % 40) == bg.frog.fx) safe_up = false;
+            g_ai_p_ms = now_ms + 120u;
+            int nx = bg.frog.fx + 1;
+            bool safe_right = true;
+            if (nx >= 4 && nx <= 36 && ((nx - 4) % 4) == 0) {
+                int l = (nx - 4) / 4;
+                int cur_p = bg.frog.lane_pos[l];
+                int nxt_p = (cur_p + bg.frog.lane_dir[l] + 8) % 8;
+                for (int c = 0; c < bg.frog.lane_len[l]; c++) {
+                    if (((cur_p + c) % 8) == bg.frog.fy || ((nxt_p + c) % 8) == bg.frog.fy) {
+                        safe_right = false;
+                        break;
                     }
                 }
             }
-            btn = safe_up ? GB_UP : ((bg.frog.fx < 20) ? GB_RIGHT : GB_LEFT);
+            if (safe_right) {
+                btn = GB_RIGHT;
+            } else if (bg.frog.fy > 0 && (bg.frog.fy >= 4 || bg.frog.fx == 0)) {
+                btn = GB_UP;
+            } else if (bg.frog.fy < 7) {
+                btn = GB_DOWN;
+            }
         }
     }
 

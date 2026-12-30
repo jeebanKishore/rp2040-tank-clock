@@ -1584,6 +1584,8 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
     uint32_t next_anim_ms = 0, next_emi_ms = 0;
     uint8_t  info_page = 0;
     uint32_t info_enter_ms = 0;
+    uint32_t info_banner_until_ms = 0;
+    const char *info_banner_str = NULL;
     uint8_t  sys_page = 0;
     ui_screen_t info_ret_screen = VIEW_CLOCK;
     uint32_t sky_enter_ms = 0;
@@ -1644,6 +1646,10 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
         STR_SHOW_HIGHWAY,
         STR_SHOW_AI_RACE, STR_SHOW_AI_TETRIS, STR_SHOW_AI_TANK,
         STR_SHOW_AI_GAP, STR_SHOW_AI_FROGGER,
+        STR_SHOW_SOUND_WAVE,
+        STR_SHOW_GRAPH_SIN, STR_SHOW_GRAPH_COS, STR_SHOW_GRAPH_TAN,
+        STR_SHOW_GRAPH_LOG, STR_SHOW_GRAPH_EXP, STR_SHOW_GRAPH_PARA,
+        STR_SHOW_GRAPH_SINC,
         STR_SHOW_RANDOM
     };
     static const char *const SUB_SETUP[16]  = {
@@ -1947,14 +1953,16 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
             }
             else if (tap == BTN_DOWN) {
-                screen = VIEW_INFO; info_page = 0; info_enter_ms = now_ms; info_ret_screen = VIEW_CLOCK;
+                screen = VIEW_INFO; info_page = 0; info_enter_ms = now_ms + 1500u; info_ret_screen = VIEW_CLOCK;
+                info_banner_str = "DATE"; info_banner_until_ms = now_ms + 1500u;
                 snprintf(slide_old_buf, sizeof(slide_old_buf), "%02u:%02u", st.hour, st.min);
                 snprintf(slide_new_buf, sizeof(slide_new_buf), "DATE");
                 menu_old_str = slide_old_buf; menu_new_str = slide_new_buf;
                 menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
             }
             else if (tap == BTN_UP) {
-                screen = VIEW_INFO; info_page = 1; info_enter_ms = now_ms; info_ret_screen = VIEW_CLOCK;
+                screen = VIEW_INFO; info_page = 1; info_enter_ms = now_ms + 1500u; info_ret_screen = VIEW_CLOCK;
+                info_banner_str = "TEMP"; info_banner_until_ms = now_ms + 1500u;
                 snprintf(slide_old_buf, sizeof(slide_old_buf), "%02u:%02u", st.hour, st.min);
                 snprintf(slide_new_buf, sizeof(slide_new_buf), "TEMP");
                 menu_old_str = slide_old_buf; menu_new_str = slide_new_buf;
@@ -2130,12 +2138,14 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 case VIEW_INFO: {
                     static const char *const INFO_LABELS[5] = { "DATE", "TEMP", "ALARMS", "POWER", "MOON" };
                     if (btn == BTN_DOWN) {
+                        info_banner_until_ms = 0;
                         menu_old_str = INFO_LABELS[info_page];
                         info_page = (uint8_t)((info_page + 1u) % 5u);
                         info_enter_ms = now_ms;
                         menu_new_str = INFO_LABELS[info_page];
                         menu_slide_step = 1; menu_slide_dir = 1; menu_slide_start_ms = now_ms; menu_slide_dur = ODO_MENU_DUR_MS;
                     } else if (btn == BTN_UP) {
+                        info_banner_until_ms = 0;
                         menu_old_str = INFO_LABELS[info_page];
                         info_page = (uint8_t)((info_page + 4u) % 5u);
                         info_enter_ms = now_ms;
@@ -3029,6 +3039,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
             } else if (prev_screen == VIEW_PLAY_SHOW || prev_screen == VIEW_PLAY_GAME) {
                 max7219_set_intensity_cap(0x0Fu);
             }
+            max7219_set_intensity(fader.cur);
             prev_screen = screen;
         }
         if (edit_field != prev_edit_field) { edit_odo_init = false; prev_edit_field = edit_field; }
@@ -3345,7 +3356,14 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                     render_menu_transition(menu_old_str, menu_new_str, menu_slide_step, menu_slide_dir);
                 }
             } else if (screen == VIEW_INFO) {
-                static const char *const DOW_NAMES[8] = {
+                if (info_banner_str && hud_active_until(&info_banner_until_ms, now_ms)) {
+                    max7219_draw_text(info_banner_str);
+                } else {
+                    if (info_banner_str) {
+                        info_banner_str = NULL;
+                        info_enter_ms = now_ms;
+                    }
+                    static const char *const DOW_NAMES[8] = {
                     "DAY", "SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY",
                     "THURSDAY", "FRIDAY", "SATURDAY"
                 };
@@ -3444,9 +3462,13 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                 }
                 // Auto-cycle & return to clock only when opened from clock quick-peek (not MENU -> INFO)
                 if (info_ret_screen == VIEW_CLOCK) {
+                    uint32_t px_ms   = (s_scroll_speed == 1u) ? 52u   : (s_scroll_speed == 2u ? 20u  : APP_SCROLL_PX_MS);
+                    uint32_t lead_ms = (s_scroll_speed == 1u) ? 1500u : (s_scroll_speed == 2u ? 500u : APP_SCROLL_LEAD_MS);
+                    uint32_t tail_ms = (s_scroll_speed == 1u) ? 1500u : (s_scroll_speed == 2u ? 500u : APP_SCROLL_TAIL_MS);
                     int w = font5x7_measure_text(line);
                     uint32_t info_dur = (w <= 40) ? 4000u :
-                                        (APP_SCROLL_LEAD_MS + APP_SCROLL_TAIL_MS + 2u * (uint32_t)(w - 40) * APP_SCROLL_PX_MS);
+                                        (lead_ms + tail_ms + 2u * (uint32_t)(w - 40) * px_ms);
+                    if (info_page == 0u) info_dur += 1500u;
                     if (info_page == 4u) info_dur += 2500u;
                     if ((uint32_t)(now_ms - info_enter_ms) >= info_dur) {
                         uint8_t next_pg = (uint8_t)((info_page + 1u) % 5u);
@@ -3456,6 +3478,7 @@ void ui_engine_run(shared_state_t *shared, spin_lock_t *lock) {
                         info_page = next_pg;
                         info_enter_ms = now_ms;
                     }
+                }
                 }
             } else if (screen == VIEW_SKY) {
                 uint8_t sh = (uint8_t)(((int)st.hour + (int)sky_hr_off + 24) % 24);
